@@ -1,0 +1,168 @@
+import os
+from contextlib import asynccontextmanager
+from typing import Literal
+from uuid import UUID
+
+import httpx
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, HTTPException, Query, Request, Security, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, ConfigDict
+from starlette.concurrency import run_in_threadpool
+
+from .customer_excel import MAX_UPLOAD, parse_customers
+from .followup import router as followup_router
+from .route_sheet import router as route_sheet_router
+
+load_dotenv(".env.local")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    async with httpx.AsyncClient(
+        base_url=os.environ["SUPABASE_URL"].rstrip("/") + "/rest/v1/",
+        headers={"apikey": os.environ["SUPABASE_PUBLISHABLE_KEY"]},
+        timeout=15,
+    ) as client:
+        app.state.supabase = client
+        yield
+
+
+app = FastAPI(title="EVA", lifespan=lifespan)
+app.include_router(followup_router)
+app.include_router(route_sheet_router)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[os.getenv("EVA_WEB_ORIGIN", "http://localhost:3000")],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+bearer = HTTPBearer()
+
+
+class CompanyName(BaseModel):
+    company_name: str
+
+
+class CompanyTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    target_company: UUID
+
+
+class Role(CompanyTarget):
+    role_name: str
+
+
+class Assignment(CompanyTarget):
+    target_role: UUID
+    target_location: str = ""
+    target_sales_rep: str = ""
+
+
+class Invitation(Assignment):
+    employee_email: str
+
+
+class Cancellation(CompanyTarget):
+    employee_email: str
+
+
+class NetSuiteAccount(CompanyTarget):
+    account: str
+
+
+class Employee(Assignment):
+    employee: UUID
+    employee_active: bool
+
+
+commands = {
+    "create_company": CompanyName,
+    "add_company_role": Role,
+    "invite_employee_with_assignment": Invitation,
+    "cancel_employee_invitation": Cancellation,
+    "my_company_invitations": None,
+    "accept_company_invitation": CompanyTarget,
+    "update_employee_with_assignment": Employee,
+    "set_netsuite_account": NetSuiteAccount,
+}
+Command = Literal[
+    "create_company", "add_company_role", "invite_employee_with_assignment",
+    "cancel_employee_invitation", "my_company_invitations",
+    "accept_company_invitation", "update_employee_with_assignment", "set_netsuite_account",
+]
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.post("/v1/companies/actions/{command}")
+async def company_action(
+    command: Command,
+    request: Request,
+    payload: dict,
+    credentials: HTTPAuthorizationCredentials = Security(bearer),
+):
+    schema = commands[command]
+    try:
+        data = schema.model_validate(payload).model_dump(mode="json") if schema else {}
+    except ValueError as error:
+        raise HTTPException(422, "Revisa los datos ingresados.") from error
+    return await rpc(request, command, data, credentials.credentials)
+
+
+@app.post("/v1/companies/{company_id}/customers/import")
+async def customer_import(
+    company_id: UUID, request: Request, file: UploadFile = File(),
+    preview: bool = Query(True),
+    credentials: HTTPAuthorizationCredentials = Security(bearer),
+):
+    filename = (file.filename or "").replace("\\", "/").split("/")[-1]
+    if not filename.lower().endswith(".xlsx") or len(filename) > 255:
+        raise HTTPException(422, "Selecciona un archivo Excel .xlsx.")
+    content = await file.read(MAX_UPLOAD + 1)
+    if len(content) > MAX_UPLOAD:
+        raise HTTPException(413, "El Excel supera los 10 MB permitidos.")
+    try:
+        sheet, columns, customers = await run_in_threadpool(parse_customers, content)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    totals = await rpc(request, "import_customers", {
+        "target_company": str(company_id), "file_name": filename,
+        "customer_rows": customers, "preview": preview,
+    }, credentials.credentials)
+    return {"sheet": sheet, "columns": columns, "totals": totals,
+            "sample": customers[:5] if preview else []}
+
+
+async def rpc(request: Request, command: str, data: dict, token: str):
+    try:
+        response = await request.app.state.supabase.post(
+            f"rpc/{command}", json=data,
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    except httpx.RequestError as error:
+        raise HTTPException(502, "No se pudo conectar con Supabase.") from error
+    if response.is_success:
+        return response.json() if response.content else None
+    if response.status_code in (401, 403):
+        raise HTTPException(response.status_code, "Tu sesión no tiene acceso a esta operación.")
+    try:
+        details = response.json()
+    except ValueError:
+        details = {}
+    code = details.get("code")
+    messages = {
+        "23503": "El rol no pertenece a esta empresa.",
+        "23505": "Ya existe un registro con ese nombre.",
+        "23514": "Revisa el nombre y su longitud.",
+        "PGRST202": "Falta aplicar la migración correspondiente en Supabase.",
+    }
+    if code == "P0001":
+        raise HTTPException(400, details.get("message", "No se pudo completar la operación."))
+    if code in messages:
+        raise HTTPException(400, messages[code])
+    raise HTTPException(502, "Supabase no pudo completar la operación.")

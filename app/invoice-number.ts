@@ -1,0 +1,19 @@
+export function invoiceNumber(reference: string) {
+  const labeled = reference.match(/INV\s*#?\s*(\d+)\s*$/i);
+  if (labeled) return `INV${labeled[1]}`;
+  const bare = reference.trim().match(/^\d{1,18}$/);
+  return bare ? `INV${bare[0]}` : reference.trim();
+}
+
+export function invoiceQuery(value: string) {
+  return /^(?:INV\s*#?\s*)?\d{1,18}$/i.test(value.trim()) ? invoiceNumber(value.trim()) : null;
+}
+
+export function invoiceDate(value: string) {
+  const iso = value.match(/(\d{4}-\d{2}-\d{2})\s*$/);
+  const us = value.match(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})(?:\s+\d{1,2}:\d{2}(?:\s*[AP]M)?)?\s*$/i);
+  const year = us && (us[3].length === 2 ? `20${us[3]}` : us[3]);
+  const result = iso?.[1] || (us ? `${year}-${us[1].padStart(2, "0")}-${us[2].padStart(2, "0")}` : "");
+  const parsed = new Date(`${result}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === result ? result : "";
+}
