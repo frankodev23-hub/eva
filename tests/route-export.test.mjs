@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { billingQuery } from "../app/invoice-number.ts";
 import { defaultSheetTitle, exportDocumentNumber, sheetDateSerial, trailingInvoiceWeek } from "../app/route-export.ts";
 
-test("la búsqueda inicial usa la fecha de Nueva York y siete días atrás", () => {
+test("el acceso rápido de siete días usa la fecha de Nueva York y siete días atrás", () => {
   assert.deepEqual(trailingInvoiceWeek(new Date("2026-12-01T02:00:00Z")), {
     from: "2026-11-23", to: "2026-11-30",
   });
@@ -31,4 +32,26 @@ test("la fecha de ruta empieza el próximo día hábil en Nueva York", async () 
   assert.equal(nextRouteDate(new Date("2026-12-01T15:00:00Z")), "2026-12-02");
   assert.equal(nextRouteDate(new Date("2026-12-04T15:00:00Z")), "2026-12-07");
   assert.equal(nextRouteDate(new Date("2026-12-06T15:00:00Z")), "2026-12-07");
+});
+
+test("el campo de facturación distingue número, cliente y búsqueda combinada", () => {
+  assert.deepEqual(billingQuery("INV369061"), { invoice: "INV369061", customer: "" });
+  assert.deepEqual(billingQuery("369061"), { invoice: "INV369061", customer: "" });
+  assert.deepEqual(billingQuery("INV #369061 HAMPTON"), { invoice: "INV369061", customer: "HAMPTON" });
+  assert.deepEqual(billingQuery("369061 / HAMPTON"), { invoice: "INV369061", customer: "HAMPTON" });
+  assert.deepEqual(billingQuery("MITAD DEL MUNDO 2"), { invoice: null, customer: "MITAD DEL MUNDO 2" });
+  assert.deepEqual(billingQuery("   "), { invoice: null, customer: "" });
+});
+
+test("la hoja deriva las asignaciones de las facturas agregadas", async () => {
+  const { routeAssignments } = await import("../app/route-export.ts");
+  const first = { location: "  NJ ", route: "Yonkers", seller: "Ana García" };
+  const second = { location: "NC", route: "Belmar", seller: "Luis Pérez" };
+  assert.deepEqual(routeAssignments([first, undefined, { ...first, route: "yonkers" }, second]), {
+    locations: ["NJ", "NC"], routes: ["Yonkers", "Belmar"], sellers: ["Ana", "Luis"],
+  });
+  assert.deepEqual(routeAssignments([second]), {
+    locations: ["NC"], routes: ["Belmar"], sellers: ["Luis"],
+  });
+  assert.deepEqual(routeAssignments([]), { locations: [], routes: [], sellers: [] });
 });

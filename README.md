@@ -2,21 +2,12 @@
 
 EVA incluye cuentas con verificación por correo, registro de empresas, roles, invitaciones y un catálogo de clientes por empresa. Customer Location determina qué clientes puede consultar cada empleado.
 
-## Actualizar desde NetSuite v12
+## Facturación en vivo y vista previa de Google Sheets
 
-1. Ejecuta [la migración del índice del catálogo](supabase/migrations/20261201000000_eva_index_customer_search.sql) en **Supabase → SQL Editor**. Mantiene las cuentas, los clientes y sus permisos.
-2. Copia el ZIP sobre tu proyecto EVA, conserva `.env.local`, reinicia Next.js y recarga **EVA | Facturas CAD** en Chrome o Edge. La tarjeta debe mostrar **1.3.0**.
-3. En **Employee → Facturación**, escribe el cliente y pulsa **Consultar NetSuite**. Si EVA puede identificarlo en el catálogo, envía su Internal ID como filtro `Transaction_NAME`. Si hay varias coincidencias, elige la correcta. Cuando el nombre no se puede resolver, EVA indica que solo está filtrando las filas recibidas.
-
-## Facturación en vivo desde NetSuite v12
-
-1. Si ya ejecutaste la migración de Facturación v8 pero todavía no ejecutaste [la migración que desactiva la importación de facturas](supabase/migrations/20261130230000_eva_retire_invoice_import.sql), aplícala una sola vez. Si ya retiraste la importación o nunca instalaste v8, v12 se puede usar sin SQL adicional.
-2. Copia el contenido del ZIP sobre EVA, conserva `.env.local` y reinicia Next.js. La versión incluye v9, v10 y v11. Si la extensión ya estaba instalada, pulsa **Recargar** en su tarjeta de Chrome o Edge.
-3. En el mismo perfil de Chrome o Edge en el que abres NetSuite, entra a `chrome://extensions` o `edge://extensions`, activa **Modo de desarrollador** y elige **Cargar descomprimida**. Selecciona la carpeta `integrations/netsuite-browser` de EVA, con su archivo `manifest.json`.
-4. En **Business → Clientes**, configura la cuenta NetSuite `5616726` si aún no figura. Abre cualquier página de NetSuite CAD con sesión iniciada en ese perfil. En `http://localhost:3000/employee`, entra con un empleado de Facturación y pulsa **Consultar NetSuite**.
-5. La extensión intenta un GET de la búsqueda **2866** dentro de la sesión del navegador, con las fechas **Desde** y **Hasta**. El rango inicial va de lunes a domingo de la semana actual. Si la respuesta no contiene la tabla, puede usar los resultados de una pestaña de búsqueda ya abierta o abrir temporalmente la búsqueda en segundo plano. EVA indica la fuente. Solo pasa las columnas de la página consultada. Para otros resultados, ajusta los filtros o la paginación en NetSuite. Para filtrar en EVA por estado, agrega la columna **Status** a la búsqueda. Agrega **Amount Remaining** si necesitas el saldo.
-
-La extensión se limita a la cuenta NetSuite de CAD y a las rutas locales de EVA. Las facturas consultadas se mantienen en memoria del navegador. Para publicar en otro dominio habría que autorizar explícitamente ese origen. La importación por Excel de **Clientes** sigue disponible para el catálogo.
+1. En una instalación existente conserva `.env.local` y las variables de despliegue. Si todavía no está aplicada, ejecuta [la migración para filtrar facturas por territorio](supabase/migrations/20261201050000_eva_invoice_territories.sql) después de las migraciones anteriores.
+2. Recarga **EVA | Facturas CAD 1.7.3** en Chrome o Edge. Carga la carpeta `integrations/netsuite-browser` si es la primera instalación. Para EVA desplegada, ejecuta `node scripts/configure-netsuite-origin.mjs https://tu-sitio.netlify.app` con el origen HTTPS real antes de recargar la extensión.
+3. Con sesión abierta en NetSuite CAD, entra en **Employee → Facturación** con un usuario autorizado. La vista abre con las facturas de hoy y filtra por el territorio del empleado. Puedes cambiar el territorio, buscar por cliente o factura y elegir otro rango.
+4. Las facturas con ID interno confirmado enlazan al registro exacto de NetSuite. En la vista previa de Google Sheets puedes editar los datos operativos de la hoja antes de enviarla. La tabla del modal muestra cinco columnas y el envío conserva los datos de detalle.
 
 ## Actualizar desde Agenda v6
 

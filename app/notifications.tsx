@@ -1,5 +1,7 @@
 "use client";
 
+import { Icon } from "./eva-icon";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "./client";
 
@@ -68,7 +70,7 @@ export function Notifications({ company }: { company: string }) {
 
   const tasks = completed ? history : pending;
   return <details className="card notification-panel">
-    <summary><strong>Notificaciones</strong> <span className="notification-count">{pending.length}{pending.length === 100 ? "+" : ""} pendientes</span></summary>
+    <summary><Icon name="bell" /> <strong>Notificaciones</strong> <span className="notification-count">{pending.length}{pending.length === 100 ? "+" : ""} pendientes</span></summary>
     {error && <p role="alert">{error}</p>}
     <label className="inline-check"><input type="checkbox" checked={completed} onChange={(event) => setCompleted(event.target.checked)} /> Ver completadas</label>
     {!tasks.length && <p className="muted">Sin tareas {completed ? "completadas" : "pendientes"}.</p>}
@@ -80,7 +82,7 @@ export function Notifications({ company }: { company: string }) {
         {new Date(task.due_at).toLocaleString("es-US")}</p>}
       <div className="row">
         {task.attachment_path && <button className="secondary" onClick={() => void attachment(task)}>{task.attachment_name || "Descargar adjunto"}</button>}
-        {!task.completed_at && <button disabled={Boolean(busy)} onClick={() => void complete(task.id)}>Completar mi tarea</button>}
+        {!task.completed_at && <button disabled={Boolean(busy)} onClick={() => void complete(task.id)}><Icon name="done" />Completar mi tarea</button>}
       </div>
     </article>)}
   </details>;

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Icon } from "./eva-icon";
 import { message, supabase } from "./client";
 
 type EditableKind = "route" | "driver" | "vehicle";
@@ -57,10 +58,26 @@ export function CatalogEditor({ companyId, reload, territories = [], initialTerr
       <label>Territorio<input list="catalog-territories" value={territory} maxLength={120} required={kind !== "route"}
         onChange={(event) => setTerritory(event.target.value)} disabled={busy} /></label>
       <datalist id="catalog-territories">{territories.map((name) => <option key={name} value={name} />)}</datalist>
-      <button disabled={busy || !label.trim()}>{busy ? "Guardando…" : "Agregar al catálogo"}</button>
+      <button disabled={busy || !label.trim()}><Icon name="plus" />{busy ? "Guardando…" : "Agregar al catálogo"}</button>
     </form>
     {status && <p role="status">{status}</p>}
     {error && <p role="alert">{error}</p>}
+  </>;
+}
+
+export function CatalogAddDialog(props: Parameters<typeof CatalogEditor>[0]) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  return <>
+    <button type="button" className="secondary icon-button" aria-label="Agregar ruta, chofer o vehículo"
+      title="Agregar ruta, chofer o vehículo" onClick={() => dialog.current?.showModal()}><Icon name="plus" /></button>
+    <dialog ref={dialog} className="customer-dialog" aria-label="Agregar ruta, chofer o vehículo">
+      <div className="dialog-title">
+        <h2>Agregar ruta, chofer o vehículo</h2>
+        <button type="button" className="secondary icon-button" aria-label="Cerrar" title="Cerrar"
+          onClick={() => dialog.current?.close()}><Icon name="close" /></button>
+      </div>
+      <CatalogEditor {...props} />
+    </dialog>
   </>;
 }
 
@@ -74,10 +91,10 @@ export function RouteCatalogAdmin({ companyId }: { companyId: string }) {
     (!filterTerritory || entry.territory === filterTerritory) &&
     entry.label.toLowerCase().includes(filterText.trim().toLowerCase()));
   return <section className="card">
-    <h2>Catálogo de rutas</h2>
-    <details><summary>Agregar al catálogo</summary>
-      <CatalogEditor companyId={companyId} reload={reload} territories={catalogTerritories(entries)} />
-    </details>
+    <div className="billing-route-heading">
+      <h2><Icon name="route" /> Catálogo de rutas</h2>
+      <CatalogAddDialog companyId={companyId} reload={reload} territories={catalogTerritories(entries)} />
+    </div>
     {error && <p role="alert">{error}</p>}
     <div className="row catalog-filters">
       <label>Tipo<select value={filterKind} onChange={(event) => setFilterKind(event.target.value as CatalogEntry["kind"])}>
