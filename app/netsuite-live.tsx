@@ -11,7 +11,11 @@ import { currentInvoiceWeek } from "./invoice-week";
 
 type Document = { document: string; date: string; credit: boolean; remaining: string; invoiceId?: string };
 type Result = { rows: Document[]; incomplete: boolean };
-type InvoiceSearch = { invoices: (Omit<Document, "credit"> & { customer: string; credit?: boolean })[] };
+type InvoiceSearch = {
+  invoices: (Omit<Document, "credit"> & { customer: string; credit?: boolean })[];
+  pages?: number;
+  complete?: boolean;
+};
 type ExtensionResult = Result | InvoiceSearch;
 type Period = "today" | "week" | "current-week" | "range" | "all";
 type Kind = "INVOICE" | "CREDIT" | "COBRO";
@@ -41,6 +45,7 @@ type SavedSheet = {
   header: RouteHeader & { territory: string }; rows: RouteRow[]; url?: string;
 };
 type RouteBook = { activeId: string; drafts: SheetDraft[]; history: SavedSheet[]; next: number };
+type RouteFolder = { id: string; name: string; sheets: SheetDraft[]; updated_at: string };
 function newDraft(id: string, name: string): SheetDraft {
   return { id, name, header: { ...initialHeader, date: nextRouteDate() }, rows: [] };
 }
@@ -76,16 +81,26 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   const recentCustomers = useRef(new Map<string, Choice>());
   const [matches, setMatches] = useState<RouteRow[]>([]);
   const { entries, reload, error: catalogError } = useRouteCatalog(companyId);
-  const [period, setPeriod] = useState<Period>("today");
+  const [period, setPeriod] = useState<Period>("week");
   const [documentType, setDocumentType] = useState("all");
   const [invoiceTerritory, setInvoiceTerritory] = useState(territory || "");
+  const [sellerFilter, setSellerFilter] = useState("");
+  const [routeFilter, setRouteFilter] = useState("");
+  const [resultFrom, setResultFrom] = useState("");
+  const [resultTo, setResultTo] = useState("");
   const unclassified = matches.filter((row) => !row.assignment?.location).length;
   const [territoryError, setTerritoryError] = useState("");
   const [didList, setDidList] = useState(false);
   const [rangeOpen, setRangeOpen] = useState(false);
   const lastSearch = useRef<Search | null>(null);
-  const visibleMatches = matches.filter((row) => (!invoiceTerritory || key(row.assignment?.location || "") === key(invoiceTerritory)) &&
-    (documentType === "all" || row.kind === documentType));
+  const visibleMatches = matches.filter((row) =>
+    (!invoiceTerritory || key(row.assignment?.location || "") === key(invoiceTerritory)) &&
+    (documentType === "all" || row.kind === documentType) &&
+    (!sellerFilter || key(row.assignment?.seller || "") === key(sellerFilter)) &&
+    (!routeFilter || key(row.assignment?.route || "") === key(routeFilter)) &&
+    (!resultFrom || row.date >= resultFrom) && (!resultTo || row.date <= resultTo));
+  const resultSellers = [...new Set(matches.map((row) => row.assignment?.seller?.trim()).filter((v): v is string => Boolean(v)))].sort();
+  const resultRoutes = [...new Set(matches.map((row) => row.assignment?.route?.trim()).filter((v): v is string => Boolean(v)))].sort();
   const [sheetName, setSheetName] = useState("");
   const [previewError, setPreviewError] = useState("");
   const preview = useRef<HTMLDialogElement>(null);
@@ -103,6 +118,23 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   const [storageError, setStorageError] = useState("");
   const [savedSheet, setSavedSheet] = useState<SavedSheet>();
   const historyDialog = useRef<HTMLDialogElement>(null);
+  const [folders, setFolders] = useState<RouteFolder[]>([]);
+  const [activeFolder, setActiveFolder] = useState("");
+  const [folderName, setFolderName] = useState("");
+  const [folderBusy, setFolderBusy] = useState(false);
+  const [folderError, setFolderError] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    void supabase!.from("billing_route_folders").select("id,name,sheets,updated_at")
+      .eq("company_id", companyId).order("updated_at", { ascending: false })
+      .then(({ data, error }) => {
+        if (!alive) return;
+        if (error) setFolderError("No se pudieron cargar los grupos guardados. Aplica la nueva migración de facturación.");
+        else setFolders((data ?? []) as RouteFolder[]);
+      });
+    return () => { alive = false; };
+  }, [companyId]);
 
   useEffect(() => {
     try {
@@ -149,6 +181,61 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
       drafts: [...previous.drafts, newDraft(id, `Hoja ${previous.next}`)],
     }));
   }
+  function deleteDraft(id: string) {
+    setBook((previous) => {
+      const drafts = previous.drafts.filter((item) => item.id !== id);
+      if (!drafts.length) {
+        const replacementId = crypto.randomUUID();
+        const replacement = newDraft(replacementId, `Hoja ${previous.next}`);
+        return { ...previous, drafts: [replacement], activeId: replacementId, next: previous.next + 1 };
+      }
+      return { ...previous, drafts, activeId: previous.activeId === id ? drafts[0].id : previous.activeId };
+    });
+  }
+
+  async function createFolder() {
+    const name = folderName.trim();
+    if (!name || folderBusy) return;
+    setFolderBusy(true); setFolderError("");
+    try {
+      const { data, error } = await supabase!.from("billing_route_folders")
+        .insert({ company_id: companyId, name, sheets: [] }).select("id,name,sheets,updated_at").single();
+      if (error || !data) throw error ?? new Error("No se pudo crear el grupo.");
+      setFolders((previous) => [data as RouteFolder, ...previous]);
+      setActiveFolder(data.id); setFolderName("");
+    } catch (reason) { setFolderError(message(reason)); }
+    finally { setFolderBusy(false); }
+  }
+
+  async function saveSheetToFolder() {
+    const folder = folders.find((item) => item.id === activeFolder);
+    if (!folder || folderBusy) return;
+    setFolderBusy(true); setFolderError("");
+    try {
+      const sheets = [...folder.sheets.filter((item) => item.id !== draft.id), draft];
+      const { data, error } = await supabase!.from("billing_route_folders")
+        .update({ sheets, updated_at: new Date().toISOString() }).eq("id", folder.id).eq("company_id", companyId)
+        .select("id,name,sheets,updated_at").single();
+      if (error || !data) throw error ?? new Error("No se pudo guardar la hoja en el grupo.");
+      setFolders((previous) => previous.map((item) => item.id === folder.id ? data as RouteFolder : item));
+      setNotice(`Hoja “${draft.name}” guardada en ${folder.name}.`);
+    } catch (reason) { setFolderError(message(reason)); }
+    finally { setFolderBusy(false); }
+  }
+
+  function openFolder(folder: RouteFolder) {
+    if (!folder.sheets.length) { setFolderError("Este grupo todavía no contiene hojas."); return; }
+    setBook((previous) => ({ ...previous, drafts: folder.sheets, activeId: folder.sheets[0].id,
+      next: Math.max(previous.next, folder.sheets.length + 1) }));
+    setActiveFolder(folder.id); setFolderError("");
+  }
+
+  async function deleteFolder(folder: RouteFolder) {
+    if (!window.confirm(`¿Eliminar el grupo “${folder.name}”? Las hojas guardadas en el grupo no se borrarán de la sesión actual.`)) return;
+    const { error } = await supabase!.from("billing_route_folders").delete().eq("id", folder.id).eq("company_id", companyId);
+    if (error) setFolderError(message(error));
+    else { setFolders((previous) => previous.filter((item) => item.id !== folder.id)); if (activeFolder === folder.id) setActiveFolder(""); }
+  }
   const [googleHeader, setGoogleHeader] = useState({ ...initialHeader, territory: "" });
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -171,14 +258,19 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
     void search(undefined, "today", "");
   }
 
-  const loadToday = useEffectEvent(refreshToday);
+  function refreshRecent() {
+    setQuery(""); setCustomers([]); setActiveCustomer(""); setPeriod("week"); setRangeOpen(false);
+    void search(undefined, "week", "");
+  }
+
+  const loadRecent = useEffectEvent(refreshRecent);
   const loadedOnEntry = useRef(false);
   useEffect(() => {
     if (!active) {
       loadedOnEntry.current = false;
     } else if (!busy && !loadedOnEntry.current) {
       loadedOnEntry.current = true;
-      loadToday();
+      loadRecent();
     }
   }, [active, busy]);
 
@@ -203,7 +295,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
       const next = new Map<string, RouteRow>();
       let incomplete = false;
       let excludedByDate = 0;
-      let reportAtPageLimit = false;
+      let reportPages = 0;
 
       function collect(record: Document, customer: string, assignment?: RouteRow["assignment"]) {
         const balance = amount(record.remaining);
@@ -236,15 +328,15 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
             readNetSuite({ ...request, credit: true, documentNumber: reference?.replace(/^INV/, "CM") }),
           ] : []),
         ]);
-        const results = attempts.flatMap((attempt) => attempt.status === "fulfilled" && "invoices" in attempt.value
-          ? [attempt.value.invoices] : []);
-        if (!results.length) {
+        const successful = attempts.flatMap((attempt) => attempt.status === "fulfilled" && "invoices" in attempt.value
+          ? [attempt.value] : []);
+        if (!successful.length) {
           const failed = attempts.find((attempt) => attempt.status === "rejected");
           throw failed?.reason ?? new Error("NetSuite no devolvió el reporte 2866.");
         }
-        if (results.length < attempts.length) incomplete = true;
-        reportAtPageLimit ||= results.some((list) => list.length >= 50);
-        return results.flat();
+        if (successful.length < attempts.length || successful.some((result) => result.complete === false)) incomplete = true;
+        reportPages += successful.reduce((total, result) => total + (result.pages || 1), 0);
+        return successful.flatMap((result) => result.invoices);
       }
 
       async function applicable(customer: Choice, invoiceFilter?: string) {
@@ -435,8 +527,8 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
       if (listing) {
         const dates = searchRange.from === searchRange.to ? displayRouteDate(searchRange.to)
           : `${displayRouteDate(searchRange.from)} a ${displayRouteDate(searchRange.to)}`;
-        const limit = reportAtPageLimit ? " NetSuite devolvió una página de resultados. Busca por cliente o factura para acotar." : "";
-        setNotice(`${dates}.${limit}${incomplete ? " Una de las consultas de NetSuite falló; los resultados son parciales." : ""}`);
+        const pageSummary = reportPages ? ` ${reportPages} páginas de NetSuite procesadas.` : "";
+        setNotice(`${dates}.${pageSummary}${incomplete ? " Una de las consultas de NetSuite falló; los resultados son parciales." : ""}`);
       } else if (invoice && !next.size && !excludedByDate) {
         setNotice("El reporte no devolvió esa referencia. Si conoces el cliente, prueba INV369059 / HAMPTON en el mismo campo.");
       } else {
@@ -612,6 +704,20 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
       setPeriod("all");
       void search(customers.find(({ id }) => id === activeCustomer), "all");
     }}>Ver todas las pendientes</button>}
+    {matches.length > 0 && <section className="billing-result-filters" aria-label="Filtros de resultados cargados">
+      <div className="billing-filter-heading"><strong>Filtrar resultados cargados</strong>
+        <button type="button" className="link" onClick={() => { setSellerFilter(""); setRouteFilter(""); setResultFrom(""); setResultTo(""); }}>Limpiar filtros</button>
+      </div>
+      <label>Vendedor<select value={sellerFilter} onChange={(event) => setSellerFilter(event.target.value)}>
+        <option value="">Todos los vendedores</option>{resultSellers.map((name) => <option key={name}>{name}</option>)}
+      </select></label>
+      <label>Ruta<select value={routeFilter} onChange={(event) => setRouteFilter(event.target.value)}>
+        <option value="">Todas las rutas</option>{resultRoutes.map((name) => <option key={name}>{name}</option>)}
+      </select></label>
+      <label>Desde<input type="date" value={resultFrom} max={resultTo || undefined} onChange={(event) => setResultFrom(event.target.value)} /></label>
+      <label>Hasta<input type="date" value={resultTo} min={resultFrom || undefined} onChange={(event) => setResultTo(event.target.value)} /></label>
+      <span className="muted">Mostrando {visibleMatches.length} de {matches.length}</span>
+    </section>}
     {visibleMatches.length > 0 && <div className="table-scroll">
       <table aria-label="Coincidencias de NetSuite">
         <thead><tr><th>Cliente</th><th>Documento</th><th>Fecha del documento</th><th>Saldo</th><th>Ruta</th><th>Vendedor</th><th>Acción</th></tr></thead>
@@ -632,19 +738,42 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
       </table>
     </div>}
     <div className="catalog-block">
-      <div className="route-book">
-        <div className="route-book-tabs" role="group" aria-label="Hojas de ruta abiertas">
-          {book.drafts.map((item) => <button type="button" className="secondary" key={item.id}
-            aria-pressed={item.id === draft.id} disabled={exporting}
-            onClick={() => setBook((previous) => ({ ...previous, activeId: item.id }))}>
-            {item.name} · {item.rows.length}
-          </button>)}
-          <button type="button" className="secondary icon-button" title="Nueva hoja de ruta"
-            aria-label="Nueva hoja de ruta" disabled={exporting} onClick={addDraft}><Icon name="plus" /></button>
-        </div>
-        <aside className="route-book-history" aria-label="Historial de hojas de ruta">
-          <details>
-            <summary>Historial ({book.history.length})</summary>
+      <div className="route-workspace">
+        <section className="route-workspace-main">
+          <div className="route-book-tabs" role="group" aria-label="Hojas de ruta abiertas">
+            {book.drafts.map((item) => <div className="route-tab" key={item.id}>
+              <button type="button" className="secondary" aria-pressed={item.id === draft.id} disabled={exporting}
+                onClick={() => setBook((previous) => ({ ...previous, activeId: item.id }))}>
+                {item.name} · {item.rows.length}
+              </button>
+              <button type="button" className="secondary route-tab-delete" aria-label={`Eliminar ${item.name}`}
+                title={`Eliminar ${item.name}`} disabled={exporting}
+                onClick={() => deleteDraft(item.id)}><Icon name="close" /></button>
+            </div>)}
+            <button type="button" className="secondary icon-button" title="Nueva hoja de ruta"
+              aria-label="Nueva hoja de ruta" disabled={exporting} onClick={addDraft}><Icon name="plus" /></button>
+          </div>
+        </section>
+        <aside className="route-sidebar" aria-label="Grupos e historial">
+          <h4>Grupos guardados</h4>
+          <form className="folder-create" onSubmit={(event) => { event.preventDefault(); void createFolder(); }}>
+            <input aria-label="Nombre del grupo" placeholder="Nombre del grupo" maxLength={80} value={folderName}
+              onChange={(event) => setFolderName(event.target.value)} />
+            <button className="secondary" disabled={folderBusy || !folderName.trim()}><Icon name="plus" />Crear</button>
+          </form>
+          <label>Guardar hoja en grupo<select value={activeFolder} onChange={(event) => setActiveFolder(event.target.value)}>
+            <option value="">Seleccionar grupo</option>
+            {folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+          </select></label>
+          <button className="secondary" type="button" onClick={() => void saveSheetToFolder()} disabled={!activeFolder || folderBusy || exporting}>
+            <Icon name="save" />Guardar hoja actual
+          </button>
+          {folders.map((folder) => <div className="folder-item" key={folder.id}>
+            <button className="link" type="button" onClick={() => openFolder(folder)}><Icon name="folder" /> {folder.name} ({folder.sheets.length})</button>
+            <button className="link" type="button" aria-label={`Eliminar grupo ${folder.name}`} onClick={() => void deleteFolder(folder)}><Icon name="trash" /></button>
+          </div>)}
+          <details className="route-history-details">
+            <summary>Historial de exportaciones ({book.history.length})</summary>
             {!book.history.length && <p className="muted">Aún no hay hojas guardadas ni exportadas.</p>}
             <ul>{book.history.map((item) => <li key={item.id}>
               <button className="link" type="button" disabled={exporting}
@@ -652,6 +781,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
               <small>{item.format} · {new Date(item.at).toLocaleString("es")}</small>
             </li>)}</ul>
           </details>
+          {folderError && <p role="alert">{folderError}</p>}
         </aside>
       </div>
       {storageError && <p role="alert">{storageError}</p>}

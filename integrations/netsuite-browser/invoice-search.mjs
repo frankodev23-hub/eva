@@ -1,5 +1,8 @@
 export const NETSUITE_ORIGIN = "https://5616726.app.netsuite.com";
 export const SEARCH_PATH = "/app/common/search/searchresults.nl";
+// NetSuite CAD: location 31 is the NJ location used by the supplied saved-search URL.
+// Pass another valid internal ID explicitly if this tenant adds more locations.
+export const DEFAULT_LOCATION_ID = "31";
 
 function formatDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
@@ -9,19 +12,20 @@ function formatDate(value) {
   return `${month}/${day}/${year}`;
 }
 
-export function buildInvoiceSearch(from, to, customerId, documentNumber) {
+export function buildInvoiceSearch(from, to, customerId, documentNumber, credit = false, locationId = DEFAULT_LOCATION_ID) {
   const start = formatDate(from);
   const finish = formatDate(to);
   if (!start || !finish || from > to) return null;
   if (customerId != null && (typeof customerId !== "string" || !/^[1-9]\d{0,17}$/.test(customerId))) return null;
-  if (documentNumber != null && (typeof documentNumber !== "string" || !/^(?:INV)?\d{1,18}$/.test(documentNumber))) return null;
+  if (typeof locationId !== "string" || !/^[1-9]\d{0,17}$/.test(locationId)) return null;
+  if (documentNumber != null && (typeof documentNumber !== "string" || !/^(?:INV|CM)?\d{1,18}$/.test(documentNumber))) return null;
   const url = new URL(SEARCH_PATH, NETSUITE_ORIGIN);
   url.search = new URLSearchParams({
     searchtype: "Transaction",
     searchid: "2866",
-    Transaction_TYPE: "CustInvc",
+    Transaction_TYPE: credit ? "CustCred" : "CustInvc",
     Transaction_EMPLOYEE: "@ALL@",
-    Transaction_LOCATION: "@ALL@",
+    Transaction_LOCATION: locationId,
     Transaction_TRANDATErange: "CUSTOM",
     Transaction_TRANDATEfrom: start,
     Transaction_TRANDATEto: finish,
@@ -46,6 +50,6 @@ export function isInvoiceSearch(address, expected) {
   if (!address) return false;
   const url = new URL(address);
   return url.origin === NETSUITE_ORIGIN && url.pathname === SEARCH_PATH
-    && ["searchid", "Transaction_TRANDATEfrom", "Transaction_TRANDATEto", "Transaction_TRANDATEmodi", "Transaction_NAME", "Transaction_TRANID", "Transaction_TRANIDmodi"]
-      .every((key) => url.searchParams.get(key) === expected.searchParams.get(key));
+    && ["searchid", "Transaction_TYPE", "Transaction_LOCATION", "Transaction_TRANDATEfrom", "Transaction_TRANDATEto", "Transaction_TRANDATEmodi", "Transaction_NAME", "Transaction_TRANID", "Transaction_TRANIDmodi"]
+      .every((key) => (url.searchParams.get(key) || "") === (expected.searchParams.get(key) || ""));
 }

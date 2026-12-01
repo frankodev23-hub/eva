@@ -1,0 +1,23 @@
+ README.md                                          |  19 [32m+[m[31m-[m
+ app/api/route-sheet/google/route.ts                |   5 [32m+[m[31m-[m
+ app/billing.tsx                                    |   8 [32m+[m[31m-[m
+ app/customer-catalog.tsx                           |  18 [32m+[m[31m-[m
+ app/eva-icon.tsx                                   |  24 [32m++[m
+ app/followup.tsx                                   |  26 [32m+[m[31m-[m
+ app/invoice-number.ts                              |  11 [32m+[m
+ app/netsuite-live.tsx                              | 385 [32m++++++++++++[m[31m---------[m
+ app/notifications.tsx                              |   6 [32m+[m[31m-[m
+ app/page.tsx                                       |   5 [32m+[m[31m-[m
+ app/portal.tsx                                     |  78 [32m+++[m[31m--[m
+ app/route-catalog.tsx                              |  29 [32m+[m[31m-[m
+ app/route-export.ts                                |  21 [32m++[m
+ app/styles.css                                     |  24 [32m++[m
+ integrations/netsuite-browser/manifest.json        |   2 [32m+[m[31m-[m
+ integrations/netsuite-browser/read-applicable.mjs  |  11 [32m+[m[31m-[m
+ integrations/netsuite-browser/read-invoices.mjs    |  15 [32m+[m[31m-[m
+ .../20261201050000_eva_invoice_territories.sql     |  29 [32m++[m
+ tests/company-access.test.mjs                      |  10 [32m+[m
+ tests/netsuite-applicable.test.mjs                 |   4 [32m+[m[31m-[m
+ tests/netsuite-browser.test.mjs                    |  22 [32m++[m
+ tests/route-export.test.mjs                        |  25 [32m+[m[31m-[m
+ 22 files changed, 536 insertions(+), 241 deletions(-)
