@@ -2,12 +2,14 @@
 
 EVA incluye cuentas con verificación por correo, registro de empresas, roles, invitaciones y un catálogo de clientes por empresa. Customer Location determina qué clientes puede consultar cada empleado.
 
-## Facturación en vivo y vista previa de Google Sheets
+## Catálogo NetSuite y hojas de ruta
 
-1. En una instalación existente conserva `.env.local` y las variables de despliegue. Si todavía no está aplicada, ejecuta [la migración para filtrar facturas por territorio](supabase/migrations/20261201050000_eva_invoice_territories.sql) después de las migraciones anteriores.
-2. Recarga **EVA | Facturas CAD 1.7.3** en Chrome o Edge. Carga la carpeta `integrations/netsuite-browser` si es la primera instalación. Para EVA desplegada, ejecuta `node scripts/configure-netsuite-origin.mjs https://tu-sitio.netlify.app` con el origen HTTPS real antes de recargar la extensión.
-3. Con sesión abierta en NetSuite CAD, entra en **Employee → Facturación** con un usuario autorizado. La vista abre con las facturas de hoy y filtra por el territorio del empleado. Puedes cambiar el territorio, buscar por cliente o factura y elegir otro rango.
-4. Las facturas con ID interno confirmado enlazan al registro exacto de NetSuite. En la vista previa de Google Sheets puedes editar los datos operativos de la hoja antes de enviarla. La tabla del modal muestra cinco columnas y el envío conserva los datos de detalle.
+1. Conserva `.env.local` y las variables del despliegue. Aplica [la migración de búsqueda por territorio](supabase/migrations/20261201060000_eva_invoice_territory_lookup.sql) después de las anteriores.
+2. En Chrome o Edge, recarga **EVA | CAD v 1.8.4** desde `integrations/netsuite-browser`. El ZIP de CAD incluye el origen `https://cadimportinc.netlify.app`. Para otro despliegue usa `node scripts/configure-netsuite-origin.mjs https://tu-sitio.netlify.app` con el origen HTTPS real antes de recargar.
+3. En **Business → Clientes**, configura la cuenta CAD `5616726`, inicia sesión en NetSuite y pulsa **Actualizar clientes desde NetSuite**. El reporte 2865 debe permitir exportar Excel y contener **Internal ID**. EVA valida el archivo antes de aplicar cambios por ID interno.
+4. En **Employee → Facturación**, busca por cliente, número de factura o crédito (por ejemplo, `CM123`). El reporte 2866 se consulta para ambos tipos y puedes filtrar los resultados por **Tipo**. Cuando el reporte llega al límite de una página, reduce las fechas o busca un cliente o documento.
+5. En **Hoja de ruta**, usa **+** para abrir otra hoja y selecciona una antes de agregar documentos. Los borradores se guardan automáticamente en el mismo perfil del navegador, por empleado y empresa. **Guardar en historial** registra una copia que puedes consultar desde la lista lateral. Las exportaciones correctas también se registran. Si se borran los datos del sitio, se pierden los borradores y el historial local.
+6. En **Google Sheets** puedes editar los datos operativos en la vista previa. La tabla del modal muestra cinco columnas y la exportación conserva los datos de detalle.
 
 ## Actualizar desde Agenda v6
 

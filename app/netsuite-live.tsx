@@ -2,16 +2,16 @@
 
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
 import { api, message, supabase } from "./client";
-import { NETSUITE_EXTENSION_ID } from "./netsuite-extension-id";
+import { requestNetSuite } from "./netsuite-bridge";
 import { CatalogAddDialog, catalogTerritories, useRouteCatalog } from "./route-catalog";
-import { billingQuery, invoiceDate, invoiceNumber } from "./invoice-number";
+import { billingQuery, creditNumber, invoiceDate, invoiceNumber } from "./invoice-number";
 import { defaultSheetTitle, displayRouteDate, exportDocumentNumber, missingRouteFields, nextRouteDate, routeAssignments, trailingInvoiceWeek } from "./route-export";
 import { Icon } from "./eva-icon";
 import { currentInvoiceWeek } from "./invoice-week";
 
 type Document = { document: string; date: string; credit: boolean; remaining: string; invoiceId?: string };
 type Result = { rows: Document[]; incomplete: boolean };
-type InvoiceSearch = { invoices: (Omit<Document, "credit"> & { customer: string })[] };
+type InvoiceSearch = { invoices: (Omit<Document, "credit"> & { customer: string; credit?: boolean })[] };
 type ExtensionResult = Result | InvoiceSearch;
 type Period = "today" | "week" | "current-week" | "range" | "all";
 type Kind = "INVOICE" | "CREDIT" | "COBRO";
@@ -25,11 +25,6 @@ type Choice = { id: string; name: string; aliases: string[]; assignment: Assignm
 type DateRange = { from: string; to: string };
 type Search = { selected?: Choice; period: Period; input: string; dates: DateRange };
 type CustomerAssignment = { customer_name: string; customer_location: string | null; route: string | null; seller: string | null };
-type ChromeRuntime = {
-  sendMessage: (id: string, payload: object, fn: (reply?: ExtensionResult & { error?: string; trace?: unknown[] }) => void) => void;
-  lastError?: { message?: string };
-};
-
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const columns = ["Nombre", "Tipo", "Número", "Fecha del documento", "Monto $$ Invoices", "Monto $$ Créditos/Cobros",
   "Tipo de pago", "No. cheque", "Monto recibido", "Comentarios"];
@@ -39,24 +34,33 @@ const fields = {
 };
 const previewFields = ["route", "driver", "vehicle", "sellers", "mileage", "fuel", "extras"] as const;
 const initialHeader = { date: "", route: "", driver: "", vehicle: "", sellers: "", mileage: "", fuel: "", extras: "" };
+type RouteHeader = typeof initialHeader;
+type SheetDraft = { id: string; name: string; header: RouteHeader; rows: RouteRow[] };
+type SavedSheet = {
+  id: string; name: string; at: string; format: "Guardada" | "Excel" | "Google Sheets";
+  header: RouteHeader & { territory: string }; rows: RouteRow[]; url?: string;
+};
+type RouteBook = { activeId: string; drafts: SheetDraft[]; history: SavedSheet[]; next: number };
+function newDraft(id: string, name: string): SheetDraft {
+  return { id, name, header: { ...initialHeader, date: nextRouteDate() }, rows: [] };
+}
 
-function readNetSuite(payload: object) {
-  return new Promise<ExtensionResult>((resolve, reject) => {
-    const runtime = (globalThis as { chrome?: { runtime?: ChromeRuntime } }).chrome?.runtime;
-    if (!runtime?.sendMessage) {
-      reject(new Error("Instala EVA | Facturas CAD 1.7.3 en el perfil que usa NetSuite."));
-      return;
-    }
-    runtime.sendMessage(NETSUITE_EXTENSION_ID, payload, (reply) => {
-      if (runtime.lastError || !reply) reject(new Error("Recarga la extensión EVA | Facturas CAD 1.7.3 y vuelve a cargar EVA."));
-      else if (reply.error || !("rows" in reply || "invoices" in reply)) reject(new Error(reply.error || "No se pudo leer la consulta de NetSuite."));
-      else resolve(reply);
-    });
-  });
+
+async function readNetSuite(payload: object) {
+  const reply = await requestNetSuite<ExtensionResult>(payload);
+  if (!("rows" in reply || "invoices" in reply)) throw new Error("NetSuite no devolvió documentos.");
+  return reply;
 }
 
 function key(value: string) {
   return value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function sameDocument(a: RouteRow, b: RouteRow) {
+  if (a.key === b.key) return true;
+  if ((a.kind === "CREDIT") !== (b.kind === "CREDIT")) return false;
+  if (a.invoiceId && b.invoiceId) return a.invoiceId === b.invoiceId;
+  return a.document === b.document && (a.kind !== "CREDIT" || key(a.customer) === key(b.customer));
 }
 
 function amount(value: string) {
@@ -64,7 +68,7 @@ function amount(value: string) {
   return /^-?\d+(\.\d{1,2})?$/.test(normalized) ? Number(normalized) : NaN;
 }
 
-export function NetSuiteLive({ companyId, token, territory, active }: { companyId: string; token: string; territory?: string | null; active: boolean }) {
+export function NetSuiteLive({ companyId, user, token, territory, active }: { companyId: string; user: string; token: string; territory?: string | null; active: boolean }) {
   const [query, setQuery] = useState("");
   const [customers, setCustomers] = useState<Choice[]>([]);
   const [activeCustomer, setActiveCustomer] = useState("");
@@ -73,13 +77,15 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
   const [matches, setMatches] = useState<RouteRow[]>([]);
   const { entries, reload, error: catalogError } = useRouteCatalog(companyId);
   const [period, setPeriod] = useState<Period>("today");
+  const [documentType, setDocumentType] = useState("all");
   const [invoiceTerritory, setInvoiceTerritory] = useState(territory || "");
   const unclassified = matches.filter((row) => !row.assignment?.location).length;
   const [territoryError, setTerritoryError] = useState("");
   const [didList, setDidList] = useState(false);
   const [rangeOpen, setRangeOpen] = useState(false);
   const lastSearch = useRef<Search | null>(null);
-  const visibleMatches = matches.filter((row) => !invoiceTerritory || key(row.assignment?.location || "") === key(invoiceTerritory));
+  const visibleMatches = matches.filter((row) => (!invoiceTerritory || key(row.assignment?.location || "") === key(invoiceTerritory)) &&
+    (documentType === "all" || row.kind === documentType));
   const [sheetName, setSheetName] = useState("");
   const [previewError, setPreviewError] = useState("");
   const preview = useRef<HTMLDialogElement>(null);
@@ -89,8 +95,60 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
   const [range, setRange] = useState(trailingInvoiceWeek);
   const dragged = useRef<string | null>(null);
   const [dropTarget, setDropTarget] = useState("");
-  const [rows, setRows] = useState<RouteRow[]>([]);
-  const [header, setHeader] = useState(() => ({ ...initialHeader, date: nextRouteDate() }));
+  const storageKey = `eva:route-book:v1:${companyId}:${user}`;
+  const [book, setBook] = useState<RouteBook>(() => ({
+    activeId: "first", drafts: [newDraft("first", "Hoja 1")], history: [], next: 2,
+  }));
+  const [readyToPersist, setReadyToPersist] = useState(false);
+  const [storageError, setStorageError] = useState("");
+  const [savedSheet, setSavedSheet] = useState<SavedSheet>();
+  const historyDialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const stored = JSON.parse(raw) as RouteBook;
+        if (!Array.isArray(stored.drafts) || !Array.isArray(stored.history) ||
+            !Number.isInteger(stored.next) || !stored.drafts.some((draft) => draft.id === stored.activeId)) {
+          throw new Error("Libro inválido");
+        }
+        setBook(stored);
+      }
+      setReadyToPersist(true);
+    } catch {
+      setStorageError("No se pudieron recuperar las hojas guardadas en este navegador. Se conservará el registro existente.");
+    }
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (!readyToPersist) return;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(book));
+      setStorageError("");
+    } catch {
+      setStorageError("El navegador no pudo guardar las hojas. Mantén abierta esta página hasta exportarlas.");
+    }
+  }, [book, readyToPersist, storageKey]);
+
+  const draft = book.drafts.find(({ id }) => id === book.activeId)!;
+  const { rows, header } = draft;
+  function updateDraft(update: (previous: SheetDraft) => SheetDraft) {
+    setBook((previous) => ({ ...previous, drafts: previous.drafts.map((item) => item.id === draft.id ? update(item) : item) }));
+  }
+  function setRows(update: RouteRow[] | ((previous: RouteRow[]) => RouteRow[])) {
+    updateDraft((previous) => ({ ...previous, rows: typeof update === "function" ? update(previous.rows) : update }));
+  }
+  function setHeader(update: RouteHeader) {
+    updateDraft((previous) => ({ ...previous, header: update }));
+  }
+  function addDraft() {
+    const id = crypto.randomUUID();
+    setBook((previous) => ({
+      ...previous, activeId: id, next: previous.next + 1,
+      drafts: [...previous.drafts, newDraft(id, `Hoja ${previous.next}`)],
+    }));
+  }
   const [googleHeader, setGoogleHeader] = useState({ ...initialHeader, territory: "" });
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -134,6 +192,12 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
     try {
       const { invoice, customer } = billingQuery(input);
       const term = key(customer);
+      const rawReference = input.trim().split("/")[0].trim();
+      const creditOnly = invoice?.startsWith("CM");
+      const bareNumber = Boolean(invoice && /^\d+$/.test(rawReference));
+      const matchesReference = (reference: string, credit?: boolean, filter = invoice) =>
+        !filter || (credit ? (creditOnly || bareNumber) && creditNumber(reference) === filter.replace(/^INV/, "CM")
+          : !creditOnly && invoiceNumber(reference) === filter);
       const limited = searchPeriod !== "all";
       const listing = !selected && !invoice && !customer;
       const next = new Map<string, RouteRow>();
@@ -145,7 +209,7 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
         const balance = amount(record.remaining);
         const unreadable = !Number.isFinite(balance);
         const noBalance = !unreadable && (record.credit ? balance === 0 : balance <= 0);
-        if (!listing && (unreadable || noBalance)) {
+        if (!listing && !record.credit && (unreadable || noBalance)) {
           incomplete ||= unreadable;
           return;
         }
@@ -154,7 +218,7 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
           excludedByDate++;
           return;
         }
-        const document = record.credit ? record.document.trim() : invoiceNumber(record.document);
+        const document = record.credit ? creditNumber(record.document) : invoiceNumber(record.document);
         const rowKey = `${key(customer)}:${record.credit}:${document.toUpperCase()}`;
         next.set(rowKey, {
           key: rowKey, customer, date, assignment, document,
@@ -164,7 +228,41 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
         });
       }
 
+      async function readReport(dates: DateRange, customerId?: string, reference?: string, creditsOnly = false) {
+        const request = { type: "eva-read-cad-invoices-range", ...dates, customerId };
+        const attempts = await Promise.allSettled([
+          ...(!creditsOnly && !creditOnly ? [readNetSuite({ ...request, documentNumber: reference })] : []),
+          ...(creditsOnly || !reference || creditOnly || bareNumber ? [
+            readNetSuite({ ...request, credit: true, documentNumber: reference?.replace(/^INV/, "CM") }),
+          ] : []),
+        ]);
+        const results = attempts.flatMap((attempt) => attempt.status === "fulfilled" && "invoices" in attempt.value
+          ? [attempt.value.invoices] : []);
+        if (!results.length) {
+          const failed = attempts.find((attempt) => attempt.status === "rejected");
+          throw failed?.reason ?? new Error("NetSuite no devolvió el reporte 2866.");
+        }
+        if (results.length < attempts.length) incomplete = true;
+        reportAtPageLimit ||= results.some((list) => list.length >= 50);
+        return results.flat();
+      }
+
       async function applicable(customer: Choice, invoiceFilter?: string) {
+        const dates = limited ? searchRange : { from: "2000-01-01", to: "2099-12-31" };
+        if (!invoiceFilter || creditOnly || bareNumber) {
+          try {
+            const credits = await readReport(dates, customer.id, invoiceFilter, true);
+            for (const record of credits) {
+              if (customer.aliases.includes(key(record.customer)) && matchesReference(record.document, record.credit)) {
+                collect({ ...record, credit: record.credit === true }, customer.name, customer.assignment);
+              }
+            }
+          } catch (reason) {
+            if (creditOnly) throw reason;
+            incomplete = true;
+          }
+        }
+        if (creditOnly) return;
         let paymentRead = false;
         try {
           const result = await readNetSuite({ type: "eva-read-applicable", customerId: customer.id });
@@ -174,7 +272,7 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
           const before = next.size;
           const excludedBefore = excludedByDate;
           for (const record of result.rows) {
-            if (!invoiceFilter || (!record.credit && invoiceNumber(record.document) === invoiceFilter)) {
+            if (matchesReference(record.document, record.credit)) {
               collect(record, customer.name, customer.assignment);
             }
           }
@@ -211,12 +309,12 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
         });
         if (!("invoices" in report)) throw new Error("NetSuite no devolvió el reporte de facturas.");
         const verified = report.invoices.filter((record) =>
-          customer.aliases.includes(key(record.customer)) &&
-          (!invoiceFilter || invoiceNumber(record.document) === invoiceFilter));
+          customer.aliases.includes(key(record.customer)) && matchesReference(record.document, record.credit));
         const before = next.size;
         const excludedBefore = excludedByDate;
-        for (const record of verified) collect({ ...record, credit: false }, customer.name, customer.assignment);
-        if (next.size === before && excludedByDate === excludedBefore) {
+        for (const record of verified) collect({ ...record, credit: record.credit === true }, customer.name, customer.assignment);
+        if (next.size === before && excludedByDate === excludedBefore &&
+            ![...next.values()].some((row) => row.customer === customer.name)) {
           const detail = paymentRead ? "La pantalla de cobro no devolvió documentos con saldo verificable." :
             "EVA no pudo leer la pantalla de cobro.";
           throw new Error(`${detail} El reporte 2866 tampoco confirmó facturas para esta búsqueda.`);
@@ -226,33 +324,32 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
 
       if (listing) {
         if (!limited) throw new Error("Selecciona un rango de fechas o escribe un cliente o número de factura.");
-        const report = await readNetSuite({ type: "eva-read-cad-invoices-range", ...searchRange });
-        if (!("invoices" in report)) throw new Error("NetSuite no devolvió el reporte de facturas.");
-        reportAtPageLimit = report.invoices.length >= 50;
-        const names = [...new Set(report.invoices.map(({ customer }) => customer))];
+        const documents = await readReport(searchRange);
+        const names = [...new Set(documents.map(({ customer }) => customer))];
         const assignments = new Map<string, Assignment>();
         if (names.length) {
           const result = await supabase!.rpc("invoice_customer_assignments", {
             target_company: companyId, customer_names: names,
           });
-          if (result.error) setTerritoryError("No se pudo verificar el territorio de las facturas. Puedes verlas en Todos los territorios.");
+          if (result.error) setTerritoryError(
+            result.error.code === "PGRST202" || result.error.code === "42883"
+              ? "Falta instalar la función de territorios en Supabase. Aplica la migración 20261201060000."
+              : "No se pudo verificar el territorio de los documentos recibidos.",
+          );
           else for (const item of result.data as CustomerAssignment[]) {
             assignments.set(item.customer_name, {
               location: item.customer_location || "", route: item.route || "", seller: item.seller || "",
             });
           }
         }
-        for (const record of report.invoices) collect({ ...record, credit: false }, record.customer, assignments.get(record.customer));
+        for (const record of documents) collect({ ...record, credit: record.credit === true }, record.customer, assignments.get(record.customer));
       } else if (selected) {
         await applicable(selected, invoice || undefined);
       } else if (invoice && !customer) {
         let searchFailure: unknown;
         try {
-          const result = await readNetSuite({
-            type: "eva-read-cad-invoices-range", documentNumber: invoice,
-            ...(limited ? searchRange : { from: "2000-01-01", to: "2099-12-31" }),
-          }).catch((reason) => { searchFailure = reason; return null; });
-          const exact = result && "invoices" in result ? result.invoices.filter((record) => invoiceNumber(record.document) === invoice) : [];
+          const documents = await readReport(limited ? searchRange : { from: "2000-01-01", to: "2099-12-31" }, undefined, invoice);
+          const exact = documents.filter((record) => matchesReference(record.document, record.credit));
           async function addExact(records: typeof exact) {
             for (const record of records) {
               const hit = await supabase!.rpc("shared_customer_catalog", {
@@ -264,7 +361,7 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
               const assignment = fields ? {
                 route: fields["CAD Territory"] || "", seller: fields["Sales Rep"] || "", location: fields["Customer Location"] || "",
               } : undefined;
-              if (!Number.isFinite(amount(record.remaining)) && matches.length === 1 && assignment) {
+              if (!record.credit && !Number.isFinite(amount(record.remaining)) && matches.length === 1 && assignment) {
                 try {
                   await applicable({ id: matches[0].internal_id, name: record.customer,
                     aliases: [key(record.customer)], assignment }, invoice || undefined);
@@ -273,7 +370,7 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
                   incomplete = true;
                 }
               }
-              collect({ ...record, credit: false }, record.customer, assignment);
+              collect({ ...record, credit: record.credit === true }, record.customer, assignment);
             }
           }
           await addExact(exact);
@@ -283,12 +380,12 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
             if (days >= 1 && days <= 8) {
               const fallback = await Promise.allSettled(Array.from({ length: days }, (_, index) => {
                 const date = new Date(first + index * 86400000).toISOString().slice(0, 10);
-                return readNetSuite({ type: "eva-read-cad-invoices-range", from: date, to: date });
+                return readReport({ from: date, to: date });
               }));
               incomplete ||= fallback.some((attempt) => attempt.status === "rejected");
-              const found = fallback.flatMap((attempt) => attempt.status === "fulfilled" && "invoices" in attempt.value
-                ? attempt.value.invoices.filter((record) => invoiceNumber(record.document) === invoice) : []);
-              await addExact(found.slice(0, 1));
+              const found = fallback.flatMap((attempt) => attempt.status === "fulfilled"
+                ? attempt.value.filter((record) => matchesReference(record.document, record.credit)) : []);
+              await addExact(found);
             }
           }
         } catch (reason) {
@@ -333,13 +430,13 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
       }
       if (selected) remember(selected);
       setDidList(true);
-      setMatches([...next.values()]);
+      setMatches([...next.values()].sort((a, b) => b.date.localeCompare(a.date)));
       setOutsideRange(!listing && excludedByDate > 0);
       if (listing) {
         const dates = searchRange.from === searchRange.to ? displayRouteDate(searchRange.to)
           : `${displayRouteDate(searchRange.from)} a ${displayRouteDate(searchRange.to)}`;
         const limit = reportAtPageLimit ? " NetSuite devolvió una página de resultados. Busca por cliente o factura para acotar." : "";
-        setNotice(`${dates}.${limit}`);
+        setNotice(`${dates}.${limit}${incomplete ? " Una de las consultas de NetSuite falló; los resultados son parciales." : ""}`);
       } else if (invoice && !next.size && !excludedByDate) {
         setNotice("El reporte no devolvió esa referencia. Si conoces el cliente, prueba INV369059 / HAMPTON en el mismo campo.");
       } else {
@@ -365,7 +462,7 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
 
   function addToRoute(row: RouteRow) {
     if (row.unavailable) return;
-    setRows((previous) => previous.some((item) => item.key === row.key) ? previous : [...previous, row]);
+    setRows((previous) => previous.some((item) => sameDocument(item, row)) ? previous : [...previous, row]);
   }
 
   function moveRow(source: string, target: string) {
@@ -385,7 +482,6 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
     setRows((previous) => previous.map((row) => row.key === rowKey ? { ...row, ...changes } : row));
   }
 
-  const [googleSheet, setGoogleSheet] = useState<{ title: string; url: string }>();
   const { locations, routes, sellers } = routeAssignments(rows.map((row) => row.assignment));
   const resourceTerritories = locations.length ? locations : invoiceTerritory ? [invoiceTerritory] : [];
   const visibleLabels = (kind: string) => [...new Set(entries
@@ -401,11 +497,16 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
     company_id: companyId, title: sheetName, header: exportHeader, rows: rows.map(exportRow),
   });
 
+  function saveSheet(format: SavedSheet["format"], snapshot = routeHeader, name = draft.name, url?: string) {
+    const item = { id: crypto.randomUUID(), name, at: new Date().toISOString(), format, header: snapshot, rows, url };
+    setBook((previous) => ({ ...previous, history: [item, ...previous.history] }));
+  }
+
   async function publishGoogle() {
     if (exporting || missingGoogleFields.length || !sheetName.trim()) return;
     const sheetTab = window.open("about:blank", "_blank");
     if (sheetTab) sheetTab.opener = null;
-    setExporting(true); setPreviewError(""); setGoogleSheet(undefined);
+    setExporting(true); setPreviewError("");
     try {
       const response = await fetch("/api/route-sheet/google", {
         method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -413,7 +514,7 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "No se pudo crear la pestaña.");
-      setGoogleSheet(result);
+      saveSheet("Google Sheets", googleHeader, result.title || sheetName, result.url);
       preview.current?.close();
       if (sheetTab && !sheetTab.closed) sheetTab.location.replace(result.url);
       else window.location.assign(result.url);
@@ -433,6 +534,7 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
       const url = URL.createObjectURL(await response.blob());
       const link = window.document.createElement("a");
       link.href = url; link.download = "EVA-hoja-de-ruta.xlsx"; link.click();
+      saveSheet("Excel");
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (reason) {
       setError(message(reason));
@@ -443,8 +545,11 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
 
   return <div className="catalog-block">
     <form className="row billing-search" onSubmit={(event) => void consult(event)}>
-      <label className="billing-query">Cliente o factura<input maxLength={160} value={query} placeholder="Ej. HAMPTON o INV369059"
+      <label className="billing-query">Cliente o factura<input maxLength={160} value={query} placeholder="Ej. HAMPTON, INV369059 o CM123"
         onChange={(event) => { setQuery(event.target.value); setCustomers([]); setActiveCustomer(""); }} disabled={busy} /></label>
+      <label>Tipo<select value={documentType} onChange={(event) => setDocumentType(event.target.value)}>
+        <option value="all">Facturas y créditos</option><option value="INVOICE">Facturas</option><option value="CREDIT">Créditos</option>
+      </select></label>
       <label>Territorio<select value={invoiceTerritory} onChange={(event) => setInvoiceTerritory(event.target.value)}>
         <option value="">Todos los territorios</option>
         {invoiceTerritories.map((name) =>
@@ -489,12 +594,15 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
     </form>
     {busy && <p role="status">Consultando NetSuite…</p>}
     {!busy && (didList || notice) && <p role="status">
-      {didList && <>{visibleMatches.length} {visibleMatches.length === 1 ? "documento" : "documentos"}{invoiceTerritory && " en el territorio seleccionado"}. </>}
+      {didList && !(invoiceTerritory && territoryError) && <>{visibleMatches.length} {visibleMatches.length === 1 ? "documento" : "documentos"}{invoiceTerritory && " en el territorio seleccionado"}. </>}
       {notice}
       {didList && invoiceTerritory && unclassified > 0 && !territoryError &&
         ` ${unclassified} sin territorio confirmado. Disponibles en Todos los territorios.`}
     </p>}
-    {invoiceTerritory && territoryError && <p role="alert">{territoryError}</p>}
+    {invoiceTerritory && territoryError && <div role="alert" className="row">
+      <span>{territoryError}</span>
+      <button type="button" className="secondary" onClick={() => setInvoiceTerritory("")}>Ver todos los territorios</button>
+    </div>}
     {error && <p role="alert">{error}</p>}
     {error && activeCustomer && <p><a target="_blank" rel="noopener noreferrer"
       href={`https://5616726.app.netsuite.com/app/accounting/transactions/custpymt.nl?entity=${encodeURIComponent(activeCustomer)}`}>
@@ -508,16 +616,15 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
       <table aria-label="Coincidencias de NetSuite">
         <thead><tr><th>Cliente</th><th>Documento</th><th>Fecha del documento</th><th>Saldo</th><th>Ruta</th><th>Vendedor</th><th>Acción</th></tr></thead>
         <tbody>{visibleMatches.map((row) => {
-          const added = rows.some((entry) => entry.key === row.key || (row.kind !== "CREDIT" &&
-            entry.kind !== "CREDIT" && entry.document === row.document));
+          const added = rows.some((entry) => sameDocument(entry, row));
           return <tr key={row.key}>
-            <td>{row.customer}</td><td>{row.kind === "INVOICE" && row.invoiceId && /^[1-9]\d{0,17}$/.test(row.invoiceId)
-              ? <a href={`https://5616726.app.netsuite.com/app/accounting/transactions/custinvc.nl?id=${row.invoiceId}`}
+            <td>{row.customer}</td><td>{row.invoiceId && /^[1-9]\d{0,17}$/.test(row.invoiceId)
+              ? <a href={`https://5616726.app.netsuite.com/app/accounting/transactions/${row.kind === "CREDIT" ? "custcred" : "custinvc"}.nl?id=${row.invoiceId}`}
                   target="_blank" rel="noopener noreferrer">{row.document}</a>
               : row.document}</td><td>{displayRouteDate(row.date)}</td><td>{row.unavailable === "Saldo no disponible" ? "—" : money.format(row.amount)}</td>
             <td>{row.assignment?.route.trim() || "—"}</td>
             <td title={row.assignment?.seller}>{row.assignment?.seller.trim().split(/\s+/)[0] || "—"}</td>
-            <td>{row.unavailable || <button type="button" className="secondary" disabled={added}
+            <td>{row.unavailable || <button type="button" className="secondary" disabled={added || exporting}
               aria-label={added ? "Agregada" : "Agregar a la hoja de ruta"} title={added ? "Agregada" : "Agregar a la hoja de ruta"}
               onClick={() => addToRoute(row)}><Icon name={added ? "done" : "plus"} /></button>}</td>
           </tr>;
@@ -525,6 +632,29 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
       </table>
     </div>}
     <div className="catalog-block">
+      <div className="route-book">
+        <div className="route-book-tabs" role="group" aria-label="Hojas de ruta abiertas">
+          {book.drafts.map((item) => <button type="button" className="secondary" key={item.id}
+            aria-pressed={item.id === draft.id} disabled={exporting}
+            onClick={() => setBook((previous) => ({ ...previous, activeId: item.id }))}>
+            {item.name} · {item.rows.length}
+          </button>)}
+          <button type="button" className="secondary icon-button" title="Nueva hoja de ruta"
+            aria-label="Nueva hoja de ruta" disabled={exporting} onClick={addDraft}><Icon name="plus" /></button>
+        </div>
+        <aside className="route-book-history" aria-label="Historial de hojas de ruta">
+          <details>
+            <summary>Historial ({book.history.length})</summary>
+            {!book.history.length && <p className="muted">Aún no hay hojas guardadas ni exportadas.</p>}
+            <ul>{book.history.map((item) => <li key={item.id}>
+              <button className="link" type="button" disabled={exporting}
+                onClick={() => { setSavedSheet(item); historyDialog.current?.showModal(); }}>{item.name}</button>
+              <small>{item.format} · {new Date(item.at).toLocaleString("es")}</small>
+            </li>)}</ul>
+          </details>
+        </aside>
+      </div>
+      {storageError && <p role="alert">{storageError}</p>}
       <div className="billing-route-heading">
         <h3><Icon name="route" /> Hoja de ruta</h3>
         <CatalogAddDialog companyId={companyId} reload={reload} territories={territories} initialTerritory={invoiceTerritory} />
@@ -553,7 +683,7 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
             setGoogleHeader(routeHeader);
             setSheetName(defaultSheetTitle(header.date, routes)); setPreviewError(""); preview.current?.showModal();
           }} disabled={busy || exporting || !routeHeader.territory || !header.date}><Icon name="view" />Previsualizar Google Sheets</button>
-          {googleSheet && <a href={googleSheet.url} target="_blank" rel="noopener noreferrer">{googleSheet.title}</a>}
+          <button type="button" className="secondary" onClick={() => saveSheet("Guardada")} disabled={exporting}>Guardar en historial</button>
           <button type="button" className="secondary" onClick={() => { setRows([]); setNotice(""); }} disabled={busy || exporting}>Vaciar hoja</button>
         </div>
       </div>
@@ -599,6 +729,27 @@ export function NetSuiteLive({ companyId, token, territory, active }: { companyI
         </tr>)}</tbody>
       </table></div>
     </>}
+    <dialog ref={historyDialog} className="customer-dialog route-preview" aria-labelledby="route-history-title">
+      {savedSheet && <>
+        <div className="dialog-title">
+          <h2 id="route-history-title">{savedSheet.name}</h2>
+          <button type="button" className="secondary" onClick={() => historyDialog.current?.close()}>Cerrar</button>
+        </div>
+        {savedSheet.url && <a href={savedSheet.url} target="_blank" rel="noopener noreferrer">Abrir en Google Sheets</a>}
+        <dl className="customer-fields">{Object.entries(savedSheet.header).map(([field, value]) =>
+          <div key={field}><dt>{fields[field as keyof typeof fields]}</dt>
+            <dd>{field === "date" ? displayRouteDate(value) : value || "—"}</dd></div>)}</dl>
+        <div className="table-scroll"><table className="route-sheet-table">
+          <thead><tr>{columns.map((column) => <th scope="col" key={column}>{column}</th>)}</tr></thead>
+          <tbody>{savedSheet.rows.map((item) => <tr key={item.key}>
+            <td>{item.customer}</td><td>{item.kind}</td><td>{item.document}</td><td>{displayRouteDate(item.date)}</td>
+            <td>{item.kind === "INVOICE" ? money.format(item.amount) : ""}</td>
+            <td>{item.kind !== "INVOICE" ? money.format(item.amount) : ""}</td>
+            <td>{item.payment}</td><td>{item.check}</td><td>{item.received}</td><td>{item.comments}</td>
+          </tr>)}</tbody>
+        </table></div>
+      </>}
+    </dialog>
     <dialog ref={preview} className="customer-dialog route-preview" aria-labelledby="route-preview-title"
       onCancel={(event) => { if (exporting) event.preventDefault(); }}>
       <div className="dialog-title"><h2 id="route-preview-title">Vista previa de Google Sheets</h2>
