@@ -1,3 +1,4 @@
+import { readCustomerWorkbook } from "./read-customer-workbook.mjs";
 import { EVA_ORIGIN } from "./eva-origin.mjs";
 import { readApplicable } from "./read-applicable.mjs";
 import { readInvoices } from "./read-invoices.mjs";
@@ -67,8 +68,8 @@ async function openSearchTemporarily(windowId, searchUrl, reader = readInvoices,
   }
 }
 
-async function consultNetSuite(from, to, customerId, documentNumber, trace) {
-  const searchUrl = buildInvoiceSearch(from, to, customerId, documentNumber);
+async function consultNetSuite(from, to, customerId, documentNumber, trace, credit, locationId) {
+  const searchUrl = buildInvoiceSearch(from, to, customerId, documentNumber, credit, locationId);
   if (!searchUrl) return { error: "Selecciona un rango válido de fechas." };
   const tabs = await chrome.tabs.query({ url: `${NETSUITE_ORIGIN}/*` });
   const [selected] = tabs.filter((tab) => tab.id != null && tab.url && new URL(tab.url).origin === NETSUITE_ORIGIN)
@@ -101,6 +102,14 @@ async function consultApplicable(customerId, trace) {
   return openSearchTemporarily(tab.windowId, url, readApplicable, isPaymentPage, trace);
 }
 
+async function consultCustomers() {
+  const tabs = await chrome.tabs.query({ url: `${NETSUITE_ORIGIN}/*` });
+  const tab = tabs.find(({ id, url }) => id != null && url && new URL(url).origin === NETSUITE_ORIGIN);
+  if (!tab) return { error: "Abre NetSuite CAD e inicia sesión en el mismo perfil del navegador que EVA." };
+  const [execution] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readCustomerWorkbook });
+  return execution?.result ?? { error: "No se pudo leer el reporte de clientes." };
+}
+
 chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
   let callingUrl;
   try {
@@ -108,16 +117,23 @@ chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
   } catch {
     return false;
   }
-  if (!allowedOrigins.has(callingUrl.origin) || callingUrl.pathname.replace(/\/$/, "") !== "/employee"
-      || (sender.frameId ?? 0) !== 0 || !["eva-read-cad-invoices-range", "eva-read-applicable"].includes(request?.type)) return false;
+  if (!allowedOrigins.has(callingUrl.origin) || (sender.frameId ?? 0) !== 0) return false;
+  const path = callingUrl.pathname.replace(/\/$/, "");
+  if (request?.type === "eva-read-cad-customers") {
+    if (path !== "/business") return false;
+    void consultCustomers().then(respond).catch(() =>
+      respond({ error: "No se pudo descargar el reporte 2865. Verifica la sesión y el permiso de exportación en NetSuite." }));
+    return true;
+  }
+  if (path !== "/employee" || !["eva-read-cad-invoices-range", "eva-read-applicable"].includes(request?.type)) return false;
 
   const trace = request.diagnostic === true ? [] : undefined;
   const consultation = request.type === "eva-read-applicable"
     ? consultApplicable(request.customerId, trace)
-    : consultNetSuite(request.from, request.to, request.customerId, request.documentNumber, trace).then((first) => {
+    : consultNetSuite(request.from, request.to, request.customerId, request.documentNumber, trace, request.credit === true, request.locationId).then((first) => {
       if (first.invoices?.length === 0 && typeof request.documentNumber === "string" &&
-          /^INV\d{1,18}$/.test(request.documentNumber)) {
-        return consultNetSuite(request.from, request.to, request.customerId, request.documentNumber.slice(3), trace);
+          /^(INV|CM)\d{1,18}$/.test(request.documentNumber)) {
+        return consultNetSuite(request.from, request.to, request.customerId, request.documentNumber.replace(/^(INV|CM)/, ""), trace, request.credit === true, request.locationId);
       }
       return first;
     });

@@ -63,7 +63,7 @@ test("consulta 2866 desde una página de NetSuite diferente", async (context) =>
   context.mock.method(globalThis, "fetch", async (url) => {
     assert.equal(url.pathname, "/app/common/search/searchresults.nl");
     assert.equal(url.searchParams.get("searchid"), "2866");
-    assert.equal(url.searchParams.get("Transaction_LOCATION"), "@ALL@");
+    assert.equal(url.searchParams.get("Transaction_LOCATION"), "31");
     assert.equal(url.searchParams.get("sortdir"), "DESC");
     return new Response("<html>response</html>", { headers: { "Content-Type": "text/html" } });
   });
@@ -195,4 +195,187 @@ test("el enlace de la búsqueda 2866 usa el ID del registro y rechaza coincidenc
   assert.deepEqual(result.invoices.map(({ document, invoiceId }) => [document, invoiceId]), [
     ["INV369061", "98231"], ["INV369062", undefined], ["INV369063", undefined], ["INV369064", "456"],
   ]);
+});
+
+test("el reporte 2866 devuelve créditos con saldo e ID sin mezclar facturas", async () => {
+  const url = buildInvoiceSearch(range.from, range.to, undefined, "CM1", true);
+  assert.equal(url.searchParams.get("Transaction_TYPE"), "CustCred");
+  globalThis.location = { href: url.href };
+  globalThis.document = fixture(
+    ["Date", "Type", "Document Number", "Name", "Amount Remaining", "Internal ID"],
+    ["11/30/2026", "Invoice", "INV1", "Cliente demo", "28.00", "11"],
+    ["11/30/2026", "Credit Memo", "CM1", "Cliente demo", "15.00", "12"],
+  );
+  const result = await readInvoices(url.href, true);
+  assert.deepEqual(result.invoices.map(({ credit, document, remaining, invoiceId }) =>
+    ({ credit, document, remaining, invoiceId })),
+    [{ credit: true, document: "CM1", remaining: "15.00", invoiceId: "12" }]);
+});
+
+test("el reporte 2865 importa por ID interno y rechaza descargas inválidas antes de guardar", async (context) => {
+  const { readCustomers } = await import("../integrations/netsuite-browser/read-customers.mjs");
+  globalThis.location = { origin: "https://5616726.app.netsuite.com" };
+  const fetchMock = context.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url.searchParams.get("searchid"), "2865");
+    assert.equal(url.searchParams.get("csv"), "CSV");
+    assert.equal(options.credentials, "same-origin");
+    assert.equal(options.method, undefined);
+    return new Response('\uFEFFInternal ID,Name,Sales Rep,Customer Location,Cat Territory\r\n123,"Café, ""Azul""",,NJ,North\r\n');
+  });
+  assert.deepEqual(await readCustomers(), { customers: [
+    { internal_id: "123", fields: { Name: 'Café, "Azul"', "Sales Rep": "", "Customer Location": "NJ", "CAD Territory": "North" } },
+  ] });
+  fetchMock.mock.mockImplementation(async () => new Response("Internal ID,Name\n123,Uno\n123,Dos"));
+  assert.match((await readCustomers()).error, /duplicados/);
+  fetchMock.mock.mockImplementation(async () => new Response("<html>Sign In</html>"));
+  globalThis.DOMParser = class {
+    parseFromString() { return { querySelector: () => ({}) }; }
+  };
+  assert.match((await readCustomers()).error, /iniciar sesión/);
+});
+
+test("2865 lee la tabla completa en HTML y rechaza un listado parcial", async (context) => {
+  const { readCustomers } = await import("../integrations/netsuite-browser/read-customers.mjs");
+  globalThis.location = { origin: "https://5616726.app.netsuite.com" };
+  let total = 1;
+  globalThis.DOMParser = class {
+    parseFromString() {
+      const table = fixture(["", "Internal ID", "Company Name", "Sales Rep"], ["Edit", "123", "Café Azul", "Ana"]);
+      return {
+        body: { textContent: `Total: ${total}` },
+        querySelector: () => null,
+        querySelectorAll: (selector) => selector === "table" ? table.querySelectorAll() : [],
+      };
+    }
+  };
+  context.mock.method(globalThis, "fetch", async () => new Response("<html>Reporte</html>"));
+  assert.deepEqual(await readCustomers(), { customers: [
+    { internal_id: "123", fields: { "Company Name": "Café Azul", "Sales Rep": "Ana" } },
+  ] });
+  total = 51;
+  assert.match((await readCustomers()).error, /verificar el listado completo/);
+});
+
+test("2865 reúne dos páginas HTML antes de devolver los clientes", async (context) => {
+  const { readCustomers } = await import("../integrations/netsuite-browser/read-customers.mjs");
+  globalThis.location = { origin: "https://5616726.app.netsuite.com" };
+  globalThis.DOMParser = class {
+    parseFromString(source) {
+      const second = source.includes("segunda");
+      const grid = fixture(["Internal ID", "Name"], [second ? "12" : "11", second ? "Dos" : "Uno"]);
+      const next = { textContent: "Next", getAttribute: (name) => name === "href" ? "?searchid=2865&page=2" : null };
+      return {
+        body: { textContent: "Total: 2" },
+        querySelector: () => null,
+        querySelectorAll: (selector) => selector === "table" ? grid.querySelectorAll() : second ? [] : [next],
+      };
+    }
+  };
+  const fetchMock = context.mock.method(globalThis, "fetch", async (url) =>
+    new Response(url.searchParams.get("page") === "2" ? "<html>segunda</html>" : "<html>primera</html>"));
+  const { customers } = await readCustomers();
+  assert.deepEqual(customers.map((row) => row.internal_id), ["11", "12"]);
+  assert.equal(fetchMock.mock.callCount(), 3);
+});
+
+test("2865 solicita la exportación Excel con un token obtenido del reporte", async (context) => {
+  const { readCustomerWorkbook } = await import("../integrations/netsuite-browser/read-customer-workbook.mjs");
+  const origin = "https://5616726.app.netsuite.com";
+  globalThis.location = { origin, href: origin + "/app/center/card.nl" };
+  const token = "synthetic-test-token123";
+  globalThis.DOMParser = class {
+    parseFromString() {
+      return { querySelectorAll: (selector) => selector.startsWith("input") ? [{ value: token }] : [] };
+    }
+  };
+  const workbook = Uint8Array.of(0x50, 0x4b, 3, 4, 5);
+  const network = context.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(options.credentials, "same-origin");
+    assert.equal(url.origin, origin);
+    assert.equal(url.searchParams.get("searchid"), "2865");
+    if (url.pathname.endsWith(".nl")) return new Response("<html>Reporte</html>");
+    assert.equal(url.pathname, "/app/common/search/searchresults.xls");
+    assert.equal(url.searchParams.get("_csrf"), token);
+    assert.equal(url.searchParams.get("OfficeXML"), "T");
+    assert.equal(url.searchParams.get("csv"), "Export");
+    return new Response(workbook);
+  });
+  assert.deepEqual(await readCustomerWorkbook(), { workbook: Buffer.from(workbook).toString("base64") });
+  assert.equal(network.mock.callCount(), 2);
+  network.mock.mockImplementation(async () => new Response("<html>NetSuite</html>"));
+  assert.match((await readCustomerWorkbook()).error, /no devolvió un archivo XLSX/);
+});
+
+
+test("la búsqueda 2866 sigue el enlace Next y combina todas las páginas sin duplicados", async (context) => {
+  const origin = "https://5616726.app.netsuite.com";
+  const firstUrl = buildInvoiceSearch(range.from, range.to);
+  const secondUrl = new URL(firstUrl);
+  secondUrl.searchParams.set("start", "50");
+  globalThis.location = { href: firstUrl.href };
+  const page = (second) => {
+    const records = fixture(
+      ["Date", "Type", "Document Number", "Name", "Status", "Amount Remaining"],
+      ...(second
+        ? [["12/01/2026", "Invoice", "INV2", "Cliente dos", "Open", "20.00"]]
+        : [["11/30/2026", "Invoice", "INV1", "Cliente uno", "Open", "10.00"]]),
+    );
+    return {
+      querySelector: () => null,
+      querySelectorAll(selector) {
+        if (selector === "table") return records.querySelectorAll();
+        if (selector === "a[href]" && !second) return [{
+          textContent: "Next",
+          getAttribute(name) { return name === "href" ? secondUrl.href : null; },
+        }];
+        return [];
+      },
+    };
+  };
+  globalThis.DOMParser = class {
+    parseFromString(html) { return page(html.includes("page-two")); }
+  };
+  const fetchMock = context.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(options.credentials, "same-origin");
+    assert.equal(url.origin, origin);
+    return new Response(url.searchParams.get("start") === "50" ? "<html>page-two</html>" : "<html>page-one</html>",
+      { headers: { "Content-Type": "text/html" } });
+  });
+  const result = await readInvoices(firstUrl.href);
+  assert.equal(fetchMock.mock.callCount(), 2);
+  assert.equal(result.complete, true);
+  assert.equal(result.pages, 2);
+  assert.deepEqual(result.invoices.map((item) => item.document), ["INV1", "INV2"]);
+});
+
+test("si falla una página siguiente, NetSuite no presenta la primera página como resultado completo", async (context) => {
+  const firstUrl = buildInvoiceSearch(range.from, range.to);
+  const secondUrl = new URL(firstUrl);
+  secondUrl.searchParams.set("start", "50");
+  globalThis.location = { href: firstUrl.href };
+  const records = fixture(
+    ["Date", "Type", "Document Number", "Name", "Status", "Amount Remaining"],
+    ["11/30/2026", "Invoice", "INV1", "Cliente uno", "Open", "10.00"],
+  );
+  globalThis.DOMParser = class {
+    parseFromString() {
+      return {
+        querySelector: () => null,
+        querySelectorAll(selector) {
+          if (selector === "table") return records.querySelectorAll();
+          if (selector === "a[href]") return [{
+            textContent: "Next",
+            getAttribute(name) { return name === "href" ? secondUrl.href : null; },
+          }];
+          return [];
+        },
+      };
+    }
+  };
+  context.mock.method(globalThis, "fetch", async (url) => url.searchParams.has("start")
+    ? new Response("Unavailable", { status: 503, headers: { "Content-Type": "text/html" } })
+    : new Response("<html>page-one</html>", { headers: { "Content-Type": "text/html" } }));
+  const result = await readInvoices(firstUrl.href);
+  assert.match(result.error, /No se mostrarán resultados parciales/);
+  assert.equal(result.invoices, undefined);
 });
