@@ -393,6 +393,7 @@ test("empresa, invitaciones, roles y revocación con RLS", async () => {
     assert.equal((await query("select count(*)::integer as count from public.company_members where company_id = $1 and user_id = $2", [company, driver]))[0].count, 1);
     await assert.rejects(query("insert into public.route_catalog (company_id, kind, label) values ($1, 'vehicle', 'Nuevo sin territorio')", [company]), /route_catalog_territory_required/);
     await db.exec(await readFile(new URL("../supabase/migrations/20261201050000_eva_invoice_territories.sql", import.meta.url), "utf8"));
+    await db.exec(await readFile(new URL("../supabase/migrations/20261201060000_eva_invoice_territory_lookup.sql", import.meta.url), "utf8"));
     const assignments = "select * from invoice_customer_assignments($1, array['BRAVO SUPERMARKET CLIFTON', 'Cliente desconocido'])";
     await login(employee);
     assert.deepEqual(await query(assignments, [company]), [{

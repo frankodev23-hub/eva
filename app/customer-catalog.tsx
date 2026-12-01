@@ -4,11 +4,11 @@ import { Icon } from "./eva-icon";
 
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { action, api, message, supabase } from "./client";
+import { requestNetSuite } from "./netsuite-bridge";
 import { FollowupCalendar, FollowupDialog } from "./followup";
 
 type Customer = { internal_id: string; fields: Record<string, string | number | boolean | null> };
 type Totals = { created: number; updated: number; unchanged: number };
-type Import = { sheet: string; columns: string[]; totals: Totals; sample: Customer[] };
 type History = { id: string; file_name: string; imported_at: string; created_count: number; updated_count: number; unchanged_count: number };
 const PAGE_SIZE = 25;
 
@@ -34,8 +34,6 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [history, setHistory] = useState<History[]>([]);
   const [detail, setDetail] = useState<Customer>();
-  const [file, setFile] = useState<File>();
-  const [preview, setPreview] = useState<Import>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -80,25 +78,23 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
     finally { setBusy(false); }
   }
 
-  async function upload(previewOnly: boolean) {
-    if (!file) return;
+  async function syncCustomers() {
     await run(async () => {
-      if (previewOnly) setPreview(undefined);
+      const { workbook } = await requestNetSuite<{ workbook?: string }>({ type: "eva-read-cad-customers" });
+      if (!workbook) throw new Error("Recarga la extensión EVA | CAD v 1.8.4 para importar el Excel de NetSuite.");
+      const bytes = Uint8Array.from(atob(workbook), (character) => character.charCodeAt(0));
       const body = new FormData();
-      body.append("file", file);
-      const response = await fetch(`${api}/v1/companies/${id}/customers/import?preview=${previewOnly}`, {
+      body.append("file", new Blob([bytes], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      }), "NetSuite-reporte-2865.xlsx");
+      const response = await fetch(`${api}/v1/companies/${id}/customers/import?preview=false`, {
         method: "POST", headers: { Authorization: `Bearer ${token}` }, body,
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "No se pudo procesar el Excel.");
-      const imported: Import = result;
-      if (previewOnly) {
-        setPreview(imported);
-        return;
-      }
-      setPreview(undefined);
+      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "No se pudo importar el Excel de NetSuite.");
+      const totals = result.totals as Totals;
       setDetail(undefined);
-      setStatus(`Importación guardada: ${imported.totals.created} nuevos, ${imported.totals.updated} actualizados y ${imported.totals.unchanged} sin cambios.`);
+      setStatus(`Catálogo actualizado: ${totals.created} nuevos, ${totals.updated} actualizados y ${totals.unchanged} sin cambios.`);
       await Promise.all([loadHistory(), loadCustomers(new AbortController().signal), onImport?.()]);
     });
   }
@@ -125,6 +121,9 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
   <div className="customer-dashboard-main">
   <section className="card" aria-labelledby="customer-heading">
     <div className="row followup-heading"><h2 id="customer-heading">{mode === "business" ? "Catálogo de clientes" : shared ? "Clientes de la empresa" : mode === "sales" ? "Mis clientes" : "Clientes de mi ubicación"}</h2>
+      {mode === "business" && <button type="button" disabled={busy || savedAccount !== "5616726"} onClick={() => void syncCustomers()}>
+        <Icon name="refresh" />{busy ? "Procesando…" : "Actualizar clientes desde NetSuite"}
+      </button>}
       {mode !== "business" && <button type="button" onClick={() => setFollowup("global")}><Icon name="message" />Hablar con EVA</button>}
     </div>
     {(mode === "sales" || mode === "employee") && <div className="row">
@@ -169,17 +168,7 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
     {detail && <CustomerDialog customer={detail} onClose={() => setDetail(undefined)}>
       {netSuiteLink(detail)}
     </CustomerDialog>}
-    {mode === "business" && <details className="catalog-block" open={preview ? true : undefined}>
-      <summary>Importar clientes y configurar NetSuite</summary>
-    {mode === "business" && <div className="columns catalog-settings">
-      <form className="stack" onSubmit={(event) => { event.preventDefault(); void upload(true); }}>
-        <label>Excel de clientes (.xlsx)
-          <input type="file" accept=".xlsx" disabled={busy} required onChange={(event) => {
-            setFile(event.target.files?.[0]); setPreview(undefined);
-          }} />
-        </label>
-        <button disabled={!file || busy}>Revisar Excel</button>
-      </form>
+    {mode === "business" && <div className="catalog-settings catalog-block">
       <form className="stack" onSubmit={saveAccount}>
         <label>ID de cuenta de NetSuite
           <input value={account} onChange={(event) => setAccount(event.target.value)}
@@ -188,15 +177,6 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
         <button className="secondary" disabled={busy}><Icon name="done" />Guardar cuenta</button>
       </form>
     </div>}
-    {preview && <section className="catalog-block" aria-label="Vista previa del Excel">
-      <h3>Vista previa · {preview.sheet}</h3>
-      <Summary totals={preview.totals} />
-      <details><summary>Columnas detectadas ({preview.columns.length})</summary><p>{preview.columns.join(", ")}</p></details>
-      <ul>{preview.sample.map((item) => <li key={item.internal_id}>{item.internal_id} · {customerName(item)}</li>)}</ul>
-      <p className="muted">Las celdas vacías conservan los valores existentes. Los clientes ausentes del Excel permanecen en el catálogo.</p>
-      <button disabled={busy} onClick={() => void upload(false)}>Confirmar importación</button>
-    </section>}
-    </details>}
     {mode === "business" && <details className="catalog-block">
       <summary>Últimas importaciones</summary>
       {history.length === 0 && <p className="muted">Aún no hay importaciones.</p>}
