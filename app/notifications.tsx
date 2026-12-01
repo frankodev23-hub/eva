@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "./client";
 
 type Task = { id: string; customer_name: string; body: string; due_at: string | null;
@@ -12,14 +12,19 @@ export function Notifications({ company }: { company: string }) {
   const [completed, setCompleted] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string>();
+  const requestNumber = useRef(0);
   const load = useCallback(async () => {
+    const request = ++requestNumber.current;
+    const unique = (data: Task[]) => [...new Map(data.map((task) => [task.id, task])).values()];
     const response = await supabase!.rpc("customer_notifications_inbox", { target_company: company, show_completed: false });
+    if (request !== requestNumber.current) return;
     if (response.error) setError(response.error.message);
-    else setPending(response.data as Task[]);
+    else setPending(unique(response.data as Task[]));
     if (completed) {
       const result = await supabase!.rpc("customer_notifications_inbox", { target_company: company, show_completed: true });
+      if (request !== requestNumber.current) return;
       if (result.error) setError(result.error.message);
-      else setHistory(result.data as Task[]);
+      else setHistory(unique(result.data as Task[]));
     }
   }, [company, completed]);
 
@@ -30,6 +35,7 @@ export function Notifications({ company }: { company: string }) {
     window.addEventListener("focus", refresh);
     window.addEventListener("eva-notification-change", refresh);
     return () => {
+      requestNumber.current++;
       window.clearInterval(interval);
       window.removeEventListener("focus", refresh);
       window.removeEventListener("eva-notification-change", refresh);

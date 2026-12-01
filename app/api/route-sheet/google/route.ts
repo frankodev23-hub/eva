@@ -1,4 +1,5 @@
 import { createSign, randomInt } from "node:crypto";
+import { exportDocumentNumber, missingRouteFields, sheetDateSerial } from "../../../route-export";
 import { createClient } from "@supabase/supabase-js";
 
 export const runtime = "nodejs";
@@ -52,7 +53,7 @@ export async function POST(request: Request) {
 
   let payload;
   try { payload = await request.json(); } catch { return informational("Hoja inválida.", 400); }
-  const { company_id, rows, header } = payload || {};
+  const { company_id, rows, header, title: rawTitle } = payload || {};
   if (company_id !== company) return informational("Google Sheets está habilitado para otra empresa.", 403);
   if (!header || !Array.isArray(rows) || !rows.length || rows.length > 2000 ||
       !fields.every((field) => typeof header[field] === "string" && header[field].length <= 3000) ||
@@ -63,6 +64,9 @@ export async function POST(request: Request) {
           typeof row[field] === "string" && row[field].length <= 300))) {
     return informational("Revisa los datos de la hoja de ruta.", 400);
   }
+
+  const missing = missingRouteFields(header);
+  if (missing.length) return informational(`Completa los campos obligatorios: ${missing.join(", ")}.`, 400);
 
   const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
     { global: { headers: { Authorization: authorization } }, auth: { persistSession: false } });
@@ -96,8 +100,15 @@ export async function POST(request: Request) {
       return informational("El rango de detalle está fuera de la plantilla Nuevo.", 503);
     }
     const sheetId = randomInt(1, 2147483647);
-    const title = `${header.date || new Date().toISOString().slice(0, 10)} ${header.route || "Ruta"}`
-      .replace(/[\\/?*\[\]:]/g, "-").trim().slice(0, 83) + ` · ${sheetId}`;
+    const title = typeof rawTitle === "string" ? rawTitle.trim() : "";
+    const dateSerial = sheetDateSerial(header.date);
+    if (!title || title.length > 100 || /[\\/?*\[\]:]/.test(title)) {
+      return informational("Escribe un nombre válido para la pestaña.", 400);
+    }
+    if (dateSerial === null) return informational("Selecciona una fecha válida.", 400);
+    if (workbook.sheets.some(({ properties }) => properties.title.toLowerCase() === title.toLowerCase())) {
+      return informational("Ya existe una pestaña con ese nombre. Elige otro en la vista previa.", 409);
+    }
     const update = (position: ReturnType<typeof location>, values: Cell[][]) => ({
       updateCells: { start: { sheetId, ...position }, fields: "userEnteredValue",
         rows: values.map((row) => ({ values: row.map(cell) })) },
@@ -106,7 +117,7 @@ export async function POST(request: Request) {
       const row = rows[index];
       if (!row) return Array<Cell>(8).fill(null);
       const invoice = row.kind === "INVOICE";
-      return [row.customer, row.kind, row.document, invoice ? row.amount : null,
+      return [row.customer, row.kind, exportDocumentNumber(row.document), invoice ? row.amount : null,
         invoice ? null : row.amount, row.payment || null, row.check || null, row.received];
     });
     const result = await fetch(`${endpoint}:batchUpdate`, {
@@ -118,6 +129,11 @@ export async function POST(request: Request) {
         } },
         ...headers.map(({ position, value }, index) => {
           const field = fields[index];
+          if (field === "date") return {
+            updateCells: { start: { sheetId, ...position }, fields: "userEnteredValue,userEnteredFormat.numberFormat",
+              rows: [{ values: [{ userEnteredValue: { numberValue: dateSerial },
+                userEnteredFormat: { numberFormat: { type: "DATE", pattern: "mm/dd/yyyy" } } }] }] },
+          };
           const labeled = field === "fuel" && mapping.fuel === "D1" ? "$$ GASOLINA:" :
             field === "extras" && mapping.extras === "D2" ? "$$ EXTRAS:" : "";
           return update(position, [[labeled ? [labeled, value].filter(Boolean).join(" ") : value || null]]);

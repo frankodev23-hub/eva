@@ -376,6 +376,22 @@ test("empresa, invitaciones, roles y revocación con RLS", async () => {
     await login(other);
     assert.deepEqual(await query("select * from customer_notifications_inbox($1, false)", [company]), []);
     assert.deepEqual(await query("select id from customer_followups where id = $1", [task.id]), []);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261201030000_eva_route_territories.sql", import.meta.url), "utf8"));
+    await login(employee);
+    await query("select add_route_catalog_at_territory($1, 'vehicle', 'Unidad 7', 'Pennsylvania')", [company]);
+    const territoryCatalog = await query("select * from list_route_catalog_by_territory($1)", [company]);
+    assert(territoryCatalog.some((entry) => entry.kind === "vehicle" && entry.label === "Unidad 7" && entry.territory === "Pennsylvania"));
+    assert(territoryCatalog.some((entry) => entry.kind === "seller" && entry.label === "Rep Dos" && entry.territory === "Pennsylvania"));
+    await login(other);
+    assert.deepEqual(await query("select * from list_route_catalog_by_territory($1)", [company]), []);
+    await db.exec("reset role");
+    await query("update public.companies set name = 'CAD Import Inc' where id = $1", [company]);
+    await query("insert into public.route_catalog (company_id, kind, label) values ($1, 'driver', 'Sin territorio'), ($2, 'vehicle', 'Otra empresa')", [company, otherCompany]);
+    await db.exec(await readFile(new URL("../supabase/migrations/20261201040000_eva_route_catalog_territory_check.sql", import.meta.url), "utf8"));
+    assert.deepEqual(await query("select label from public.route_catalog where label in ('Sin territorio','Otra empresa')"), [{ label: "Otra empresa" }]);
+    assert.equal((await query("select count(*)::integer as count from public.company_members where company_id = $1 and user_id = $2", [company, driver]))[0].count, 1);
+    await assert.rejects(query("insert into public.route_catalog (company_id, kind, label) values ($1, 'vehicle', 'Nuevo sin territorio')", [company]), /route_catalog_territory_required/);
   } finally {
     await db.close();
   }

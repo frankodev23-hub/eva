@@ -158,3 +158,38 @@ details > summary, input[type=file] { max-width: 100%; }
   .session { font-size: .76rem; }
   .business-navigation button { flex: 1 1 auto; }
 }
+
+.route-preview { max-width: min(72rem, calc(100% - 2rem)); }
+.route-preview .route-sheet-table { min-width: 780px; }
+.route-preview .table-scroll { max-height: 46vh; }
+
+.route-row-actions { display: flex; align-items: center; gap: .2rem; }
+.route-row-actions button { padding: .15rem .4rem; min-width: 1.65rem; }
+.row-handle { cursor: grab; }
+.row-handle:active { cursor: grabbing; }
+.route-sheet-table tr[data-drop-target="true"] td { box-shadow: inset 0 2px var(--accent); }
+/* Indexes include the controls column in the editable table only. */
+.route-sheet-table:has(.route-row-actions) :is(td, th):nth-child(4) { text-align: left; }
+.route-sheet-table:has(.route-row-actions) :is(td, th):is(:nth-child(5), :nth-child(6), :nth-child(9)) { text-align: right; }
+
+.billing-customer-select { margin-block: .6rem; width: min(100%, 28rem); }
+.route-sheet-table :is(td, th):is(:nth-child(4), :nth-child(8)),
+.route-sheet-table:has(.route-row-actions) :is(td, th):is(:nth-child(5), :nth-child(6), :nth-child(9)) {
+  text-align: left;
+}
+.route-sheet-table:not(:has(.route-row-actions)) :is(td, th):is(:nth-child(5), :nth-child(6), :nth-child(9)),
+.route-sheet-table:has(.route-row-actions) :is(td, th):is(:nth-child(6), :nth-child(7), :nth-child(10)) {
+  text-align: right;
+}
+
+.employee-workspace { display: grid; grid-template-columns: minmax(0, 3fr) minmax(13rem, 1fr); gap: .85rem; align-items: start; }
+.employee-workspace-main, .employee-workspace-notifications { min-width: 0; }
+.employee-workspace-notifications { position: sticky; top: .75rem; }
+.employee-workspace-notifications .followup-entry { overflow-wrap: anywhere; }
+.billing-customer-select { margin-block: 0; width: min(100%, 19rem); }
+.billing-search { align-items: end; }
+.catalog-filters { margin-top: .8rem; }
+@media (max-width: 950px) {
+  .employee-workspace { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .employee-workspace-notifications { position: static; order: -1; }
+}

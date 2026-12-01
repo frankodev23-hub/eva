@@ -4,17 +4,18 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { message, supabase } from "./client";
 
 type EditableKind = "route" | "driver" | "vehicle";
-export type CatalogEntry = { kind: EditableKind | "seller"; label: string };
+export type CatalogEntry = { kind: EditableKind | "seller"; label: string; territory: string | null };
 const labels = { route: "Ruta", driver: "Chofer", vehicle: "Vehículo" };
 
 export function useRouteCatalog(companyId: string) {
   const [entries, setEntries] = useState<CatalogEntry[]>([]);
   const [error, setError] = useState("");
   const reload = useCallback(async () => {
-    const result = await supabase!.rpc("list_route_catalog", { target_company: companyId });
+    const result = await supabase!.rpc("list_route_catalog_by_territory", { target_company: companyId });
     if (result.error) setError(result.error.message);
     else {
-      setEntries(result.data as CatalogEntry[]);
+      setEntries((result.data as CatalogEntry[]).filter((entry) =>
+        !["driver", "vehicle"].includes(entry.kind) || Boolean(entry.territory?.trim())));
       setError("");
     }
   }, [companyId]);
@@ -22,7 +23,8 @@ export function useRouteCatalog(companyId: string) {
   return { entries, error, reload };
 }
 
-export function CatalogEditor({ companyId, reload }: { companyId: string; reload: () => Promise<void> }) {
+export function CatalogEditor({ companyId, reload, territories = [], initialTerritory = "" }: { companyId: string; reload: () => Promise<void>; territories?: string[]; initialTerritory?: string }) {
+  const [territory, setTerritory] = useState(initialTerritory);
   const [kind, setKind] = useState<EditableKind>("route");
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
@@ -33,8 +35,8 @@ export function CatalogEditor({ companyId, reload }: { companyId: string; reload
     if (!label.trim()) return;
     setBusy(true); setStatus(""); setError("");
     try {
-      const result = await supabase!.rpc("add_route_catalog", {
-        target_company: companyId, entry_kind: kind, entry_label: label.trim(),
+      const result = await supabase!.rpc("add_route_catalog_at_territory", {
+        target_company: companyId, entry_kind: kind, entry_label: label.trim(), entry_territory: territory.trim(),
       });
       if (result.error) throw new Error(result.error.message);
       setLabel("");
@@ -52,6 +54,9 @@ export function CatalogEditor({ companyId, reload }: { companyId: string; reload
         {Object.entries(labels).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
       </select></label>
       <label>Nombre<input required maxLength={120} value={label} onChange={(event) => setLabel(event.target.value)} disabled={busy} /></label>
+      <label>Territorio<input list="catalog-territories" value={territory} maxLength={120} required={kind !== "route"}
+        onChange={(event) => setTerritory(event.target.value)} disabled={busy} /></label>
+      <datalist id="catalog-territories">{territories.map((name) => <option key={name} value={name} />)}</datalist>
       <button disabled={busy || !label.trim()}>{busy ? "Guardando…" : "Agregar al catálogo"}</button>
     </form>
     {status && <p role="status">{status}</p>}
@@ -61,13 +66,39 @@ export function CatalogEditor({ companyId, reload }: { companyId: string; reload
 
 export function RouteCatalogAdmin({ companyId }: { companyId: string }) {
   const { entries, reload, error } = useRouteCatalog(companyId);
+  const [filterKind, setFilterKind] = useState<CatalogEntry["kind"]>("route");
+  const [filterTerritory, setFilterTerritory] = useState("");
+  const [filterText, setFilterText] = useState("");
+  const types = { ...labels, seller: "Vendedor" };
+  const visible = entries.filter((entry) => entry.kind === filterKind &&
+    (!filterTerritory || entry.territory === filterTerritory) &&
+    entry.label.toLowerCase().includes(filterText.trim().toLowerCase()));
   return <section className="card">
     <h2>Catálogo de rutas</h2>
-    <CatalogEditor companyId={companyId} reload={reload} />
+    <details><summary>Agregar al catálogo</summary>
+      <CatalogEditor companyId={companyId} reload={reload} territories={catalogTerritories(entries)} />
+    </details>
     {error && <p role="alert">{error}</p>}
-    <dl>{Object.entries({ ...labels, seller: "Vendedor" }).map(([kind, label]) => <div key={kind}>
-      <dt><strong>{label}</strong></dt>
-      <dd>{entries.filter((entry) => entry.kind === kind).map((entry) => entry.label).join(", ") || "Sin registros"}</dd>
-    </div>)}</dl>
+    <div className="row catalog-filters">
+      <label>Tipo<select value={filterKind} onChange={(event) => setFilterKind(event.target.value as CatalogEntry["kind"])}>
+        {Object.entries(types).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+      </select></label>
+      <label>Territorio<select value={filterTerritory} onChange={(event) => setFilterTerritory(event.target.value)}>
+        <option value="">Todos los territorios</option>
+        {catalogTerritories(entries).map((name) => <option key={name}>{name}</option>)}
+      </select></label>
+      <label>Buscar<input value={filterText} onChange={(event) => setFilterText(event.target.value)} /></label>
+    </div>
+    <div className="table-scroll"><table aria-label="Catálogo de rutas">
+      <thead><tr><th scope="col">Nombre</th><th scope="col">Territorio</th></tr></thead>
+      <tbody>{visible.map((entry) => <tr key={JSON.stringify([entry.kind, entry.label, entry.territory])}>
+        <td>{entry.label}</td><td>{entry.territory || "Sin asignar"}</td>
+      </tr>)}
+      {!visible.length && <tr><td colSpan={2}>Sin registros.</td></tr>}</tbody>
+    </table></div>
   </section>;
+}
+
+export function catalogTerritories(entries: CatalogEntry[]) {
+  return [...new Set(entries.flatMap((entry) => entry.territory ? [entry.territory] : []))].sort();
 }

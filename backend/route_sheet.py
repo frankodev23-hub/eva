@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 from io import BytesIO
 from typing import Annotated, Literal
@@ -11,7 +12,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.properties import PageSetupProperties
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 from starlette.concurrency import run_in_threadpool
 
 router = APIRouter()
@@ -27,13 +28,22 @@ AMOUNT_FORMAT = '"$"#,##0.00;-"$"#,##0.00'
 
 class RouteHeader(BaseModel):
     date: HeaderText
-    route: HeaderText
+    route: Annotated[str, StringConstraints(max_length=3000)]
     driver: HeaderText
     vehicle: HeaderText
     sellers: Annotated[str, StringConstraints(max_length=3000)]
     mileage: HeaderText
     fuel: HeaderText
     extras: HeaderText
+    territory: HeaderText
+
+    @model_validator(mode="after")
+    def required_route_fields(self):
+        for name in ("date", "territory", "route", "driver", "vehicle", "sellers"):
+            if not getattr(self, name).strip():
+                raise ValueError(f"Completa el campo {name}.")
+        date.fromisoformat(self.date)
+        return self
 
 
 class RouteRow(BaseModel):
@@ -82,6 +92,12 @@ def build_workbook(sheet: RouteSheet) -> bytes:
         page[start] = label
         page[start].font = Font(bold=True)
         write_text(end, value)
+    if header.date:
+        try:
+            page["B3"] = date.fromisoformat(header.date)
+            page["B3"].number_format = "mm/dd/yyyy"
+        except ValueError:
+            pass
     page.merge_cells("B4:I4")
     page.merge_cells("A6:C6")
     page["A6"] = "GRAN TOTAL"

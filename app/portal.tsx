@@ -198,8 +198,13 @@ function Workspace({ session, mode }: { session: Session; mode: PortalMode }) {
             {mode === "business" ? "Ir a Login Employee" : "Ir a Login Business"}
           </Link></p>}
     </Section>}
-    {company && mode === "employee" && <Notifications key={company.id} company={company.id} />}
-    {company && <Team key={company.id} company={company} session={session} />}
+    {company && mode === "employee" && <div className="employee-workspace" key={company.id}>
+      <div className="employee-workspace-main"><Team company={company} session={session} /></div>
+      <aside className="employee-workspace-notifications" aria-label="Bandeja de notificaciones">
+        <Notifications company={company.id} />
+      </aside>
+    </div>}
+    {company && mode !== "employee" && <Team key={company.id} company={company} session={session} />}
   </>;
 }
 
@@ -268,7 +273,7 @@ function Team({ company, session }: { company: Company; session: Session }) {
     });
     if (billingRole && employeeBilling) return <>
       <div className="business-navigation"><button className="secondary" onClick={() => setEmployeeBilling(false)}>Clientes y agenda</button></div>
-      <Billing company={company} token={session.access_token} />
+      <Billing company={company} token={session.access_token} territory={current?.customer_location} />
     </>;
     return <>
       {billingRole && <div className="business-navigation"><button onClick={() => setEmployeeBilling(true)}>Volver a Facturación</button></div>}

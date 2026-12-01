@@ -38,6 +38,7 @@ export async function readInvoices(searchUrl, renderOnly = false, diagnostic = f
     const filter = doc.querySelector?.('[name="Transaction_TRANID"], [id="Transaction_TRANID"]');
     report({ phase: "html", tables: tables.length, documentFilterPresent: Boolean(filter),
       documentFilterMatchesRequest: filter ? filter.value === request.searchParams.get("Transaction_TRANID") : null });
+    let emptyResult = null;
     for (const table of tables) {
       const rows = Array.from(table.rows);
       // Ignore layout tables whose rows contain other tables, and repeated content outside the results grid.
@@ -59,17 +60,23 @@ export async function readInvoices(searchUrl, renderOnly = false, diagnostic = f
         let otherNumbers = 0;
         for (const row of rows.slice(index + 1)) {
           const cells = Array.from(row.cells);
-          const documentCell = cells[columns.document];
-          const linked = text(documentCell?.querySelector("a"));
-          const key = /\d/.test(linked) ? linked : text(documentCell);
+          const references = names.flatMap((name, column) => {
+            if (!labels.document.includes(name)) return [];
+            const documentCell = cells[column];
+            const linked = text(documentCell?.querySelector("a"));
+            return [linked, text(documentCell)].filter(Boolean);
+          });
+          const numberOf = (reference) => reference.match(/INV\s*#?\s*(\d+)\s*$/i)?.[1] || reference.trim();
+          const key = requestedNumber
+            ? references.find((reference) => numberOf(reference) === requestedNumber)
+            : references.find((reference) => /INV\s*#?\s*\d+\s*$/i.test(reference)) || references.find((reference) => /\d/.test(reference));
           const customer = text(cells[columns.customer]);
           const date = text(cells[columns.date]);
           const type = normalized(text(cells[columns.type]));
-          if (!key || !customer || !/\d{1,4}[/-]\d{1,2}[/-]\d{1,4}/.test(date)) { missingFields++; continue; }
+          if (!references.length || !customer || !/\d{1,4}[/-]\d{1,2}[/-]\d{1,4}/.test(date)) { missingFields++; continue; }
           if (type && !["invoice", "factura", "custinvc"].includes(type)) { otherTypes++; continue; }
           recognizedRows++;
-          const number = key.match(/INV\s*#?\s*(\d+)\s*$/i)?.[1] || key.trim();
-          if (requestedNumber && requestedNumber !== number) { otherNumbers++; continue; }
+          if (!key) { otherNumbers++; continue; }
           invoices.push({ ...Object.fromEntries(Object.entries(columns)
             .filter(([field]) => field !== "type")
             .map(([field, column]) => [field, text(cells[column]).slice(0, 250)])), document: key.slice(-250) });
@@ -77,13 +84,15 @@ export async function readInvoices(searchUrl, renderOnly = false, diagnostic = f
         }
         report({ phase: "rows", recognizedRows, missingFields, otherTypes, otherNumbers, matched: invoices.length,
           matchedWithoutBalance: invoices.filter((invoice) => !invoice.remaining).length });
-        if (invoices.length || (requestedNumber && recognizedRows)) return { invoices, hasStatus: columns.status >= 0, hasRemaining: columns.remaining >= 0 };
+        const result = { invoices, hasStatus: columns.status >= 0, hasRemaining: columns.remaining >= 0 };
+        if (invoices.length) return result;
+        if (requestedNumber && recognizedRows) emptyResult = result;
         if (/no records|no results|no se encontraron|sin resultados/i.test(text(table))) {
-          return { invoices: [], hasStatus: columns.status >= 0, hasRemaining: columns.remaining >= 0 };
+          emptyResult = result;
         }
       }
     }
-    return null;
+    return emptyResult;
   }
 
   function renderedResults() {

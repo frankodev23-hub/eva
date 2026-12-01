@@ -159,3 +159,18 @@ test("el diagnóstico conserva los conteos y omite los datos de las filas", asyn
   assert(result.diagnostics.some((entry) => entry.phase === "rows" && entry.otherNumbers === 1));
   assert.doesNotMatch(JSON.stringify(result.diagnostics), /secreto|Cliente demo|INV1|28\.00/);
 });
+
+test("encuentra la factura por Invoice Number aunque Document Number sea otro", async (context) => {
+  globalThis.location = { href: search };
+  const records = fixture(
+    ["Date", "Type", "Document Number", "Invoice Number", "Name", "Amount Remaining"],
+    ["11/30/2026", "Invoice", "158880", "INV369061", "Cliente demo", "25.00"],
+  );
+  globalThis.DOMParser = class { parseFromString() { return records; } };
+  context.mock.method(globalThis, "fetch", async () => new Response("<html/>", { headers: { "Content-Type": "text/html" } }));
+  for (const number of ["INV369061", "369061"]) {
+    const url = buildInvoiceSearch(range.from, range.to, undefined, number);
+    const result = await readInvoices(url.href);
+    assert.equal(result.invoices[0].document, "INV369061");
+  }
+});
