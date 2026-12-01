@@ -24,6 +24,7 @@ export async function readInvoices(searchUrl, renderOnly = false, diagnostic = f
     amount: ["amount", "importe", "monto"],
     remaining: ["amount remaining", "amount due", "balance remaining", "importe pendiente", "saldo pendiente"],
     type: ["type", "tipo"],
+    internalId: ["internal id", "transaction internal id", "id interno", "id interno de transaccion"],
   };
   function normalized(value) {
     return value.normalize("NFD").replace(/\p{Diacritic}/gu, "")
@@ -77,9 +78,19 @@ export async function readInvoices(searchUrl, renderOnly = false, diagnostic = f
           if (type && !["invoice", "factura", "custinvc"].includes(type)) { otherTypes++; continue; }
           recognizedRows++;
           if (!key) { otherNumbers++; continue; }
+          const linkedIds = new Set(cells.flatMap((cell) =>
+            Array.from(cell.querySelectorAll?.("a[href]") || [], (link) => {
+              const url = URL.parse(link.getAttribute("href"), origin);
+              if (url?.origin !== origin || url.pathname !== "/app/accounting/transactions/custinvc.nl") return "";
+              const ids = url.searchParams.getAll("id");
+              return ids.length === 1 && /^[1-9]\d{0,17}$/.test(ids[0]) ? ids[0] : "";
+            }).filter(Boolean)));
+          const internalId = text(cells[columns.internalId]);
+          if (/^[1-9]\d{0,17}$/.test(internalId)) linkedIds.add(internalId);
+          const invoiceId = linkedIds.size === 1 ? [...linkedIds][0] : undefined;
           invoices.push({ ...Object.fromEntries(Object.entries(columns)
-            .filter(([field]) => field !== "type")
-            .map(([field, column]) => [field, text(cells[column]).slice(0, 250)])), document: key.slice(-250) });
+            .filter(([field]) => field !== "type" && field !== "internalId")
+            .map(([field, column]) => [field, text(cells[column]).slice(0, 250)])), document: key.slice(-250), ...(invoiceId ? { invoiceId } : {}) });
           if (invoices.length >= 1000) break;
         }
         report({ phase: "rows", recognizedRows, missingFields, otherTypes, otherNumbers, matched: invoices.length,

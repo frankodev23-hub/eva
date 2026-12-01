@@ -9,6 +9,17 @@ export function invoiceQuery(value: string) {
   return /^(?:INV\s*#?\s*)?\d{1,18}$/i.test(value.trim()) ? invoiceNumber(value.trim()) : null;
 }
 
+export function billingQuery(value: string) {
+  const term = value.trim();
+  const invoice = invoiceQuery(term);
+  if (invoice) return { invoice, customer: "" };
+
+  const combined = term.match(/^((?:INV\s*#?\s*)?\d{1,18})\s*\/\s*(.+)$/i)
+    || term.match(/^(INV\s*#?\s*\d{1,18})\s+([^\d].*)$/i);
+  if (combined) return { invoice: invoiceQuery(combined[1]), customer: combined[2].trim() };
+  return { invoice: null, customer: term };
+}
+
 export function invoiceDate(value: string) {
   const iso = value.match(/(\d{4}-\d{2}-\d{2})\s*$/);
   const us = value.match(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})(?:\s+\d{1,2}:\d{2}(?:\s*[AP]M)?)?\s*$/i);

@@ -81,5 +81,7 @@ test("usa el enlace de factura cuando NetSuite no muestra la columna Type", asyn
     textContent: "INV369061", getAttribute: () => "/app/accounting/transactions/custinvc.nl?id=10",
   });
   globalThis.document = { querySelectorAll: () => [grid] };
-  assert.equal((await readApplicable(href, true)).rows[0].document, "INV369061");
+  const [row] = (await readApplicable(href, true)).rows;
+  assert.equal(row.document, "INV369061");
+  assert.equal(row.invoiceId, "10");
 });

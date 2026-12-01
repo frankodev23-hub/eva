@@ -174,3 +174,25 @@ test("encuentra la factura por Invoice Number aunque Document Number sea otro", 
     assert.equal(result.invoices[0].document, "INV369061");
   }
 });
+
+test("el enlace de la búsqueda 2866 usa el ID del registro y rechaza coincidencias ambiguas", async () => {
+  globalThis.location = { href: search };
+  const records = fixture(
+    ["Date", "Type", "Document Number", "Name", "Amount Remaining", "Internal ID", "Edit"],
+    ["11/30/2026", "Invoice", "INV369061", "Cliente demo", "25.00", "98231", "Edit"],
+    ["11/30/2026", "Invoice", "INV369062", "Cliente demo", "25.00", "98765", "Edit"],
+    ["11/30/2026", "Invoice", "INV369063", "Cliente demo", "25.00", "", "Edit"],
+    ["11/30/2026", "Invoice", "INV369064", "Cliente demo", "25.00", "", "Edit"],
+  );
+  const rows = records.querySelectorAll()[0].rows;
+  const path = "/app/accounting/transactions/custinvc.nl";
+  for (const [index, href] of [[1, path + "?id=98231&e=T"], [2, path + "?id=123"],
+    [3, "https://example.com" + path + "?id=11"], [4, path + "?id=456"]]) {
+    rows[index].cells[6].querySelectorAll = () => [{ getAttribute: () => href }];
+  }
+  globalThis.document = { querySelectorAll: () => [{ rows }] };
+  const result = await readInvoices(search, true);
+  assert.deepEqual(result.invoices.map(({ document, invoiceId }) => [document, invoiceId]), [
+    ["INV369061", "98231"], ["INV369062", undefined], ["INV369063", undefined], ["INV369064", "456"],
+  ]);
+});

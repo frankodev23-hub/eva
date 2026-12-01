@@ -193,3 +193,27 @@ details > summary, input[type=file] { max-width: 100%; }
   .employee-workspace { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .employee-workspace-notifications { position: static; order: -1; }
 }
+
+.portal-header { flex-wrap: wrap; }
+.portal-brand { display: flex; align-items: center; column-gap: .55rem; font-weight: 600; }
+.portal-divider { color: #c8c0e2; }
+.portal-navigation:empty { display: none; }
+.portal-navigation .business-navigation { margin: 0; }
+.portal-navigation .business-navigation button { background: transparent; color: #fff; }
+.portal-navigation .business-navigation button:hover,
+.portal-navigation .business-navigation [aria-current="page"] { background: #ffffff26; }
+.employee-workspace-main > div > .card,
+.employee-workspace-notifications > .card { margin-top: 0; }
+@media (max-width: 950px) {
+  .portal-navigation { order: 1; width: 100%; }
+}
+
+.eva-icon { width: 1.1em; height: 1.1em; flex: none; vertical-align: -.18em; }
+:is(button, .link):has(.eva-icon) { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; }
+button.icon-button { min-width: 36px; padding-inline: .55rem; }
+.billing-search { gap: .5rem; }
+.billing-search .billing-query { flex: 1 1 14rem; }
+.billing-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.billing-range { flex-basis: 100%; }
+.billing-route-heading { display: flex; justify-content: space-between; align-items: center; gap: .75rem; margin-bottom: .5rem; }
+.billing-route-heading h3 { margin: 0; }

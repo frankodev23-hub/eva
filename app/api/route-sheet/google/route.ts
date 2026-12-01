@@ -84,7 +84,10 @@ export async function POST(request: Request) {
       return informational("Configura firstRow y lastRow con la primera y última celda de detalle en la columna A.", 503);
     }
     if (rows.length > slots) return informational(`La plantilla admite ${slots} filas de detalle.`, 400);
-    const headers = fields.map((field) => ({ position: location(mapping[field]), value: header[field] as string }));
+    const headers = fields.map((field) => ({
+      position: location(mapping[field]),
+      value: field === "route" ? `${header.route} · ${header.territory}` : header[field] as string,
+    }));
     if (headers.some(({ position }) => position.rowIndex >= first.rowIndex && position.rowIndex <= last.rowIndex && position.columnIndex < 13)) {
       return informational("Hay celdas de encabezado dentro del detalle de la plantilla.", 503);
     }

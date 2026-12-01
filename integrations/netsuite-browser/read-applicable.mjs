@@ -48,6 +48,7 @@ export async function readApplicable(href, renderOnly = false) {
         /no (?:records|results|transactions|invoices)(?: to show| found)?|sin (?:resultados|registros)|no hay (?:registros|facturas)/i.test(visibleText(row.cells[0])));
       explicitlyEmpty ||= emptyGrid;
       pendingGrid ||= !emptyGrid && !body.length;
+      const internalId = column("internal id", "transaction internal id", "id interno", "id interno de transaccion");
       const original = column("orig amt", "orig amount", "original amt", "original amount");
       for (const row of body) {
         const value = (index) => visibleText(row.cells[index]);
@@ -68,7 +69,15 @@ export async function readApplicable(href, renderOnly = false) {
           incomplete = true;
           continue;
         }
-        rows.set(`${kind}:${document}`, { document, date: value(date), credit, remaining, original: value(original) });
+        const recordUrl = URL.parse(path, url.origin);
+        const ids = recordUrl?.origin === url.origin && recordUrl.pathname === "/app/accounting/transactions/custinvc.nl"
+          ? recordUrl.searchParams.getAll("id") : [];
+        const linkedId = ids.length === 1 && /^[1-9]\d{0,17}$/.test(ids[0]) ? ids[0] : "";
+        const columnId = /^[1-9]\d{0,17}$/.test(value(internalId)) ? value(internalId) : "";
+        const invoiceId = !credit && !(linkedId && columnId && linkedId !== columnId) ? linkedId || columnId : "";
+        rows.set(`${kind}:${document}`, {
+          document, date: value(date), credit, remaining, original: value(original), ...(invoiceId ? { invoiceId } : {}),
+        });
       }
       break;
     }

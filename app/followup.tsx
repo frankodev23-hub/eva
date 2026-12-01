@@ -1,5 +1,7 @@
 "use client";
 
+import { Icon } from "./eva-icon";
+
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, message, supabase } from "./client";
 import { schedulingIntent } from "./scheduling";
@@ -283,7 +285,7 @@ export function FollowupDialog({ company, customer, token, user, canManage, init
           {customer.phone && <> · <a href={dial(customer.phone)}>{customer.phone}</a></>}
         </p>}
       </div>
-      <button className="secondary" onClick={() => dialog.current?.close()}>Cerrar</button>
+      <button className="secondary" onClick={() => dialog.current?.close()}><Icon name="close" />Cerrar</button>
     </div>
     {error && <p role="alert">{error}</p>}
     {status && <p role="status">{status}</p>}
@@ -341,8 +343,8 @@ export function FollowupDialog({ company, customer, token, user, canManage, init
     </form>
     {customer && <section className="catalog-block">
       <div className="row followup-heading"><h3>Historial del cliente</h3>
-        <button className="secondary" disabled={busy || recording} onClick={() => void download("xlsx")}>Exportar Excel</button>
-        <button className="secondary" disabled={busy || recording} onClick={() => void download("docx")}>Exportar Word</button>
+        <button className="secondary" disabled={busy || recording} onClick={() => void download("xlsx")}><Icon name="download" />Exportar Excel</button>
+        <button className="secondary" disabled={busy || recording} onClick={() => void download("docx")}><Icon name="download" />Exportar Word</button>
       </div>
       {entries.length === 0 && <p className="muted">Sin seguimiento registrado.</p>}
       {entries.slice(0, 20).map((entry) => <article className="followup-entry" key={entry.id}>
@@ -359,15 +361,15 @@ export function FollowupDialog({ company, customer, token, user, canManage, init
             }));
             if (!done) throw new Error("La nota ya está agendada o tu cuenta no puede editarla.");
             await load(); onChange(date.toISOString()); setStatus(`Actividad agendada · ${formatDate(date.toISOString())}.`);
-          })}>Agendar esta nota</button>}
+          })}><Icon name="calendar" />Agendar esta nota</button>}
         {entry.due_at && !entry.completed_at && (canManage || [entry.author_id, entry.assignee_id].includes(user)) &&
           <button className="secondary" disabled={busy || recording} onClick={() => void run(async () => {
             await finish(company, entry.id); await load(); onChange(); setStatus("Actividad completada.");
-          })}>Completar actividad</button>}
+          })}><Icon name="done" />Completar actividad</button>}
       </article>)}
       {(page > 0 || entries.length > 20) && <div className="row">
-        <button className="secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>Anterior</button>
-        <button className="secondary" disabled={entries.length <= 20} onClick={() => setPage(page + 1)}>Siguiente</button>
+        <button className="secondary" disabled={page === 0} onClick={() => setPage(page - 1)}><Icon name="left" />Anterior</button>
+        <button className="secondary" disabled={entries.length <= 20} onClick={() => setPage(page + 1)}><Icon name="right" />Siguiente</button>
       </div>}
     </section>}
     {customer && <form className="catalog-block stack" onSubmit={(event) => {
@@ -384,7 +386,7 @@ export function FollowupDialog({ company, customer, token, user, canManage, init
         <input value={question} onChange={(event) => setQuestion(event.target.value)} minLength={3} maxLength={1600}
           placeholder="¿Qué debo confirmar antes de llamar?" required />
       </label>
-      <div className="row"><button disabled={busy || recording}>Consultar</button></div>
+      <div className="row"><button disabled={busy || recording}><Icon name="search" />Consultar</button></div>
       {answer && <p className="preserve-lines" role="status">{answer}</p>}
     </form>}
   </dialog>;
@@ -557,7 +559,7 @@ export function FollowupCalendar({ company, user, canManage, revision, agendaDat
         </div>
         <div className="row calendar-day-heading">
           <strong>{new Date(`${day}T12:00:00`).toLocaleDateString("es", { dateStyle: "medium" })}</strong>
-          <button onClick={() => onCreate(newEventTime(day))}>Nuevo evento</button>
+          <button onClick={() => onCreate(newEventTime(day))}><Icon name="plus" />Nuevo evento</button>
         </div>
       </>}
       {list.length === 0 && <p className="muted">Sin actividades en esta vista.</p>}
@@ -576,12 +578,12 @@ export function FollowupCalendar({ company, user, canManage, revision, agendaDat
             Ver seguimiento
           </button>
           {!item.completed_at && (canManage || [item.author_id, item.assignee_id].includes(user)) &&
-            <button className="secondary" disabled={busy} onClick={() => void complete(item.id)}>Completar actividad</button>}
+            <button className="secondary" disabled={busy} onClick={() => void complete(item.id)}><Icon name="done" />Completar actividad</button>}
         </div>
       </article>; })}
       {(page > 0 || next) && <div className="row">
-        <button className="secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>Anterior</button>
-        <button className="secondary" disabled={!next} onClick={() => setPage(page + 1)}>Siguiente</button>
+        <button className="secondary" disabled={page === 0} onClick={() => setPage(page - 1)}><Icon name="left" />Anterior</button>
+        <button className="secondary" disabled={!next} onClick={() => setPage(page + 1)}><Icon name="right" />Siguiente</button>
       </div>}
     </>}
   </section>;

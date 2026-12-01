@@ -1,5 +1,7 @@
 "use client";
 
+import { Icon } from "./eva-icon";
+
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { action, api, message, supabase } from "./client";
 import { FollowupCalendar, FollowupDialog } from "./followup";
@@ -123,7 +125,7 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
   <div className="customer-dashboard-main">
   <section className="card" aria-labelledby="customer-heading">
     <div className="row followup-heading"><h2 id="customer-heading">{mode === "business" ? "Catálogo de clientes" : shared ? "Clientes de la empresa" : mode === "sales" ? "Mis clientes" : "Clientes de mi ubicación"}</h2>
-      {mode !== "business" && <button type="button" onClick={() => setFollowup("global")}>Hablar con EVA</button>}
+      {mode !== "business" && <button type="button" onClick={() => setFollowup("global")}><Icon name="message" />Hablar con EVA</button>}
     </div>
     {(mode === "sales" || mode === "employee") && <div className="row">
       <label>Vista del catálogo<select value={shared ? "company" : "assigned"} onChange={(event) => {
@@ -138,7 +140,7 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
     }}>
       <label>Buscar cliente<input value={query} maxLength={120} onChange={(event) => setQuery(event.target.value)}
         placeholder="Nombre, territorio, ubicación o teléfono" /></label>
-      <button className="secondary" disabled={busy}>Buscar</button>
+      <button className="secondary" disabled={busy}><Icon name="search" />Buscar</button>
     </form>
     <div className="table-scroll">
       <table>
@@ -150,19 +152,19 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
           <td>{fieldValue(customer, "Phone")}</td>
           <td>{fieldValue(customer, "Terms")}</td>
           {mode === "business" && <td>{fieldValue(customer, "Sales Rep")}</td>}
-          <td><button className="link" onClick={() => setDetail(customer)}>Ver ficha</button> {netSuiteLink(customer)}</td>
+          <td><button className="link icon-button" aria-label="Ver ficha" title="Ver ficha" onClick={() => setDetail(customer)}><Icon name="view" /></button> {netSuiteLink(customer)}</td>
           {mode !== "business" && <td><button className="secondary" onClick={() => setFollowup({
             internal_id: customer.internal_id, name: customerName(customer),
             phone: fieldValue(customer, "Phone") === "—" ? null : fieldValue(customer, "Phone"),
-          })}>Hablar con EVA</button></td>}
+          })} aria-label="Hablar con EVA" title="Hablar con EVA"><Icon name="message" /></button></td>}
         </tr>)}</tbody>
       </table>
     </div>
     {loaded && customers.length === 0 && <p className="muted">No hay clientes para esta búsqueda.</p>}
     {(page > 0 || customers.length > PAGE_SIZE) && <div className="row">
-      <button className="secondary" disabled={page === 0 || busy} onClick={() => setPage(page - 1)}>Anterior</button>
+      <button className="secondary" disabled={page === 0 || busy} onClick={() => setPage(page - 1)}><Icon name="left" />Anterior</button>
       <span>Página {page + 1}</span>
-      <button className="secondary" disabled={customers.length <= PAGE_SIZE || busy} onClick={() => setPage(page + 1)}>Siguiente</button>
+      <button className="secondary" disabled={customers.length <= PAGE_SIZE || busy} onClick={() => setPage(page + 1)}><Icon name="right" />Siguiente</button>
     </div>}
     {detail && <CustomerDialog customer={detail} onClose={() => setDetail(undefined)}>
       {netSuiteLink(detail)}
@@ -183,7 +185,7 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
           <input value={account} onChange={(event) => setAccount(event.target.value)}
             placeholder="5616726" maxLength={40} pattern="[A-Za-z0-9][A-Za-z0-9\x2D]{0,39}" />
         </label>
-        <button className="secondary" disabled={busy}>Guardar cuenta</button>
+        <button className="secondary" disabled={busy}><Icon name="done" />Guardar cuenta</button>
       </form>
     </div>}
     {preview && <section className="catalog-block" aria-label="Vista previa del Excel">
@@ -240,7 +242,7 @@ function CustomerDialog({ customer, onClose, children }: { customer: Customer; o
   return <dialog ref={dialog} className="customer-dialog" aria-labelledby={titleId} onClose={onClose}>
     <div className="dialog-title">
       <h2 id={titleId}>{customerName(customer)}</h2>
-      <button type="button" className="secondary" autoFocus onClick={() => dialog.current?.close()}>Cerrar</button>
+      <button type="button" className="secondary" autoFocus onClick={() => dialog.current?.close()}><Icon name="close" />Cerrar</button>
     </div>
     {children}
     <dl className="customer-fields">

@@ -1,7 +1,10 @@
 "use client";
 
+import { Icon } from "./eva-icon";
+
 import type { Session } from "@supabase/supabase-js";
 import Link from "next/link";
+import { createPortal } from "react-dom";
 import { action, message, supabase } from "./client";
 import { CustomerCatalog } from "./customer-catalog";
 import { Billing } from "./billing";
@@ -30,6 +33,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 export function Portal({ mode }: { mode: PortalMode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
+  const [branding, setBranding] = useState<HTMLSpanElement | null>(null);
+  const [navigation, setNavigation] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!supabase) return;
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, current) => {
@@ -39,14 +44,17 @@ export function Portal({ mode }: { mode: PortalMode }) {
     return () => subscription.unsubscribe();
   }, []);
   return <>
-    <header><Link href="/" className="brand">EVA</Link>{session && <div className="session">
+    <header className="portal-header">
+      <div className="portal-brand"><Link href="/" className="brand">EVA</Link><span ref={setBranding} /></div>
+      <div className="portal-navigation" ref={setNavigation} />
+      {session && <div className="session">
       <span>{session.user.email}</span>
-      <button className="secondary" onClick={() => void supabase?.auth.signOut()}>Cerrar sesión</button>
+      <button className="secondary" onClick={() => void supabase?.auth.signOut()}><Icon name="logout" />Cerrar sesión</button>
     </div>}</header>
     <main>
       {!supabase ? <p role="alert">Configura las variables públicas de Supabase para iniciar EVA.</p>
         : !ready ? <p role="status">Cargando sesión…</p>
-        : session ? <Workspace key={session.user.id} session={session} mode={mode} />
+        : session ? <Workspace key={session.user.id} session={session} mode={mode} branding={branding} navigation={navigation} />
         : <Login mode={mode} />}
     </main>
   </>;
@@ -103,7 +111,9 @@ function Login({ mode }: { mode: PortalMode }) {
   </div>;
 }
 
-function Workspace({ session, mode }: { session: Session; mode: PortalMode }) {
+function Workspace({ session, mode, branding, navigation }: {
+  session: Session; mode: PortalMode; branding: HTMLSpanElement | null; navigation: HTMLDivElement | null;
+}) {
   const [loaded, setLoaded] = useState(false);
   const [hasMembership, setHasMembership] = useState(false);
   const [companies, setCompanies] = useState<Company[]>([]);
@@ -172,14 +182,14 @@ function Workspace({ session, mode }: { session: Session; mode: PortalMode }) {
   </div>;
 
   return <>
-    <div className="heading">
-      <h1>{company?.name || "Tus empresas"}</h1>
-      {companies.length > 0 && <label>Empresa activa
-        <select value={selected} onChange={(event) => setSelected(event.target.value)}>
+    {branding && company && createPortal(<>
+      <span className="portal-divider" aria-hidden="true"> | </span>
+      {mode === "business" && companies.length > 1
+        ? <select aria-label="Empresa activa" value={selected} onChange={(event) => setSelected(event.target.value)}>
           {companies.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
         </select>
-      </label>}
-    </div>
+        : <span>{company.name}</span>}
+    </>, branding)}
     {error && <p role="alert">{error}</p>}
     {mode === "employee" && pending.length > 0 && <Section title="Tus invitaciones">
       {pending.map((item) => <div className="row" key={item.company_id}>
@@ -199,16 +209,18 @@ function Workspace({ session, mode }: { session: Session; mode: PortalMode }) {
           </Link></p>}
     </Section>}
     {company && mode === "employee" && <div className="employee-workspace" key={company.id}>
-      <div className="employee-workspace-main"><Team company={company} session={session} /></div>
+      <div className="employee-workspace-main"><Team company={company} session={session} navigation={navigation} /></div>
       <aside className="employee-workspace-notifications" aria-label="Bandeja de notificaciones">
         <Notifications company={company.id} />
       </aside>
     </div>}
-    {company && mode !== "employee" && <Team key={company.id} company={company} session={session} />}
+    {company && mode !== "employee" && <Team key={company.id} company={company} session={session} navigation={navigation} />}
   </>;
 }
 
-function Team({ company, session }: { company: Company; session: Session }) {
+function Team({ company, session, navigation }: {
+  company: Company; session: Session; navigation: HTMLDivElement | null;
+}) {
   const [panel, setPanel] = useState<BusinessPanel>("dashboard");
   const [employeeBilling, setEmployeeBilling] = useState(true);
   const [data, setData] = useState<{ roles: Role[]; locations: CustomerLocation[]; salesReps: SalesRep[]; members: Member[]; invitations: Invitation[]; departments: { id: string; name: string }[] }>();
@@ -275,20 +287,24 @@ function Team({ company, session }: { company: Company; session: Session }) {
       const label = displayRoleName(name).normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
       return label === "facturacion" || label === "billing";
     });
-    if (billingRole && employeeBilling) return <>
-      <div className="business-navigation"><button className="secondary" onClick={() => setEmployeeBilling(false)}>Clientes y agenda</button></div>
-      <Billing company={company} token={session.access_token} territory={current?.customer_location} />
-    </>;
     return <>
-      {billingRole && <div className="business-navigation"><button onClick={() => setEmployeeBilling(true)}>Volver a Facturación</button></div>}
-      <CustomerCatalog company={company} token={session.access_token} user={session.user.id}
+      {navigation && createPortal(<nav className="business-navigation" aria-label="Panel del empleado">
+        {billingRole && <button className="secondary" aria-current={employeeBilling ? "page" : undefined}
+          onClick={() => setEmployeeBilling(true)}><Icon name="invoice" />Facturación</button>}
+        <button className="secondary" aria-current={!billingRole || !employeeBilling ? "page" : undefined}
+          onClick={() => setEmployeeBilling(false)}><Icon name="calendar" />Clientes y agenda</button>
+      </nav>, navigation)}
+      {billingRole && <div hidden={!employeeBilling}>
+        <Billing company={company} token={session.access_token} territory={current?.customer_location} active={employeeBilling} />
+      </div>}
+      {(!billingRole || !employeeBilling) && <CustomerCatalog company={company} token={session.access_token} user={session.user.id}
       mode={mode === "driver" || !assigned ? "shared" : mode === "sales" ? "sales" : "employee"}
       profile={<details className="card employee-profile">
         <summary>Perfil del empleado</summary>
         <p>{session.user.email}</p>
         <p><strong>{displayRoleName(currentRole?.name)}</strong></p>
         {mode !== "driver" && <p>{assignmentLabel}: <strong>{assigned || "Sin asignar"}</strong></p>}
-      </details>} />
+      </details>} />}
     </>;
   }
 
@@ -300,12 +316,12 @@ function Team({ company, session }: { company: Company; session: Session }) {
   });
 
   return <>
-    <nav className="business-navigation" aria-label="Control de empresa">
-      <button className="secondary" aria-current={panel === "dashboard" ? "page" : undefined} onClick={() => setPanel("dashboard")}>Dashboard</button>
-      <button className="secondary" aria-current={panel === "customers" ? "page" : undefined} onClick={() => setPanel("customers")}>Clientes</button>
-      <button className="secondary" aria-current={panel === "team" ? "page" : undefined} onClick={() => setPanel("team")}>Equipo</button>
-      <button className="secondary" aria-current={panel === "route-catalog" ? "page" : undefined} onClick={() => setPanel("route-catalog")}>Catálogo de rutas</button>
-    </nav>
+    {navigation && createPortal(<nav className="business-navigation" aria-label="Control de empresa">
+      <button className="secondary" aria-current={panel === "dashboard" ? "page" : undefined} onClick={() => setPanel("dashboard")}><Icon name="grid" />Dashboard</button>
+      <button className="secondary" aria-current={panel === "customers" ? "page" : undefined} onClick={() => setPanel("customers")}><Icon name="people" />Clientes</button>
+      <button className="secondary" aria-current={panel === "team" ? "page" : undefined} onClick={() => setPanel("team")}><Icon name="people" />Equipo</button>
+      <button className="secondary" aria-current={panel === "route-catalog" ? "page" : undefined} onClick={() => setPanel("route-catalog")}><Icon name="route" />Catálogo de rutas</button>
+    </nav>, navigation)}
     {panel === "dashboard" && <BusinessDashboard company={company.id} onNavigate={setPanel} />}
     {panel === "customers" && <CustomerCatalog company={company} token={session.access_token} user={session.user.id} mode="business" onImport={load} />}
     {panel === "route-catalog" && <RouteCatalogAdmin key={company.id} companyId={company.id} />}
@@ -327,7 +343,7 @@ function Team({ company, session }: { company: Company; session: Session }) {
               <label>Acceso<select name="active" defaultValue={member.active ? "yes" : "no"}>
                 <option value="yes">Activo</option><option value="no">Desactivado</option>
               </select></label>
-              <button className="secondary" disabled={busy}>Guardar</button>
+              <button className="secondary" disabled={busy}><Icon name="done" />Guardar</button>
             </form> : <span className="muted">{role?.name} · {member.customer_location || "Sin ubicación asignada"}</span>}
           </div>;
         })}
@@ -341,7 +357,7 @@ function Team({ company, session }: { company: Company; session: Session }) {
       }), "Invitación registrada. Disponible durante siete días.")}>
         <label>Correo<input name="email" type="email" maxLength={254} required /></label>
         <AssignmentFields roles={assignable} locations={locations} salesReps={salesReps} />
-        <button disabled={busy}>Crear invitación</button>
+        <button disabled={busy}><Icon name="plus" />Crear invitación</button>
       </form>
       {invitations.map((item) => <div className="row invite" key={item.email}>
         <span>{item.email} · {displayRoleName(findRole(item.role_id)?.name)} · {assignmentText(findRole(item.role_id)?.name, item)} · {new Date(item.expires_at) > new Date() ? "Pendiente" : "Vencida"}</span>
@@ -361,7 +377,7 @@ function Team({ company, session }: { company: Company; session: Session }) {
           role_name: input.get("name"),
         }), "Rol creado.")}>
           <label>Nombre del rol<input name="name" minLength={2} maxLength={80} required /></label>
-          <button disabled={busy}>Agregar rol</button>
+          <button disabled={busy}><Icon name="plus" />Agregar rol</button>
         </form>
       </Section>
     </>}
@@ -407,13 +423,13 @@ function BusinessDashboard({ company, onNavigate }: {
           <div><dt>Cuentas inactivas</dt><dd>{stats.inactive}</dd></div>
           <div><dt>Vendedores sin representante asignado</dt><dd>{stats.sales_unassigned}</dd></div>
         </dl>
-        <button className="secondary" onClick={() => onNavigate("team")}>Administrar equipo</button>
+        <button className="secondary" onClick={() => onNavigate("team")}><Icon name="people" />Administrar equipo</button>
       </Section>
       <Section title="Actualización de clientes">
         {stats.last_import ? <p><strong>{stats.last_import.name}</strong><br />
           <time dateTime={stats.last_import.date}>{new Date(stats.last_import.date).toLocaleString("es")}</time></p>
           : <p className="muted">Sin importaciones registradas.</p>}
-        <button className="secondary" onClick={() => onNavigate("customers")}>Administrar clientes</button>
+        <button className="secondary" onClick={() => onNavigate("customers")}><Icon name="people" />Administrar clientes</button>
       </Section>
     </div>
   </>;

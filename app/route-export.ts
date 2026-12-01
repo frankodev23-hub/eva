@@ -47,3 +47,24 @@ export function nextRouteDate(now = new Date()) {
   while (next.getUTCDay() === 0 || next.getUTCDay() === 6) next.setUTCDate(next.getUTCDate() + 1);
   return next.toISOString().slice(0, 10);
 }
+
+export function routeAssignments(assignments: ({ location: string; route: string; seller: string } | undefined)[]) {
+  const locations = new Map<string, string>();
+  const routes = new Map<string, string>();
+  const sellers = new Map<string, string>();
+  for (const assignment of assignments) {
+    if (!assignment) continue;
+    for (const [value, values] of [
+      [assignment.location, locations], [assignment.route, routes], [assignment.seller, sellers],
+    ] as const) {
+      const label = value.trim().replace(/\s+/g, " ");
+      const key = label.toLowerCase();
+      if (label && !values.has(key)) values.set(key, label);
+    }
+  }
+  return {
+    locations: [...locations.values()],
+    routes: [...routes.values()],
+    sellers: [...sellers.values()].map((seller) => seller.split(" ")[0]),
+  };
+}
