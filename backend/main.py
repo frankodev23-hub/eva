@@ -1,6 +1,7 @@
 import os
 from contextlib import asynccontextmanager
 from typing import Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
@@ -111,7 +112,49 @@ async def company_action(
         data = schema.model_validate(payload).model_dump(mode="json") if schema else {}
     except ValueError as error:
         raise HTTPException(422, "Revisa los datos ingresados.") from error
-    return await rpc(request, command, data, credentials.credentials)
+    result = await rpc(request, command, data, credentials.credentials)
+    if command == "invite_employee_with_assignment":
+        # Send only after the caller's authenticated RPC validates role and tenant.
+        return {"email_submitted": await send_employee_invitation(data["employee_email"])}
+    return result
+
+
+async def send_employee_invitation(email: str) -> bool:
+    secret = os.getenv("SUPABASE_SECRET_KEY", "").strip() or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    publishable = os.getenv("SUPABASE_PUBLISHABLE_KEY", "").strip()
+    origin = os.getenv("EVA_WEB_ORIGIN", "").strip().rstrip("/")
+    site = urlsplit(origin)
+    if not secret or not publishable or site.scheme != "https" or not site.hostname or site.hostname == "localhost":
+        return False
+
+    base = os.environ["SUPABASE_URL"].rstrip("/") + "/auth/v1"
+    recipient = email.strip().lower()
+    admin_headers = {"apikey": secret}
+    if not secret.startswith("sb_secret_"):
+        admin_headers["Authorization"] = f"Bearer {secret}"
+    try:
+        async with httpx.AsyncClient(timeout=8) as client:
+            invitation = await client.post(
+                f"{base}/invite", headers=admin_headers,
+                params={"redirect_to": f"{origin}/employee/setup"},
+                json={"email": recipient},
+            )
+            if invitation.is_success:
+                return True
+            try:
+                code = invitation.json().get("error_code")
+            except (AttributeError, ValueError):
+                return False
+            if code not in {"email_exists", "user_already_exists"}:
+                return False
+            link = await client.post(
+                f"{base}/otp", headers={"apikey": publishable},
+                params={"redirect_to": f"{origin}/employee"},
+                json={"email": recipient, "create_user": False},
+            )
+            return link.is_success
+    except httpx.RequestError:
+        return False
 
 
 @app.post("/v1/companies/{company_id}/customers/import")

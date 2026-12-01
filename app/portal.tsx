@@ -70,7 +70,7 @@ function Login({ mode }: { mode: PortalMode }) {
     setError("");
     try {
       const result = register
-        ? await supabase.auth.signUp({ email, password, options: { emailRedirectTo: window.location.href.split(/[?#]/)[0] } })
+        ? await supabase.auth.signUp({ email, password, options: { emailRedirectTo: new URL(mode === "employee" ? "/employee" : "/business", window.location.origin).href } })
         : await supabase.auth.signInWithPassword({ email, password });
       if (result.error) throw result.error;
       if (register && !result.data.session) setStatus("Revisa tu correo para confirmar la cuenta y entrar a EVA.");
@@ -238,9 +238,13 @@ function Team({ company, session }: { company: Company; session: Session }) {
     setStatus("");
     setBusy(true);
     try {
-      await action(session.access_token, command, { ...values, target_company: id });
+      const response = await action<{ email_submitted?: boolean } | null>(session.access_token, command, { ...values, target_company: id });
       form?.reset();
-      setStatus(result);
+      setStatus(command === "invite_employee_with_assignment"
+        ? response?.email_submitted
+          ? "Invitación registrada y correo enviado al servicio de entrega."
+          : "Invitación registrada. No se pudo enviar el correo. Puedes compartir el enlace de EVA o reintentar."
+        : result);
       await load();
     } catch (reason) {
       setError(message(reason));
@@ -330,7 +334,7 @@ function Team({ company, session }: { company: Company; session: Session }) {
       </div>
     </Section>
     <Section title="Invitar empleado">
-      <p className="muted">Comparte la dirección de EVA con la persona invitada. Debe entrar con ese correo para aceptar.</p>
+      <p className="muted">La persona invitada debe entrar con ese correo para aceptar.</p>
 
       <form className="row" onSubmit={(event) => formAction(event, "invite_employee_with_assignment", (input) => ({
         ...assignmentValues(input), employee_email: input.get("email"),
@@ -340,9 +344,15 @@ function Team({ company, session }: { company: Company; session: Session }) {
         <button disabled={busy}>Crear invitación</button>
       </form>
       {invitations.map((item) => <div className="row invite" key={item.email}>
-        <span>{item.email} · {findRole(item.role_id)?.name} · {assignmentText(findRole(item.role_id)?.name, item)} · {new Date(item.expires_at) > new Date() ? "Pendiente" : "Vencida"}</span>
-        {assignable.some((role) => role.id === item.role_id) && <button className="link" disabled={busy}
-          onClick={() => void change("cancel_employee_invitation", { employee_email: item.email }, "Invitación cancelada.")}>Cancelar</button>}
+        <span>{item.email} · {displayRoleName(findRole(item.role_id)?.name)} · {assignmentText(findRole(item.role_id)?.name, item)} · {new Date(item.expires_at) > new Date() ? "Pendiente" : "Vencida"}</span>
+        {assignable.some((role) => role.id === item.role_id) && <>
+          <button className="secondary" disabled={busy} onClick={() => void change("invite_employee_with_assignment", {
+            employee_email: item.email, target_role: item.role_id,
+            target_location: item.customer_location || "", target_sales_rep: item.sales_rep || "",
+          }, "")}>Reenviar correo</button>
+          <button className="link" disabled={busy}
+            onClick={() => void change("cancel_employee_invitation", { employee_email: item.email }, "Invitación cancelada.")}>Cancelar</button>
+        </>}
       </div>)}
     </Section>
     <Section title="Roles">
@@ -443,7 +453,7 @@ function AssignmentFields({ roles, locations, salesReps, member }: {
   return <>
     <label>Rol<select name="role" value={roleId} onChange={(event) => setRoleId(event.target.value)} required>
       <option value="" disabled>Seleccionar</option>
-      {roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
+      {roles.map((role) => <option key={role.id} value={role.id}>{displayRoleName(role.name)}</option>)}
     </select></label>
     {roleId && kind !== "driver" && <label>{label}
       <select key={kind} name={isSales ? "sales_rep" : "location"} defaultValue={value || ""} required={!member}>
