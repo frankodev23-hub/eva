@@ -295,7 +295,7 @@ function Team({ company, session, navigation }: {
           onClick={() => setEmployeeBilling(false)}><Icon name="calendar" />Clientes y agenda</button>
       </nav>, navigation)}
       {billingRole && <div hidden={!employeeBilling}>
-        <Billing company={company} token={session.access_token} territory={current?.customer_location} active={employeeBilling} />
+        <Billing company={company} user={session.user.id} token={session.access_token} territory={current?.customer_location} active={employeeBilling} />
       </div>}
       {(!billingRole || !employeeBilling) && <CustomerCatalog company={company} token={session.access_token} user={session.user.id}
       mode={mode === "driver" || !assigned ? "shared" : mode === "sales" ? "sales" : "employee"}
