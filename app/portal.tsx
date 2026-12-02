@@ -1,5 +1,6 @@
 "use client";
 
+import { ThemeButton } from "./theme-button";
 import { Icon } from "./eva-icon";
 
 import type { Session } from "@supabase/supabase-js";
@@ -13,7 +14,7 @@ import { Notifications } from "./notifications";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 type Company = { id: string; name: string; netsuite_account: string | null };
-type PortalMode = "business" | "employee" | "registration";
+type PortalMode = "business" | "registration";
 type Role = { id: string; name: string; access_level: "owner" | "admin" | "employee" };
 type CustomerLocation = { location: string };
 type SalesRep = { sales_rep: string };
@@ -45,12 +46,12 @@ export function Portal({ mode }: { mode: PortalMode }) {
   }, []);
   return <>
     <header className="portal-header">
-      <div className="portal-brand"><Link href="/" className="brand">EVA</Link><span ref={setBranding} /></div>
+      <div className="portal-brand"><Link href="/" className="brand"><span className="brand-mark"><Icon name="spark" /></span>EVA</Link><span ref={setBranding} /></div>
       <div className="portal-navigation" ref={setNavigation} />
-      {session && <div className="session">
-      <span>{session.user.email}</span>
+      <div className="session"><ThemeButton />
+      {session && <><span>{session.user.email}</span>
       <button className="secondary" onClick={() => void supabase?.auth.signOut()}><Icon name="logout" />Cerrar sesión</button>
-    </div>}</header>
+    </>}</div></header>
     <main>
       {!supabase ? <p role="alert">Configura las variables públicas de Supabase para iniciar EVA.</p>
         : !ready ? <p role="status">Cargando sesión…</p>
@@ -78,7 +79,7 @@ function Login({ mode }: { mode: PortalMode }) {
     setError("");
     try {
       const result = register
-        ? await supabase.auth.signUp({ email, password, options: { emailRedirectTo: new URL(mode === "employee" ? "/employee" : "/business", window.location.origin).href } })
+        ? await supabase.auth.signUp({ email, password, options: { emailRedirectTo: new URL("/business", window.location.origin).href } })
         : await supabase.auth.signInWithPassword({ email, password });
       if (result.error) throw result.error;
       if (register && !result.data.session) setStatus("Revisa tu correo para confirmar la cuenta y entrar a EVA.");
@@ -90,7 +91,8 @@ function Login({ mode }: { mode: PortalMode }) {
   }
 
   return <div className="login">
-    <h1>{mode === "registration" ? "Registrar empresa" : mode === "business" ? "Login Business" : "Login Employee"}</h1>
+    <span className="access-mark"><Icon name="people" /></span>
+    <h1>{mode === "registration" ? "Registrar empresa" : "Business Login"}</h1>
     <form onSubmit={submit} className="stack">
       <label>Correo<input name="email" type="email" autoComplete="email" required /></label>
       <label>Contraseña<input name="password" type="password" autoComplete={register ? "new-password" : "current-password"} minLength={register ? 8 : undefined} required /></label>
@@ -100,13 +102,11 @@ function Login({ mode }: { mode: PortalMode }) {
     {status && <p role="status">{status}</p>}
     <div className="row portal-links">
       {mode === "business" && <Link href="/business/register">Registrar empresa</Link>}
-      {mode === "registration" && <Link href="/business">Login Business</Link>}
-      {mode === "employee" && <button className="link" onClick={() => { setEmployeeSignup(!employeeSignup); setStatus(""); setError(""); }}>
+      {mode === "registration" && <Link href="/business">Business Login</Link>}
+      {mode === "business" && <button className="link" onClick={() => { setEmployeeSignup(!employeeSignup); setStatus(""); setError(""); }}>
         {employeeSignup ? "Ya tengo una cuenta" : "Crear cuenta de empleado"}
       </button>}
-      {mode !== "registration" && <Link href={mode === "business" ? "/employee" : "/business"}>
-        {mode === "business" ? "Login Employee" : "Login Business"}
-      </Link>}
+      {mode === "business" && <Link href="/customer">Customer Login</Link>}
     </div>
   </div>;
 }
@@ -116,6 +116,7 @@ function Workspace({ session, mode, branding, navigation }: {
 }) {
   const [loaded, setLoaded] = useState(false);
   const [hasMembership, setHasMembership] = useState(false);
+  const [employeeCompanies, setEmployeeCompanies] = useState<string[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [selected, setSelected] = useState("");
@@ -131,9 +132,10 @@ function Workspace({ session, mode, branding, navigation }: {
         .returns<{ company_id: string; company_roles: { access_level: Role["access_level"] } }[]>(),
     ]);
     if (result.error || memberships.error) throw new Error((result.error || memberships.error)!.message);
-    const visible = result.data.filter((company) => memberships.data.some((membership) =>
-      membership.company_id === company.id &&
-      (mode === "employee" ? membership.company_roles.access_level === "employee" : membership.company_roles.access_level !== "employee")));
+    const visible = result.data.filter((company) =>
+      memberships.data.some((membership) => membership.company_id === company.id));
+    setEmployeeCompanies(memberships.data.filter(({ company_roles }) => company_roles.access_level === "employee")
+      .map(({ company_id }) => company_id));
     setCompanies(visible);
     setHasMembership(memberships.data.length > 0);
     setPending(invitations);
@@ -142,7 +144,7 @@ function Workspace({ session, mode, branding, navigation }: {
       return visible.some(({ id }) => id === candidate) ? candidate : visible[0]?.id || "";
     });
     setLoaded(true);
-  }, [mode, session.user.id, token]);
+  }, [session.user.id, token]);
 
   useEffect(() => { void load().catch((reason) => setError(message(reason))); }, [load]);
 
@@ -166,8 +168,8 @@ function Workspace({ session, mode, branding, navigation }: {
     <h1>Registrar empresa</h1>
     {error && <p role="alert">{error}</p>}
     {hasMembership || pending.length > 0 ? <p>
-      {pending.length > 0 ? <Link href="/employee">Aceptar invitación en Login Employee</Link>
-        : <Link href={company ? "/business" : "/employee"}>Ir a mi panel</Link>}
+      {pending.length > 0 ? <Link href="/business">Aceptar invitación en Business Login</Link>
+        : <Link href="/business">Ir a mi panel</Link>}
     </p> : <form className="stack" onSubmit={(event) => {
       event.preventDefault();
       const name = String(new FormData(event.currentTarget).get("name"));
@@ -191,7 +193,7 @@ function Workspace({ session, mode, branding, navigation }: {
         : <span>{company.name}</span>}
     </>, branding)}
     {error && <p role="alert">{error}</p>}
-    {mode === "employee" && pending.length > 0 && <Section title="Tus invitaciones">
+    {pending.length > 0 && <Section title="Tus invitaciones">
       {pending.map((item) => <div className="row" key={item.company_id}>
         <span>{item.company_name}</span>
         <button disabled={busy} onClick={() => void run(async () => {
@@ -200,21 +202,18 @@ function Workspace({ session, mode, branding, navigation }: {
         })}>Aceptar</button>
       </div>)}
     </Section>}
-    {!company && <Section title={mode === "business" ? "Acceso Business" : "Acceso Employee"}>
-      {mode === "business" && !hasMembership && pending.length === 0
+    {!company && <Section title="Acceso Business">
+      {!hasMembership && pending.length === 0
         ? <Link href="/business/register">Registrar mi primera empresa</Link>
-        : <p>{mode === "business" ? "Esta cuenta no administra ninguna empresa." : "Esta cuenta no tiene un rol de empleado activo."}
-          {" "}<Link href={mode === "business" ? "/employee" : "/business"}>
-            {mode === "business" ? "Ir a Login Employee" : "Ir a Login Business"}
-          </Link></p>}
+        : <p>Esta cuenta aún no tiene acceso activo a una empresa.</p>}
     </Section>}
-    {company && mode === "employee" && <div className="employee-workspace" key={company.id}>
+    {company && employeeCompanies.includes(company.id) && <div className="employee-workspace" key={company.id}>
       <div className="employee-workspace-main"><Team company={company} session={session} navigation={navigation} /></div>
       <aside className="employee-workspace-notifications" aria-label="Bandeja de notificaciones">
         <Notifications company={company.id} />
       </aside>
     </div>}
-    {company && mode !== "employee" && <Team key={company.id} company={company} session={session} navigation={navigation} />}
+    {company && !employeeCompanies.includes(company.id) && <Team key={company.id} company={company} session={session} navigation={navigation} />}
   </>;
 }
 
@@ -404,16 +403,16 @@ function BusinessDashboard({ company, onNavigate }: {
   if (!stats) return <p role="status">Cargando indicadores…</p>;
 
   const metrics = [
-    { label: "Clientes", value: stats.customers, target: "customers" },
-    { label: "Empleados activos", value: stats.employees, target: "team" },
-    { label: "Vendedores activos", value: stats.sales, target: "team" },
-    { label: "Conductores activos", value: stats.drivers, target: "team" },
+    { label: "Clientes", icon: "people", value: stats.customers, target: "customers" },
+    { label: "Empleados activos", icon: "grid", value: stats.employees, target: "team" },
+    { label: "Vendedores activos", icon: "invoice", value: stats.sales, target: "team" },
+    { label: "Conductores activos", icon: "route", value: stats.drivers, target: "team" },
   ] as const;
   return <>
     <section aria-label="Indicadores de la empresa" className="business-metrics">
-      {metrics.map(({ label, value, target }) => <button className="card business-metric" key={label}
+      {metrics.map(({ label, icon, value, target }) => <button className="card business-metric" key={label}
         onClick={() => onNavigate(target)}>
-        <span>{label}</span><strong>{value.toLocaleString("es")}</strong>
+        <span className="metric-icon"><Icon name={icon} /></span><span>{label}</span><strong>{value.toLocaleString("es")}</strong>
       </button>)}
     </section>
     <div className="columns business-sections">

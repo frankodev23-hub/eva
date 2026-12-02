@@ -33,7 +33,7 @@ export default function EmployeeSetup() {
     try {
       const result = await supabase.auth.updateUser({ password });
       if (result.error) throw result.error;
-      window.location.replace("/employee");
+      window.location.replace("/business");
     } catch (reason) {
       setError(message(reason));
     } finally {
@@ -51,6 +51,6 @@ export default function EmployeeSetup() {
         <label>Confirmar contraseña<input required name="confirmation" type="password" autoComplete="new-password" minLength={8} /></label>
         <button disabled={busy}>{busy ? "Guardando…" : "Guardar contraseña y continuar"}</button>
       </form>
-    </> : <p>El enlace no está disponible. Solicita que reenvíen la invitación o <Link href="/employee">entra a EVA Empleados</Link>.</p>}
+    </> : <p>El enlace no está disponible. Solicita que reenvíen la invitación o <Link href="/business">entra a Business Login</Link>.</p>}
   </div></main>;
 }
