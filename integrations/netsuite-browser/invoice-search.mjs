@@ -14,10 +14,10 @@ function formatDate(value) {
 
 export function buildInvoiceSearch(from, to, customerId, documentNumber, credit = false, locationId = DEFAULT_LOCATION_ID) {
   const start = formatDate(from);
-  const finish = formatDate(to);
-  if (!start || !finish || from > to) return null;
+  const finish = to === "" && documentNumber ? "" : formatDate(to);
+  if (!start || finish === null || (to && from > to)) return null;
   if (customerId != null && (typeof customerId !== "string" || !/^[1-9]\d{0,17}$/.test(customerId))) return null;
-  if (typeof locationId !== "string" || !/^[1-9]\d{0,17}$/.test(locationId)) return null;
+  if (typeof locationId !== "string" || (locationId !== "@ALL@" && !/^[1-9]\d{0,17}$/.test(locationId))) return null;
   if (documentNumber != null && (typeof documentNumber !== "string" || !/^(?:INV|CM)?\d{1,18}$/.test(documentNumber))) return null;
   const url = new URL(SEARCH_PATH, NETSUITE_ORIGIN);
   url.search = new URLSearchParams({
@@ -40,8 +40,8 @@ export function buildInvoiceSearch(from, to, customerId, documentNumber, credit 
   }).toString();
   if (customerId) url.searchParams.set("Transaction_NAME", customerId);
   if (documentNumber) {
-    url.searchParams.set("Transaction_TRANIDmodi", "IS");
-    url.searchParams.set("Transaction_TRANID", documentNumber);
+    url.searchParams.set("Transaction_NUMBERTEXTtype", "STARTSWITH");
+    url.searchParams.set("Transaction_NUMBERTEXT", documentNumber);
   }
   return url;
 }
@@ -50,6 +50,6 @@ export function isInvoiceSearch(address, expected) {
   if (!address) return false;
   const url = new URL(address);
   return url.origin === NETSUITE_ORIGIN && url.pathname === SEARCH_PATH
-    && ["searchid", "Transaction_TYPE", "Transaction_LOCATION", "Transaction_TRANDATEfrom", "Transaction_TRANDATEto", "Transaction_TRANDATEmodi", "Transaction_NAME", "Transaction_TRANID", "Transaction_TRANIDmodi"]
+    && ["searchid", "Transaction_TYPE", "Transaction_LOCATION", "Transaction_TRANDATEfrom", "Transaction_TRANDATEto", "Transaction_TRANDATEmodi", "Transaction_NAME", "Transaction_NUMBERTEXT", "Transaction_NUMBERTEXTtype"]
       .every((key) => (url.searchParams.get(key) || "") === (expected.searchParams.get(key) || ""));
 }
