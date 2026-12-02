@@ -7,7 +7,7 @@ export async function readInvoices(searchUrl, renderOnly = false, diagnostic = f
   const filterKeys = [
     "searchid", "Transaction_TYPE", "Transaction_LOCATION",
     "Transaction_TRANDATEfrom", "Transaction_TRANDATEto", "Transaction_TRANDATEmodi",
-    "Transaction_NAME", "Transaction_TRANID", "Transaction_TRANIDmodi",
+    "Transaction_NAME", "Transaction_NUMBERTEXT", "Transaction_NUMBERTEXTtype",
   ];
   const validSearch = request.origin === origin && request.pathname === searchPath
     && request.searchParams.get("searchid") === "2866";
@@ -28,6 +28,7 @@ export async function readInvoices(searchUrl, renderOnly = false, diagnostic = f
     amount: ["amount", "importe", "monto"],
     remaining: ["amount remaining", "amount due", "balance remaining", "importe pendiente", "saldo pendiente"],
     type: ["type", "tipo"],
+    comments: ["memo", "memo main", "memo main line", "memo mainline", "transaction memo", "comments", "comment", "comentarios", "nota"],
     internalId: ["internal id", "transaction internal id", "id interno", "id interno de transaccion"],
   };
   function normalized(value) {
@@ -65,12 +66,13 @@ export async function readInvoices(searchUrl, renderOnly = false, diagnostic = f
     return null;
   }
   function parse(doc, pageUrl) {
+    const columnHasText = (cell) => Boolean(text(cell));
     const creditSearch = request.searchParams.get("Transaction_TYPE") === "CustCred";
-    const requestedNumber = request.searchParams.get("Transaction_TRANID")?.replace(/^(INV|CM)/i, "");
+    const requestedNumber = request.searchParams.get("Transaction_NUMBERTEXT")?.replace(/^(INV|CM)/i, "");
     const tables = doc.querySelectorAll("table");
-    const filter = doc.querySelector?.('[name="Transaction_TRANID"], [id="Transaction_TRANID"]');
+    const filter = doc.querySelector?.('[name="Transaction_NUMBERTEXT"], [id="Transaction_NUMBERTEXT"]');
     report({ phase: "html", tables: tables.length, documentFilterPresent: Boolean(filter),
-      documentFilterMatchesRequest: filter ? filter.value === request.searchParams.get("Transaction_TRANID") : null });
+      documentFilterMatchesRequest: filter ? filter.value === request.searchParams.get("Transaction_NUMBERTEXT") : null });
     let emptyResult = null;
     for (const table of tables) {
       const rows = Array.from(table.rows || []);
@@ -126,7 +128,7 @@ export async function readInvoices(searchUrl, renderOnly = false, diagnostic = f
           if (/^[1-9]\d{0,17}$/.test(internalId)) linkedIds.add(internalId);
           const invoiceId = linkedIds.size === 1 ? [...linkedIds][0] : undefined;
           invoices.push({ ...Object.fromEntries(Object.entries(columns)
-            .filter(([field]) => field !== "type" && field !== "internalId")
+            .filter(([field]) => field !== "type" && field !== "internalId" && (field !== "comments" || columnHasText(cells[columns.comments])))
             .map(([field, column]) => [field, text(cells[column]).slice(0, 250)])), document: key.slice(-250), ...(credit ? { credit: true } : {}), ...(invoiceId ? { invoiceId } : {}) });
         }
         report({ phase: "rows", recognizedRows, missingFields, otherTypes, otherNumbers, matched: invoices.length,

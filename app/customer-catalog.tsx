@@ -81,7 +81,7 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
   async function syncCustomers() {
     await run(async () => {
       const { workbook } = await requestNetSuite<{ workbook?: string }>({ type: "eva-read-cad-customers" });
-      if (!workbook) throw new Error("Recarga la extensión EVA | CAD v 1.8.4 para importar el Excel de NetSuite.");
+      if (!workbook) throw new Error("Recarga la extensión EVA | CAD v 1.8.8 para importar el Excel de NetSuite.");
       const bytes = Uint8Array.from(atob(workbook), (character) => character.charCodeAt(0));
       const body = new FormData();
       body.append("file", new Blob([bytes], {

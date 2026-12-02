@@ -2,12 +2,19 @@
 
 EVA incluye cuentas con verificación por correo, registro de empresas, roles, invitaciones y un catálogo de clientes por empresa. Customer Location determina qué clientes puede consultar cada empleado.
 
+## Business Login y hojas por fecha
+
+- Business Login admite empleados y administradores con sus permisos actuales. Customer Login queda reservado para el portal externo. Los enlaces anteriores a `/employee` redirigen a Business Login y `/employee/setup` sigue completando las invitaciones.
+- Aplica `20261202090000_billing_route_days.sql` después de `20261201070000_billing_route_folders.sql`. El calendario selecciona la fecha del grupo. La fecha inicial es el próximo día hábil en Nueva York. Los borradores se conservan en el navegador y los cambios en las hojas se sincronizan automáticamente en Supabase. El archivo permite navegar por mes y fecha.
+- Los grupos anteriores están disponibles desde el icono de archivo para copiar hojas a sus fechas. El historial de exportaciones sigue disponible en el navegador.
+- Autoriza `/business` y `/employee/setup` en las URLs de redirección de Supabase para cada origen que uses. Actualiza la API para que las nuevas invitaciones y enlaces de acceso usen el flujo actualizado.
+
 ## Catálogo NetSuite y hojas de ruta
 
 1. Conserva `.env.local` y las variables del despliegue. Aplica [la migración de búsqueda por territorio](supabase/migrations/20261201060000_eva_invoice_territory_lookup.sql) después de las anteriores.
-2. En Chrome o Edge, recarga **EVA | CAD v 1.8.4** desde `integrations/netsuite-browser`. El ZIP de CAD incluye el origen `https://cadimportinc.netlify.app`. Para otro despliegue usa `node scripts/configure-netsuite-origin.mjs https://tu-sitio.netlify.app` con el origen HTTPS real antes de recargar.
+2. En Chrome o Edge, recarga **EVA | CAD v 1.8.8** desde `integrations/netsuite-browser`. El ZIP de CAD incluye el origen `https://cadimportinc.netlify.app`. Para otro despliegue usa `node scripts/configure-netsuite-origin.mjs https://tu-sitio.netlify.app` con el origen HTTPS real antes de recargar.
 3. En **Business → Clientes**, configura la cuenta CAD `5616726`, inicia sesión en NetSuite y pulsa **Actualizar clientes desde NetSuite**. El reporte 2865 debe permitir exportar Excel y contener **Internal ID**. EVA valida el archivo antes de aplicar cambios por ID interno.
-4. En **Employee → Facturación**, busca por cliente, número de factura o crédito (por ejemplo, `CM123`). El reporte 2866 se consulta para ambos tipos y puedes filtrar los resultados por **Tipo**. Cuando el reporte llega al límite de una página, reduce las fechas o busca un cliente o documento.
+4. En **Business Login → Facturación**, busca por cliente, número de factura o crédito (por ejemplo, `CM123`). El reporte 2866 se consulta para ambos tipos y puedes filtrar los resultados por **Tipo**. Cuando el reporte llega al límite de una página, reduce las fechas o busca un cliente o documento.
 5. En **Hoja de ruta**, usa **+** para abrir otra hoja y selecciona una antes de agregar documentos. Los borradores se guardan automáticamente en el mismo perfil del navegador, por empleado y empresa. **Guardar en historial** registra una copia que puedes consultar desde la lista lateral. Las exportaciones correctas también se registran. Si se borran los datos del sitio, se pierden los borradores y el historial local.
 6. En **Google Sheets** puedes editar los datos operativos en la vista previa. La tabla del modal muestra cinco columnas y la exportación conserva los datos de detalle.
 
@@ -62,7 +69,7 @@ Para una hora sin fecha se usa la próxima ocurrencia en la zona del navegador. 
 3. Copia los archivos del ZIP actualizado sobre la carpeta de EVA. Conserva tu `.env.local`. Actualiza las dependencias de Python con el comando de instalación de abajo y reinicia la API y Next.js.
 4. Entra por [Login Business](http://localhost:3000/business) con la cuenta administradora de **CAD Import Inc**. En **Catálogo de clientes**, guarda `5616726` como ID de cuenta de NetSuite. El botón de cada ficha usa el Internal ID del cliente.
 
-El registro inicial de una empresa está en [Registrar empresa](http://localhost:3000/business/register). Un empleado inicia sesión o verifica su cuenta desde [Login Employee](http://localhost:3000/employee). Si recibió un rol de administrador, acepta la invitación desde Login Employee y luego entra a Login Business.
+El registro inicial de una empresa está en [Registrar empresa](http://localhost:3000/business/register). Los empleados y administradores inician sesión, verifican su cuenta y aceptan invitaciones desde [Business Login](http://localhost:3000/business).
 
 ## Conectar Supabase
 
@@ -173,7 +180,7 @@ privadas de Netlify Functions para `EVA_GOOGLE_SERVICE_EMAIL`,
 reemplazarse con `EVA_GOOGLE_SPREADSHEET_ID`.
 
 La plantilla CAD ya tiene referencias por defecto. EVA escribe las 24 filas
-de detalle en A11:H34 y oculta I:L en el duplicado. Los comentarios manuales
+de detalle en A11:H34 y oculta I:L en el duplicado. Los comentarios de NetSuite y sus ediciones
 se guardan como notas de celda en M para conservar las fórmulas existentes.
 Las celdas de encabezado son F4 (fecha), F5 (ruta), F6 (chofer), H2 (vehículo),
 M3 (vendedores), F2 (millaje), D1 (gasolina) y D2 (extras). Las etiquetas de
@@ -181,3 +188,19 @@ gasolina y extras quedan en sus celdas combinadas junto al valor.
 `EVA_GOOGLE_TEMPLATE_CELLS` es opcional y permite ajustar esas referencias
 si se edita la plantilla. Cada exportación duplica Nuevo, rellena la copia
 y oculta I:L en una misma operación. La plantilla original sigue disponible.
+
+### Orden de las hojas de ruta
+
+Aplica la migración `20261202170000_billing_route_customer_details.sql` en Supabase.
+El orden por zona usa el estado y código postal de `Shipping Address` o, si falta,
+de `Billing Address`. Dentro de la zona utiliza la ciudad y la calle cuando vienen
+separadas en la dirección. Las filas sin un estado y código postal reconocibles
+quedan al final. El cálculo se realiza en EVA con el catálogo existente.
+
+Si instalaste el parche anterior de distancias, elimina
+`app/api/route-sheet/distances/route.ts` y puedes retirar
+`EVA_GOOGLE_MAPS_API_KEY` de Netlify. La exportación a Google Sheets sigue
+utilizando su propia configuración.
+
+Para ordenar por nivel de precio incluye `Price Level`. El orden por importe
+usa el valor absoluto de cada documento.

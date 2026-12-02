@@ -70,7 +70,7 @@ test("consulta 2866 desde una página de NetSuite diferente", async (context) =>
   assert.equal((await readInvoices(search)).invoices[0].document, "INV1");
 });
 
-test("el puente acepta Employee, consulta desde el inicio de NetSuite y cierra su pestaña temporal", async () => {
+test("el puente acepta Business, consulta desde el inicio de NetSuite y cierra su pestaña temporal", async () => {
   let listener;
   const closed = [];
   const searchUrl = search;
@@ -100,9 +100,9 @@ test("el puente acepta Employee, consulta desde el inicio de NetSuite y cierra s
   try {
     await import("../integrations/netsuite-browser/worker.js");
     const request = { type: "eva-read-cad-invoices-range", ...range };
-    assert.equal(listener(request, { url: "http://localhost:3000/business" }, () => assert.fail()), false);
+    assert.equal(listener(request, { url: "http://localhost:3000/customer" }, () => assert.fail()), false);
     const result = await new Promise((resolve) => {
-      assert.equal(listener(request, { url: "http://localhost:3000/employee", frameId: 0 }, resolve), true);
+      assert.equal(listener(request, { url: "http://localhost:3000/business", frameId: 0 }, resolve), true);
     });
     assert.equal(result.source, "background");
     assert.deepEqual(closed, [13]);
@@ -129,8 +129,8 @@ test("el filtro de cliente se envía al servidor sin cambiar el rango", () => {
 
 test("valida y envía el filtro exacto de número de factura", () => {
   const url = buildInvoiceSearch(range.from, range.to, undefined, "INV369059");
-  assert.equal(url.searchParams.get("Transaction_TRANID"), "INV369059");
-  assert.equal(url.searchParams.get("Transaction_TRANIDmodi"), "IS");
+  assert.equal(url.searchParams.get("Transaction_NUMBERTEXT"), "INV369059");
+  assert.equal(url.searchParams.get("Transaction_NUMBERTEXTtype"), "STARTSWITH");
   assert.equal(buildInvoiceSearch(range.from, range.to, undefined, "INV369059&searchid=555"), null);
 });
 
@@ -163,8 +163,8 @@ test("el diagnóstico conserva los conteos y omite los datos de las filas", asyn
 test("encuentra la factura por Invoice Number aunque Document Number sea otro", async (context) => {
   globalThis.location = { href: search };
   const records = fixture(
-    ["Date", "Type", "Document Number", "Invoice Number", "Name", "Amount Remaining"],
-    ["11/30/2026", "Invoice", "158880", "INV369061", "Cliente demo", "25.00"],
+    ["Date", "Type", "Document Number", "Invoice Number", "Name", "Amount Remaining", "Memo (Main Line)"],
+    ["11/30/2026", "Invoice", "158880", "INV369061", "Cliente demo", "25.00", "Entregar por la tarde"],
   );
   globalThis.DOMParser = class { parseFromString() { return records; } };
   context.mock.method(globalThis, "fetch", async () => new Response("<html/>", { headers: { "Content-Type": "text/html" } }));
@@ -172,6 +172,7 @@ test("encuentra la factura por Invoice Number aunque Document Number sea otro", 
     const url = buildInvoiceSearch(range.from, range.to, undefined, number);
     const result = await readInvoices(url.href);
     assert.equal(result.invoices[0].document, "INV369061");
+    assert.equal(result.invoices[0].comments, "Entregar por la tarde");
   }
 });
 
@@ -378,4 +379,30 @@ test("si falla una página siguiente, NetSuite no presenta la primera página co
   const result = await readInvoices(firstUrl.href);
   assert.match(result.error, /No se mostrarán resultados parciales/);
   assert.equal(result.invoices, undefined);
+});
+
+test("la consulta dirigida por referencia admite todas las ubicaciones", () => {
+  for (const [reference, credit, type] of [["INV367588", false, "CustInvc"], ["CM367588", true, "CustCred"]]) {
+    const url = buildInvoiceSearch("2026-11-02", "2026-12-02", undefined, reference, credit, "@ALL@");
+    assert.equal(url.searchParams.get("Transaction_LOCATION"), "@ALL@");
+    assert.equal(url.searchParams.get("Transaction_NUMBERTEXT"), reference);
+    assert.equal(url.searchParams.get("Transaction_TYPE"), type);
+  }
+});
+
+test("Document Number/ID admite una factura pagada histórica y descarta otros prefijos", async (context) => {
+  const url = buildInvoiceSearch("1900-01-01", "", undefined, "INV367588");
+  assert.equal(url.searchParams.get("Transaction_TRANDATEto"), "");
+  assert.equal(url.searchParams.get("Transaction_LOCATION"), "31");
+  globalThis.location = { href: url.href };
+  globalThis.document = fixture(
+    ["Date", "Type", "Document Number", "Invoice Number", "Internal ID", "Name", "Status", "Memo", "Amount", "Amount Remaining"],
+    ["11/12/2026", "Invoice", "INV367588", "Invoice #INV367588", "17801083", "Cliente demo", "Paid In Full", "Enviar comprobante", "225.96", "0.00"],
+    ["11/12/2026", "Invoice", "INV3675881", "", "17801084", "Cliente demo", "Open", "", "30.00", "30.00"],
+  );
+  context.mock.method(globalThis, "fetch", async () => new Response("<html/>", { headers: { "Content-Type": "text/html" } }));
+  const result = await readInvoices(url.href, true);
+  assert.deepEqual(result.invoices.map(({ document, remaining, invoiceId }) => ({ document, remaining, invoiceId })), [
+    { document: "INV367588", remaining: "0.00", invoiceId: "17801083" },
+  ]);
 });
