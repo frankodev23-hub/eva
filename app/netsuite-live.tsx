@@ -203,8 +203,12 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   const savedDates = [...new Set([book.date, ...Object.keys(book.days), ...folders.flatMap((item) => item.route_date || [])])].sort().reverse();
   const months = [...new Set(savedDates.map((date) => date.slice(0, 7)))];
   const [archiveMonth, setArchiveMonth] = useState("");
-  const assignedRows = day.drafts.flatMap((item) => item.rows);
-  const visibleMatches = filteredMatches.filter((row) => !rows.some((assigned) => sameDocument(assigned, row)));
+  const assignedRows = [
+    ...Object.values(book.days).flatMap((group) => group.drafts.flatMap((item) => item.rows)),
+    ...folders.filter((folder) => !folder.route_date || !book.days[folder.route_date])
+      .flatMap((folder) => folder.sheets.flatMap((item) => item.rows)),
+    ...book.history.flatMap((item) => item.rows),
+  ];
 
   function updateDay(update: (previous: RouteDay) => RouteDay) {
     setBook((previous) => ({ ...previous,
@@ -406,12 +410,12 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
                 collect({ ...record, credit: record.credit === true }, choice.name, choice.assignment);
               }
             }
-            if (reference && [...next.values()].some((row) => row.customer === choice.name && !row.unavailable)) return;
+            if (reference && [...next.values()].some((row) => row.customer === choice.name && row.unavailable !== "Saldo no disponible")) return;
           } catch {
             incomplete = true;
           }
         }
-        if (!reference || ![...next.values()].some((row) => row.customer === choice.name && !row.unavailable)) {
+        if (!reference || ![...next.values()].some((row) => row.customer === choice.name && row.unavailable !== "Saldo no disponible")) {
           try { await applicable(choice, reference); } catch { incomplete = true; }
         }
       }
@@ -642,10 +646,9 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   }
 
   function addToRoute(row: RouteRow) {
-    if (row.unavailable || !readyToPersist) return;
-    updateDay((previous) => previous.drafts.some((item) => item.id === draft.id && item.rows.some((entry) => sameDocument(entry, row)))
-      ? previous : { ...previous, drafts: previous.drafts.map((item) => item.id === draft.id
-        ? { ...item, rows: [...item.rows, row] } : item) });
+    if (row.unavailable === "Saldo no disponible" || !readyToPersist || exporting) return;
+    const entry = { ...row, key: crypto.randomUUID() };
+    setRows((previous) => [...previous, entry]);
   }
 
   async function sortRoute() {
@@ -820,27 +823,31 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
           <th>Vendedor<select aria-label="Filtrar vendedor" value={sellerFilter} onChange={(event) => setSellerFilter(event.target.value)}>
             <option value="">Todos</option>{resultSellers.map((name) => <option key={name}>{name}</option>)}
           </select></th><th>Comentarios</th></tr></thead>
-        <tbody>{visibleMatches.map((row) => {
-          return <tr key={row.key}>
-            <td>{row.unavailable || <button type="button" className="secondary" disabled={exporting || !readyToPersist}
+        <tbody>{filteredMatches.map((row) => {
+          const added = assignedRows.some((entry) => sameDocument(entry, row));
+          return <tr key={row.key} data-route-added={added || undefined}>
+            <td><button type="button" className="secondary"
+              disabled={exporting || !readyToPersist || row.unavailable === "Saldo no disponible"}
               aria-label={`Agregar ${row.document} a ${draft.name}`} title="Agregar a la hoja de ruta"
-              onClick={() => addToRoute(row)}><Icon name="plus" /></button>}</td>
+              onClick={() => addToRoute(row)}><Icon name="plus" /></button>
+              {added && <span className="billing-added-label">Agregado</span>}</td>
             <td>{row.customer}</td><td>{row.invoiceId && /^[1-9]\d{0,17}$/.test(row.invoiceId)
               ? <a href={`https://5616726.app.netsuite.com/app/accounting/transactions/${row.kind === "CREDIT" ? "custcred" : "custinvc"}.nl?id=${row.invoiceId}`}
                   target="_blank" rel="noopener noreferrer">{row.document}</a>
-              : row.document}</td><td>{displayRouteDate(row.date)}</td><td>{row.unavailable === "Saldo no disponible" ? "—" : money.format(row.amount)}</td>
+              : row.document}</td><td>{displayRouteDate(row.date)}</td><td>{row.unavailable === "Saldo no disponible" ? "—" : money.format(row.amount)}
+              {row.unavailable && <small className="billing-balance-label">{row.unavailable}</small>}</td>
             <td>{row.assignment?.route.trim() || "—"}</td>
             <td title={row.assignment?.seller}>{row.assignment?.seller.trim().split(/\s+/)[0] || "—"}</td>
             <td>{row.comments || "—"}</td>
           </tr>;
         })}
-        {!visibleMatches.length && <tr><td colSpan={8}>{busy ? "Consultando…" : "Sin documentos disponibles."}</td></tr>}
+        {!filteredMatches.length && <tr><td colSpan={8}>{busy ? "Consultando…" : "Sin documentos disponibles."}</td></tr>}
         </tbody>
       </table>
     </div>
     {busy && <p role="status">Consultando NetSuite…</p>}
     {!busy && (didList || notice) && <p role="status">
-      {didList && !(invoiceTerritory && territoryError) && <>{visibleMatches.length} {visibleMatches.length === 1 ? "documento" : "documentos"}{invoiceTerritory && " en el territorio seleccionado"}. </>}
+      {didList && !(invoiceTerritory && territoryError) && <>{filteredMatches.length} {filteredMatches.length === 1 ? "documento" : "documentos"}{invoiceTerritory && " en el territorio seleccionado"}. </>}
       {notice}
       {didList && invoiceTerritory && unclassified > 0 && !territoryError &&
         ` ${unclassified} sin territorio confirmado. Disponibles en Todos los territorios.`}
@@ -858,18 +865,6 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
       setPeriod("all");
       void search(customers.find(({ id }) => id === activeCustomer), "all");
     }}>Ver todas las pendientes</button>}
-    {assignedRows.length > 0 && <section className="billing-assigned" aria-label="Documentos agregados">
-      <h4>Agregados · {assignedRows.length}</h4>
-      <div className="table-scroll"><table>
-        <thead><tr><th>Acción</th><th>Cliente</th><th>Documento</th><th>Hoja</th><th>Monto</th><th>Comentarios</th></tr></thead>
-        <tbody>{day.drafts.flatMap((sheet) => sheet.rows.map((row) => <tr key={sheet.id + row.key}>
-          <td>{rows.some((entry) => sameDocument(entry, row)) ? "—" :
-            <button type="button" className="secondary" disabled={exporting || !readyToPersist}
-              aria-label={`Agregar ${row.document} a ${draft.name}`} onClick={() => addToRoute(row)}><Icon name="plus" /></button>}</td>
-          <td>{row.customer}</td><td>{row.document}</td><td>{sheet.name}</td><td>{money.format(row.amount)}</td><td>{row.comments || "—"}</td>
-        </tr>))}</tbody>
-      </table></div>
-    </section>}
     </section>
     <section id="billing-route-day" className="billing-pane billing-compact" aria-labelledby="route-heading">
     <div className="route-workbench-heading">

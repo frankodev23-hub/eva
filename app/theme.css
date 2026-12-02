@@ -107,8 +107,6 @@ tbody tr:hover { background: var(--soft); }
 .billing-results th select { display: block; max-width: 9rem; }
 .billing-results th details { font-weight: normal; }
 .billing-results th details input { display: block; }
-.billing-results .billing-assigned .table-scroll { max-height: 13rem; }
-.billing-assigned h4 { margin: .65rem 0 .25rem; }
 .billing-compact p { margin: .4rem 0; }
 .billing-compact .route-day-controls { align-items: end; margin: 0 0 .35rem; gap: .35rem; }
 .route-month { margin-left: auto; align-self: center; text-transform: capitalize; }
@@ -147,3 +145,9 @@ tbody tr:hover { background: var(--soft); }
 .route-sheet-table .route-sort { margin: 0; }
 
 .route-map-link { display: inline-flex; align-items: center; justify-content: center; min-width: 2rem; min-height: 2rem; }
+
+.billing-results tbody tr[data-route-added] { background: #fce8ee; }
+.billing-results tbody tr[data-route-added]:hover { background: #f9dce6; }
+html[data-theme="dark"] .billing-results tbody tr[data-route-added] { background: #49303c; }
+html[data-theme="dark"] .billing-results tbody tr[data-route-added]:hover { background: #553746; }
+.billing-added-label, .billing-balance-label { display: block; margin-top: .2rem; font-size: .75rem; }
