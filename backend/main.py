@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, Query, Request, Security, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from .customer_excel import MAX_UPLOAD, parse_customers
@@ -59,6 +59,8 @@ class Assignment(CompanyTarget):
     target_role: UUID
     target_location: str = ""
     target_sales_rep: str = ""
+    extra_roles: list[Literal["billing", "credits_returns", "collections"]] | None = None
+    additional_role_ids: list[UUID] | None = None
 
 
 class Invitation(Assignment):
@@ -97,7 +99,7 @@ Command = Literal[
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "employee_additional_roles": True, "employee_company_roles": True}
 
 
 @app.post("/v1/companies/actions/{command}")
@@ -110,9 +112,32 @@ async def company_action(
     schema = commands[command]
     try:
         data = schema.model_validate(payload).model_dump(mode="json") if schema else {}
-    except ValueError as error:
-        raise HTTPException(422, "Revisa los datos ingresados.") from error
-    result = await rpc(request, command, data, credentials.credentials)
+    except ValidationError as error:
+        fields = {item["loc"][0] for item in error.errors() if item["loc"]}
+        labels = {
+            "target_role": "Rol principal", "extra_roles": "Roles adicionales", "additional_role_ids": "Roles de la empresa",
+            "target_company": "Empresa", "employee": "Empleado", "employee_email": "Correo",
+            "target_location": "Ubicación", "target_sales_rep": "Vendedor",
+            "employee_active": "Estado", "company_name": "Nombre de la empresa",
+            "role_name": "Nombre del rol", "account": "Cuenta de NetSuite",
+        }
+        invalid = ", ".join(label for key, label in labels.items() if key in fields)
+        detail = f"Revisa estos campos: {invalid}." if invalid else "La solicitud contiene campos incompatibles."
+        raise HTTPException(422, detail) from error
+    procedures = {"invite_employee_with_assignment": "invite_employee_with_roles",
+                  "update_employee_with_assignment": "update_employee_with_roles"}
+    procedure = command
+    if command in procedures:
+        selected_roles = data.pop("additional_role_ids", None)
+        if selected_roles is not None:
+            procedure = procedures[command].replace("_with_roles", "_with_company_roles")
+            data["additional_role_ids"] = selected_roles
+            data["extra_roles"] = data.get("extra_roles") or []
+        elif data.get("extra_roles") is None:
+            data.pop("extra_roles", None)
+        else:
+            procedure = procedures[command]
+    result = await rpc(request, procedure, data, credentials.credentials)
     if command == "invite_employee_with_assignment":
         # Send only after the caller's authenticated RPC validates role and tenant.
         return {"email_submitted": await send_employee_invitation(data["employee_email"])}
@@ -149,7 +174,7 @@ async def send_employee_invitation(email: str) -> bool:
                 return False
             link = await client.post(
                 f"{base}/otp", headers={"apikey": publishable},
-                params={"redirect_to": f"{origin}/employee"},
+                params={"redirect_to": f"{origin}/business"},
                 json={"email": recipient, "create_user": False},
             )
             return link.is_success

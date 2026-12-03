@@ -10,6 +10,7 @@ import { action, message, supabase } from "./client";
 import { CustomerCatalog } from "./customer-catalog";
 import { Billing } from "./billing";
 import { CreditWorkspace } from "./credit-workspace";
+import teamStyles from "./team-editor.module.css";
 import { RouteCatalogAdmin } from "./route-catalog";
 import { Notifications } from "./notifications";
 import { Fragment, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
@@ -21,8 +22,8 @@ type CustomerLocation = { location: string };
 type SalesRep = { sales_rep: string };
 const operationalLabels = { billing: "Facturación", credits_returns: "Créditos y Retornos", collections: "Cuentas por Cobrar" };
 type OperationalRole = keyof typeof operationalLabels;
-type Member = { operational_roles: OperationalRole[]; user_id: string; email: string; role_id: string; department_id: string | null; customer_location: string | null; sales_rep: string | null; active: boolean };
-type Invitation = { operational_roles: OperationalRole[]; email: string; role_id: string; expires_at: string; customer_location: string | null; sales_rep: string | null };
+type Member = { operational_roles: OperationalRole[]; additional_role_ids: string[]; user_id: string; email: string; role_id: string; department_id: string | null; customer_location: string | null; sales_rep: string | null; active: boolean };
+type Invitation = { operational_roles: OperationalRole[]; additional_role_ids: string[]; email: string; role_id: string; expires_at: string; customer_location: string | null; sales_rep: string | null };
 type BusinessPanel = "dashboard" | "customers" | "team" | "route-catalog";
 type BusinessStats = {
   customers: number; employees: number; sales: number; drivers: number; sales_unassigned: number;
@@ -224,6 +225,7 @@ function Team({ company, session, navigation }: {
   company: Company; session: Session; navigation: HTMLDivElement | null;
 }) {
   const [panel, setPanel] = useState<BusinessPanel>("dashboard");
+  const [invitationRevision, setInvitationRevision] = useState(0);
   const [editingMember, setEditingMember] = useState<string>();
   const [employeePanel, setEmployeePanel] = useState<"billing" | "credits" | "customers">("billing");
   const [data, setData] = useState<{ roles: Role[]; locations: CustomerLocation[]; salesReps: SalesRep[]; members: Member[]; invitations: Invitation[]; departments: { id: string; name: string }[] }>();
@@ -237,8 +239,8 @@ function Team({ company, session, navigation }: {
       supabase!.from("company_roles").select("id,name,access_level").eq("company_id", id).order("name"),
       supabase!.rpc("company_customer_locations", { target_company: id }),
       supabase!.rpc("company_sales_reps", { target_company: id }),
-      supabase!.from("company_members").select("user_id,email,role_id,department_id,customer_location,sales_rep,active,operational_roles").eq("company_id", id).order("email"),
-      supabase!.from("company_invitations").select("email,role_id,expires_at,customer_location,sales_rep,operational_roles").eq("company_id", id).order("email"),
+      supabase!.from("company_members").select("user_id,email,role_id,department_id,customer_location,sales_rep,active,operational_roles,additional_role_ids").eq("company_id", id).order("email"),
+      supabase!.from("company_invitations").select("email,role_id,expires_at,customer_location,sales_rep,operational_roles,additional_role_ids").eq("company_id", id).order("email"),
       supabase!.from("departments").select("id,name").eq("company_id", id),
     ]);
     const failure = roles.error || locations.error || salesReps.error || members.error || invitations.error || departments.error;
@@ -255,6 +257,7 @@ function Team({ company, session, navigation }: {
     try {
       const response = await action<{ email_submitted?: boolean } | null>(session.access_token, command, { ...values, target_company: id });
       form?.reset();
+      if (form && command === "invite_employee_with_assignment") setInvitationRevision((value) => value + 1);
       setStatus(command === "invite_employee_with_assignment"
         ? response?.email_submitted
           ? "Invitación registrada y correo enviado al servicio de entrega."
@@ -263,7 +266,11 @@ function Team({ company, session, navigation }: {
       await load();
       if (command === "update_employee_with_assignment") setEditingMember(undefined);
     } catch (reason) {
-      setError(message(reason));
+      const detail = message(reason);
+      const assigning = command === "invite_employee_with_assignment" || command === "update_employee_with_assignment";
+      setError(assigning && detail === "Revisa los datos ingresados."
+        ? "El servidor rechazó la asignación. Verifica que el backend publicado admita roles adicionales en /health."
+        : detail);
     } finally {
       setBusy(false);
     }
@@ -322,6 +329,7 @@ function Team({ company, session, navigation }: {
   const assignmentValues = (input: FormData) => ({
     target_role: String(input.get("role")),
     extra_roles: input.getAll("operational_roles").map(String),
+    additional_role_ids: input.getAll("additional_role_ids").map(String),
     target_location: String(input.get("location") || ""),
     target_sales_rep: String(input.get("sales_rep") || ""),
   });
@@ -347,7 +355,7 @@ function Team({ company, session, navigation }: {
           const role = findRole(member.role_id);
           const editable = assignable.some((item) => item.id === member.role_id);
           const editing = editingMember === member.user_id;
-          const labels = [...new Set([displayRoleName(role?.name), ...member.operational_roles.map((key) => operationalLabels[key])])];
+          const labels = [...new Set([displayRoleName(role?.name), ...member.operational_roles.map((key) => operationalLabels[key]), ...member.additional_role_ids.map((roleId) => displayRoleName(findRole(roleId)?.name)).filter(Boolean)])];
           return <Fragment key={member.user_id}>
             <tr>
               <th scope="row">{member.email}</th>
@@ -358,7 +366,7 @@ function Team({ company, session, navigation }: {
                 onClick={() => setEditingMember(editing ? undefined : member.user_id)}>{editing ? "Cancelar" : "Editar"}</button>}</td>
             </tr>
             {editable && editing && <tr className="team-editor"><td colSpan={5}>
-              <form className="row" onSubmit={(event) => formAction(event, "update_employee_with_assignment", (input) => ({
+              <form className={teamStyles.form} onSubmit={(event) => formAction(event, "update_employee_with_assignment", (input) => ({
                 ...assignmentValues(input), employee: member.user_id, employee_active: input.get("active") === "yes",
               }), "Empleado actualizado.", false)}>
                 <AssignmentFields roles={assignable} locations={locations} salesReps={salesReps} member={member} />
@@ -375,7 +383,7 @@ function Team({ company, session, navigation }: {
     <Section title="Invitar empleado">
       <p className="muted">La persona invitada debe entrar con ese correo para aceptar.</p>
 
-      <form className="row" onSubmit={(event) => formAction(event, "invite_employee_with_assignment", (input) => ({
+      <form className={teamStyles.form} key={invitationRevision} onSubmit={(event) => formAction(event, "invite_employee_with_assignment", (input) => ({
         ...assignmentValues(input), employee_email: input.get("email"),
       }), "Invitación registrada. Disponible durante siete días.")}>
         <label>Correo<input name="email" type="email" maxLength={254} required /></label>
@@ -383,10 +391,10 @@ function Team({ company, session, navigation }: {
         <button disabled={busy}><Icon name="plus" />Crear invitación</button>
       </form>
       {invitations.map((item) => <div className="row invite" key={item.email}>
-        <span>{item.email} · {displayRoleName(findRole(item.role_id)?.name)} · {assignmentText(findRole(item.role_id)?.name, item)} · {new Date(item.expires_at) > new Date() ? "Pendiente" : "Vencida"}</span>
+        <span>{item.email} · {[...new Set([displayRoleName(findRole(item.role_id)?.name), ...item.operational_roles.map((key) => operationalLabels[key]), ...item.additional_role_ids.map((roleId) => displayRoleName(findRole(roleId)?.name)).filter(Boolean)])].join(", ")} · {assignmentText(findRole(item.role_id)?.name, item)} · {new Date(item.expires_at) > new Date() ? "Pendiente" : "Vencida"}</span>
         {assignable.some((role) => role.id === item.role_id) && <>
           <button className="secondary" disabled={busy} onClick={() => void change("invite_employee_with_assignment", {
-            employee_email: item.email, target_role: item.role_id, extra_roles: item.operational_roles,
+            employee_email: item.email, target_role: item.role_id, extra_roles: item.operational_roles, additional_role_ids: item.additional_role_ids,
             target_location: item.customer_location || "", target_sales_rep: item.sales_rep || "",
           }, "")}>Reenviar correo</button>
           <button className="link" disabled={busy}
@@ -462,7 +470,7 @@ function displayRoleName(name?: string) {
   const label = name?.trim() || "";
   // Older catalog records can contain UTF-8 for ó interpreted as Latin-1.
   if (/^facturaci(?:Ã³|ó|o)n$/i.test(label)) return "Facturación";
-  if (/^secretar(?:Ã­a|í|i)a$/i.test(label)) return "Secretaría";
+  if (/^secretar(?:Ã[­í]|í|i)a$/i.test(label)) return "Secretaría";
   if (/^cuentas por cobrar$/i.test(label)) return "Cuentas por Cobrar";
   return label;
 }
@@ -493,34 +501,54 @@ function AssignmentFields({ roles, locations, salesReps, member }: {
   const label = isSales ? "Sales Rep" : "Customer Location";
 
   const [extra, setExtra] = useState<OperationalRole[]>(member?.operational_roles ?? []);
+  const [additional, setAdditional] = useState(member?.additional_role_ids ?? []);
   const mainName = displayRoleName(roles.find((role) => role.id === roleId)?.name);
-  const optionsByRole = new Map<string, { role?: Role; extra?: OperationalRole }>();
-  for (const role of roles) optionsByRole.set(displayRoleName(role.name), { role });
-  for (const [value, name] of Object.entries(operationalLabels)) {
-    optionsByRole.set(name, { ...optionsByRole.get(name), extra: value as OperationalRole });
-  }
 
   return <>
-    <details className="team-role-picker">
-      <summary>Roles{roleId && ` · ${[...new Set([mainName, ...extra.map((item) => operationalLabels[item])])].join(", ")}`}</summary>
-      <div className="team-role-options">
-        {Array.from(optionsByRole, ([name, option]) => <div key={name} className="team-role-option">
-          <span>{name}</span>
-          {option.role && <label><input type="radio" name="role" value={option.role.id} required
-            checked={roleId === option.role.id} onChange={() => {
-              setRoleId(option.role!.id);
-              if (option.extra) setExtra((previous) => previous.filter((value) => value !== option.extra));
-            }} /> Principal</label>}
-          {option.extra && (!option.role || roleId !== option.role.id) && <label>
-            <input type="checkbox" name="operational_roles" value={option.extra}
-              checked={extra.includes(option.extra)} onChange={(event) => {
-                const value = option.extra!;
-                setExtra((previous) => event.target.checked ? [...previous, value] : previous.filter((item) => item !== value));
-              }} /> {option.role ? "Adicional" : "Asignar"}
-          </label>}
-        </div>)}
-      </div>
-    </details>
+    <div className={teamStyles.roleFields}>
+      <label>Rol principal
+        <select name="role" value={roleId} required onChange={(event) => {
+          const next = event.target.value;
+          const nextName = displayRoleName(roles.find((role) => role.id === next)?.name);
+          setRoleId(next);
+          setAdditional((previous) => previous.filter((role) => role !== next));
+          setExtra((previous) => previous.filter((role) => operationalLabels[role] !== nextName));
+        }}>
+          <option value="" disabled>Selecciona un rol</option>
+          {roles.map((role) => <option key={role.id} value={role.id}>{displayRoleName(role.name)}</option>)}
+        </select>
+      </label>
+      <fieldset className={teamStyles.permissions}>
+        <legend>Roles adicionales</legend>
+        <div className={teamStyles.options}>
+          {roles.filter((role) => role.access_level === "employee" &&
+            !Object.values(operationalLabels).some((label) => label === displayRoleName(role.name))).map((role) => {
+            const isMain = roleId === role.id;
+            return <label key={role.id}>
+              <input type="checkbox" name="additional_role_ids" value={role.id} disabled={isMain}
+                checked={isMain || additional.includes(role.id)}
+                onChange={(event) => {
+                  const enabled = event.target.checked;
+                  setAdditional((previous) => enabled ? [...previous, role.id] : previous.filter((value) => value !== role.id));
+                }} />
+              {displayRoleName(role.name)}{isMain && <small>Principal</small>}
+            </label>;
+          })}
+          {(Object.keys(operationalLabels) as OperationalRole[]).map((role) => {
+            const isMain = operationalLabels[role] === mainName;
+            return <label key={role}>
+              <input type="checkbox" name="operational_roles" value={role} disabled={isMain}
+                checked={isMain || extra.includes(role)}
+                onChange={(event) => {
+                  const enabled = event.target.checked;
+                  setExtra((previous) => enabled ? [...previous, role] : previous.filter((value) => value !== role));
+                }} />
+              {operationalLabels[role]}{isMain && <small>Principal</small>}
+            </label>;
+          })}
+        </div>
+      </fieldset>
+    </div>
     {roleId && kind !== "driver" && <label>{label}
       <select key={kind} name={isSales ? "sales_rep" : "location"} defaultValue={value || ""} required={!member}>
         <option value="" disabled>{options.length ? "Seleccionar" : "Importa clientes para cargar opciones"}</option>
