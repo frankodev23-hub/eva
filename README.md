@@ -12,11 +12,25 @@ EVA incluye cuentas con verificación por correo, registro de empresas, roles, i
 ## Catálogo NetSuite y hojas de ruta
 
 1. Conserva `.env.local` y las variables del despliegue. Aplica [la migración de búsqueda por territorio](supabase/migrations/20261201060000_eva_invoice_territory_lookup.sql) después de las anteriores.
-2. En Chrome o Edge, recarga **EVA | CAD v 1.8.8** desde `integrations/netsuite-browser`. El ZIP de CAD incluye el origen `https://cadimportinc.netlify.app`. Para otro despliegue usa `node scripts/configure-netsuite-origin.mjs https://tu-sitio.netlify.app` con el origen HTTPS real antes de recargar.
+2. En Chrome o Edge, recarga **EVA | CAD 1.9.5** desde `integrations/netsuite-browser`. El ZIP de CAD incluye el origen `https://cadimportinc.netlify.app`. Para otro despliegue usa `node scripts/configure-netsuite-origin.mjs https://tu-sitio.netlify.app` con el origen HTTPS real antes de recargar.
 3. En **Business → Clientes**, configura la cuenta CAD `5616726`, inicia sesión en NetSuite y pulsa **Actualizar clientes desde NetSuite**. El reporte 2865 debe permitir exportar Excel y contener **Internal ID**. EVA valida el archivo antes de aplicar cambios por ID interno.
 4. En **Business Login → Facturación**, busca por cliente, número de factura o crédito (por ejemplo, `CM123`). El reporte 2866 se consulta para ambos tipos y puedes filtrar los resultados por **Tipo**. Cuando el reporte llega al límite de una página, reduce las fechas o busca un cliente o documento.
 5. En **Hoja de ruta**, usa **+** para abrir otra hoja y selecciona una antes de agregar documentos. Los borradores se guardan automáticamente en el mismo perfil del navegador, por empleado y empresa. **Guardar en historial** registra una copia que puedes consultar desde la lista lateral. Las exportaciones correctas también se registran. Si se borran los datos del sitio, se pierden los borradores y el historial local.
 6. En **Google Sheets** puedes editar los datos operativos en la vista previa. La tabla del modal muestra cinco columnas y la exportación conserva los datos de detalle.
+
+## Créditos y Retornos
+
+1. Aplica las migraciones pendientes en Supabase y publica el frontend y la API. La API publicada indica compatibilidad con los roles adicionales de empresa en `/health`, mediante `employee_company_roles`.
+2. En **Business → Equipo**, asigna **Créditos y Retornos** al empleado. La cuenta de NetSuite debe estar configurada para CAD. Recarga la extensión desde `integrations/netsuite-browser` e inicia sesión en NetSuite en el mismo perfil.
+3. En **Catálogo de productos**, importa la exportación completa de NetSuite. Confirma el reemplazo después de revisar la cantidad de productos. El script [limpiar-catalogo-creditos.sql](scripts/limpiar-catalogo-creditos.sql) queda disponible si necesitas vaciar el catálogo de una empresa expresamente.
+4. En **Nuevo crédito**, elige cliente, fecha, PO # y productos. La búsqueda guardada **2869** obtiene los precios históricos de la columna **Unit Price**. Revisa los avisos de los productos omitidos y confirma cantidades e importes en la vista previa.
+5. Carga las líneas válidas en el borrador de NetSuite. Revisa el formulario **163** y guarda el crédito en NetSuite.
+
+### Verificación de Facturación y Créditos
+
+- En Facturación, verifica la búsqueda **2866** por cliente y documento, los filtros por fecha y territorio y una consulta con más de 50 registros.
+- En Créditos, verifica una consulta con y otra sin historial de venta. Compara un precio con la búsqueda **2869**, revisa el cálculo y comprueba el borrador antes de guardar.
+- Las pruebas locales simulan resultados de NetSuite. Realiza estas verificaciones con el rol y la sesión que se usarán en producción.
 
 ## Actualizar desde Agenda v6
 

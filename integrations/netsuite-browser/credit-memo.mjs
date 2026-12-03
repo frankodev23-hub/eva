@@ -1,34 +1,3 @@
-// The target is EVA's newly opened report tab, never an existing employee tab.
-export function submitCreditReport(customer, code) {
-  if (location.pathname !== "/app/reporting/reportrunner.nl" ||
-      new URL(location.href).searchParams.get("cr") !== "1527") return false;
-  const form = document.forms.namedItem("footerform");
-  if (!form) return false;
-  const fields = {
-    cr: "1527", expandlevel: "100", reportaction: "executemodified", crit_4: code, crit_4_displayField: code,
-    crit_3: customer, crit_3_displayField: customer, crit_1_mod: "CUSTOM",
-    crit_1_from: "01/01/1900", crit_1_to: "12/31/2099",
-  };
-  if (!form.elements.namedItem("id") || !form.elements.namedItem("crit_4") ||
-      !form.elements.namedItem("crit_3")) return false;
-  for (const [name, value] of Object.entries(fields)) {
-    let input = form.elements.namedItem(name);
-    if (!input) {
-      input = document.createElement("input");
-      input.type = "hidden";
-      input.name = name;
-      form.append(input);
-    }
-    input.value = value;
-  }
-  form.action = "/app/reporting/reportrunner.nl?cr=1527&reload=t&whence=";
-  form.method = "post";
-  form.target = "_self";
-  document.documentElement.dataset.evaCreditSubmitting = "true";
-  HTMLFormElement.prototype.submit.call(form);
-  return true;
-}
-
 // Runs in the page's own world. Never invokes Save or posts the memo.
 export async function prefillCreditMemo(draft) {
   const url = new URL(location.href);
