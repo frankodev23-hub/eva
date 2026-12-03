@@ -394,6 +394,22 @@ test("empresa, invitaciones, roles y revocación con RLS", async () => {
     await assert.rejects(query("insert into public.route_catalog (company_id, kind, label) values ($1, 'vehicle', 'Nuevo sin territorio')", [company]), /route_catalog_territory_required/);
     await db.exec(await readFile(new URL("../supabase/migrations/20261201050000_eva_invoice_territories.sql", import.meta.url), "utf8"));
     await db.exec(await readFile(new URL("../supabase/migrations/20261201060000_eva_invoice_territory_lookup.sql", import.meta.url), "utf8"));
+    await db.exec(await readFile(new URL("../supabase/migrations/20261202170000_billing_route_customer_details.sql", import.meta.url), "utf8"));
+    await login(owner);
+    await importRows([{ internal_id: "1001", fields: {
+      "Shipping Address 1": "123 Broad St", "Shipping City": "Clifton", "Shipping State": "NJ",
+      "Shipping Zip": "07011", "Price Level": "Nivel 2",
+    } }], false);
+    const routeDetails = "select * from billing_route_customer_details($1, array['BRAVO SUPERMARKET CLIFTON', 'Cliente desconocido'])";
+    await login(employee);
+    assert.deepEqual(await query(routeDetails, [company]), [{
+      customer_name: "BRAVO SUPERMARKET CLIFTON", address: "123 Broad St, Clifton, NJ, 07011", price_level: "Nivel 2",
+    }]);
+    await login(driver);
+    assert.deepEqual(await query(routeDetails, [company]), []);
+    await login(other);
+    assert.deepEqual(await query(routeDetails, [company]), []);
+    await db.exec("reset role");
     const assignments = "select * from invoice_customer_assignments($1, array['BRAVO SUPERMARKET CLIFTON', 'Cliente desconocido'])";
     await login(employee);
     assert.deepEqual(await query(assignments, [company]), [{
@@ -403,6 +419,55 @@ test("empresa, invitaciones, roles y revocación con RLS", async () => {
     assert.deepEqual(await query(assignments, [company]), []);
     await login(other);
     assert.deepEqual(await query(assignments, [company]), []);
+    await db.exec("reset role");
+    for (const migration of ["20261201070000_billing_route_folders.sql", "20261202090000_billing_route_days.sql"]) {
+      await db.exec(await readFile(new URL(`../supabase/migrations/${migration}`, import.meta.url), "utf8"));
+    }
+    await login(employee);
+    await query("insert into billing_route_folders(company_id,name,route_date) values ($1,'Miércoles','2026-12-02'),($1,'Jueves','2026-12-03')", [company]);
+    await assert.rejects(query("insert into billing_route_folders(company_id,name,route_date) values ($1,'Duplicado','2026-12-02')", [company]),
+      /billing_route_folders_one_per_day/);
+    await login(other);
+    assert.deepEqual(await query("select id from billing_route_folders where company_id = $1", [company]), []);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261202223000_credit_roles.sql", import.meta.url), "utf8"));
+    const creditChoices = "select * from credit_customer_choices($1, 'Bravo Supermarket Clifton')";
+    await login(employee);
+    assert.deepEqual(await query(creditChoices, [company]), []);
+    const [member] = await query("select role_id, customer_location from company_members where company_id = $1 and user_id = $2", [company, employee]);
+    const assign = "select update_employee_with_roles($1,$2,$3,$4,'',true,array['credits_returns','billing','collections'])";
+    await assert.rejects(query(assign, [company, employee, member.role_id, member.customer_location]));
+    await login(owner);
+    await query(assign, [company, employee, member.role_id, member.customer_location]);
+    await login(employee);
+    assert.equal((await query(creditChoices, [company]))[0].internal_id, "1001");
+    assert.deepEqual(await query(creditChoices, [otherCompany]), []);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203002000_employee_additional_company_roles.sql", import.meta.url), "utf8"));
+    await login(owner);
+    await query("select add_company_role($1,'Despacho adicional')", [company]);
+    await query("select add_company_role($1,'Ventas adicionales')", [company]);
+    const extraCompanyRoles = (await query("select id from company_roles where company_id=$1 and name in ('Despacho adicional','Ventas adicionales')", [company])).map((role) => role.id);
+    assert.equal(extraCompanyRoles.length, 2);
+    const assignCompanyRoles = "select update_employee_with_company_roles($1,$2,$3,$4,'',true,array['credits_returns'], $5::uuid[])";
+    await query(assignCompanyRoles, [company, employee, member.role_id, member.customer_location, extraCompanyRoles]);
+    const [assignedMember] = await query("select additional_role_ids, operational_roles from company_members where company_id=$1 and user_id=$2", [company, employee]);
+    assert.deepEqual(assignedMember.additional_role_ids.sort(), extraCompanyRoles.sort());
+    assert.deepEqual(assignedMember.operational_roles, ["credits_returns"]);
+    const [adminRole] = await query("select id from company_roles where company_id=$1 and access_level='admin'", [company]);
+    await assert.rejects(query(assignCompanyRoles, [company, employee, member.role_id, member.customer_location, [adminRole.id]]), /roles de empleado/);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261202230000_credit_product_catalog.sql", import.meta.url), "utf8"));
+    await login(employee);
+    const stock = JSON.stringify([{ code: "12-0291", display_name: "Producto de prueba", sale_unit: "CASE", pieces: 24 }]);
+    assert.equal((await query("select import_credit_products($1,$2::jsonb) as imported", [company, stock]))[0].imported, 1);
+    await query("select import_credit_products($1,$2::jsonb)", [company, JSON.stringify([{ code: "12-0291", display_name: "Nombre actualizado" }])]);
+    assert.deepEqual(await query("select code, display_name, sale_unit, pieces from credit_products"), [
+      { code: "12-0291", display_name: "Nombre actualizado", sale_unit: "CASE", pieces: 24 },
+    ]);
+    await login(other);
+    assert.deepEqual(await query("select code from credit_products"), []);
+    await assert.rejects(query("select import_credit_products($1,$2::jsonb)", [company, stock]), /Sin acceso/);
   } finally {
     await db.close();
   }
