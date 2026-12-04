@@ -72,7 +72,17 @@
 .productDialog::backdrop { background: #101725a8; }
 .productDialog header { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
 .productDialog h3 { margin: 0; }
-.productDialog video { width: 100%; max-height: 30vh; background: #151515; object-fit: contain; }
+.scannerFrame {
+  position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
+  border-radius: .6rem; background: #151515;
+}
+.scannerFrame video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.scannerGuide {
+  position: absolute; inset: 27% 8%; border: 2px solid #fff; border-radius: .45rem;
+  box-shadow: 0 0 0 100vmax #090b1270; pointer-events: none;
+}
+.scannerControls { display: flex; align-items: end; flex-wrap: wrap; gap: .5rem; margin-block: .5rem; }
+.scannerControls label { flex: 1; min-width: min(8rem, 100%); }
 .productDialog fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; padding: 0; border: 0; min-width: 0; margin: .75rem 0 0; }
 .productDialog fieldset > :first-child, .productDialog fieldset > button { grid-column: 1 / -1; }
 .productDialog :is(input, select, button) { min-height: 44px; }

@@ -16,6 +16,7 @@ export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onS
   const video = useRef<HTMLVideoElement>(null);
   const lookupId = useRef(0);
   const [camera, setCamera] = useState<MediaStream>();
+  const [lenses, setLenses] = useState<MediaDeviceInfo[]>([]);
   const [requestingCamera, setRequestingCamera] = useState(false);
   const cameraAttempt = useRef(0);
   const [readingPhoto, setReadingPhoto] = useState(false);
@@ -101,7 +102,7 @@ export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onS
         : "No se pudo iniciar la cámara en vivo. Puedes escanear desde una foto.");
   };
 
-  async function openCamera() {
+  async function openCamera(deviceId?: string) {
     if (!window.isSecureContext) {
       setStatus("Abre EVA por HTTPS para usar la cámara en vivo. También puedes escanear desde una foto.");
       return;
@@ -110,25 +111,29 @@ export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onS
       setStatus("Abre EVA directamente en Safari o Chrome, o escanea desde una foto.");
       return;
     }
+    stopCamera();
     const attempt = ++cameraAttempt.current;
     setStatus("Solicitando acceso a la cámara trasera…");
     setRequestingCamera(true);
-    const request = (video: MediaTrackConstraints | boolean) =>
-      navigator.mediaDevices.getUserMedia({ audio: false, video });
+    const request = (video: MediaTrackConstraints = {}) =>
+      navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { width: { ideal: 1920 }, height: { ideal: 1080 }, ...video },
+      });
     const unavailable = (error: unknown) =>
       ["OverconstrainedError", "NotFoundError"].includes((error as Error)?.name);
     try {
       // Call getUserMedia from the tap, before loading the barcode reader.
       let stream: MediaStream;
       try {
-        stream = await request({ facingMode: { exact: "environment" } });
+        stream = await request(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { exact: "environment" } });
       } catch (error) {
-        if (attempt !== cameraAttempt.current || !unavailable(error)) throw error;
+        if (attempt !== cameraAttempt.current || deviceId || !unavailable(error)) throw error;
         try {
           stream = await request({ facingMode: { ideal: "environment" } });
         } catch (fallbackError) {
           if (attempt !== cameraAttempt.current || !unavailable(fallbackError)) throw fallbackError;
-          stream = await request(true);
+          stream = await request();
         }
       }
       if (attempt !== cameraAttempt.current) {
@@ -136,6 +141,10 @@ export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onS
         return;
       }
       setCamera(stream);
+      void navigator.mediaDevices.enumerateDevices?.().then((devices) => {
+        if (attempt === cameraAttempt.current) setLenses(devices.filter((device) => device.kind === "videoinput" && device.deviceId));
+      }).catch(() => {});
+
     } catch (error) {
       if (attempt === cameraAttempt.current) showCameraError(error);
     } finally {
@@ -149,6 +158,12 @@ export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onS
     let stop: (() => void) | undefined;
     async function start(stream: MediaStream) {
       try {
+        const track = stream.getVideoTracks()[0];
+        const capabilities = track?.getCapabilities?.() as (MediaTrackCapabilities & { focusMode?: string[] }) | undefined;
+        if (capabilities?.focusMode?.includes("continuous")) {
+          const focus = { focusMode: "continuous" } as MediaTrackConstraintSet;
+          await track.applyConstraints({ advanced: [focus] }).catch(() => {});
+        }
         const { BrowserMultiFormatReader } = await import("@zxing/browser");
         if (!current || !video.current) return;
         const controls = await new BrowserMultiFormatReader().decodeFromStream(stream, video.current,
@@ -163,7 +178,7 @@ export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onS
           });
         stop = () => controls.stop();
         if (!current) stop();
-        else setStatus("Centra el código de barras en la cámara.");
+        else setStatus("Coloca el código completo dentro de la guía horizontal.");
       } catch (error) {
         if (current) {
           stopCamera();
@@ -182,8 +197,18 @@ export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onS
   return <dialog className={styles.productDialog} ref={dialog} onCancel={onClose} aria-label="Producto del crédito">
     <header><h3>Producto del crédito</h3><button type="button" className="secondary" aria-label="Cerrar" onClick={onClose}><Icon name="close" /></button></header>
     {camera ? <>
-      <video ref={video} autoPlay playsInline muted aria-label="Cámara para escanear UPC" />
-      <button type="button" className="secondary" onClick={() => { stopCamera(); setStatus(""); }}>Cerrar cámara</button>
+      <div className={styles.scannerFrame}>
+        <video ref={video} autoPlay playsInline muted aria-label="Cámara para escanear UPC" />
+        <span className={styles.scannerGuide} aria-hidden="true" />
+      </div>
+      <div className={styles.scannerControls}>
+        <button type="button" className="secondary" onClick={() => { stopCamera(); setStatus(""); }}>Cerrar cámara</button>
+        {lenses.length > 1 && <label>Cámara<select aria-label="Cambiar lente" value={camera.getVideoTracks()[0]?.getSettings().deviceId ?? ""}
+          onChange={(event) => { if (event.target.value) void openCamera(event.target.value); }}>
+          <option value="">Seleccionar lente</option>
+          {lenses.map(({ deviceId, label }, index) => <option value={deviceId} key={deviceId}>{label || `Cámara ${index + 1}`}</option>)}
+        </select></label>}
+      </div>
     </> : <button type="button" className="secondary" disabled={readingPhoto || requestingCamera} onClick={() => void openCamera()}><Icon name="search" /> Escanear código de barras</button>}
     <div className={styles.scanPhoto}>
       {[true, false].map((capture) => <label key={String(capture)}>
