@@ -1,6 +1,7 @@
 "use client";
 
 import { usePortalText } from "./account-menu";
+import { ProductSalesImport } from "./customer-product-sales";
 import { MobileCreditProduct } from "./mobile-credit-product";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { message, supabase } from "./client";
@@ -12,12 +13,18 @@ import styles from "./credit-workspace.module.css";
 import { requestNetSuite } from "./netsuite-bridge";
 
 type Customer = { internal_id: string; fields: Record<string, string | undefined> };
-type Sale = { customer: string; code: string; invoice: string; salesPrice: string; description: string };
+type Sale = { customer: string; customerId?: string; code: string; invoice: string; salesPrice: string; description: string };
 type Entry = { id: number; code: string; quantity: string; presentation: CreditPresentation; reason: CreditReason; manual: string; unitRate?: string; description?: string; percentage?: string; previewEdits?: CreditPreviewEdits };
 type History = Record<string, { sales: Sale[] } | { error: string }>;
 type DraftDetails = { shops: Customer[]; entries: Entry[]; history?: History; products: Record<string, CreditProduct> };
 type SavedCredit = { id: string; credit_date: string; po: string; customer_name: string; updated_at: string };
 const draftPageSize = 20;
+const sections = [
+  { id: "draft", icon: "invoice", label: "Nuevo crédito", short: "Nuevo" },
+  { id: "catalog", icon: "grid", label: "Catálogo de productos", short: "Catálogo" },
+  { id: "saved", icon: "folder", label: "Créditos guardados", short: "Guardados" },
+  { id: "history", icon: "sales", label: "Importar historial", short: "Historial" },
+] as const;
 const blank = (id: number): Entry => ({ id, code: "", quantity: "1", presentation: "piece", reason: "expired", manual: "" });
 function formatItemCode(value: string, previous: string) {
   const digits = value.replace(/\D/g, "").slice(0, 6);
@@ -54,7 +61,7 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
   const [descriptionStatus, setDescriptionStatus] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [section, setSection] = useState<"draft" | "catalog" | "saved">("draft");
+  const [section, setSection] = useState<(typeof sections)[number]["id"]>("draft");
   const [draftId, setDraftId] = useState<string>();
   const [saved, setSaved] = useState<SavedCredit[]>([]);
   const [savedQuery, setSavedQuery] = useState("");
@@ -182,19 +189,28 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
   async function load() {
     setBusy(true); setConsulting(true); setProgress(""); setError(""); setNotice(""); setHistory(undefined);
     try {
-      const lookup = async (customer: string, code: string) => {
-        const result = await requestNetSuite<{ incomplete: boolean; sales: Sale[] }>({ type: "eva-credit-history-2869", customer, code });
-        if (result.incomplete) throw new Error(`El reporte devolvió filas incompletas para ${code}. Revisa el reporte antes de calcular.`);
-        return result.sales;
+      const lookup = async (customerIds: string[] | null, code: string) => {
+        const sales: Sale[] = [];
+        for (let offset = 0; ; offset += 250) {
+          const { data, error } = await supabase!.rpc("read_eva_credit_product_sales", {
+            target_company: companyId, product_code: code, customer_ids: customerIds, page_offset: offset,
+          });
+          if (error) throw new Error(error.message);
+          sales.push(...data.map((row: { customer: string; customer_id: string; code: string; invoice: string; description: string; sales_price: string | number }) => ({
+            customer: row.customer, customerId: row.customer_id, code: row.code, invoice: row.invoice,
+            description: row.description, salesPrice: String(row.sales_price),
+          })));
+          if (data.length < 250) return sales;
+        }
       };
       const results = new Map<string, { sales: Sale[] } | { error: string }>();
       const uniqueCodes = [...new Set(lineEntries.map((entry) => catalogKey(entry.code)))];
       for (const [index, code] of uniqueCodes.entries()) {
         setProgress(`Consultando ${code} (${index + 1}/${uniqueCodes.length})…`);
         try {
-          const found = (await Promise.all(shops.map((shop) => lookup(customerName(shop), code)))).flat();
+          const found = await lookup(shops.map((shop) => shop.internal_id), code);
           const isPH = products[code]?.display_name?.trimStart().startsWith("PH");
-          results.set(code, { sales: found.length || !isPH ? found : await lookup("", code) });
+          results.set(code, { sales: found.length || !isPH ? found : await lookup(null, code) });
         } catch (reason) {
           results.set(code, { error: message(reason) });
         }
@@ -223,7 +239,7 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
       catalogPrice: product?.base_price == null ? undefined : String(product.base_price), catalogPieces: pieces, catalogSoldByCase: caseUnit.test(saleUnit),
     }, matching.map((row) => ({
       ...row,
-      customerId: shops.find((shop) => customerName(shop).localeCompare(row.customer, undefined, { sensitivity: "base" }) === 0)?.internal_id ?? row.customer,
+      customerId: row.customerId ?? shops.find((shop) => customerName(shop).localeCompare(row.customer, undefined, { sensitivity: "base" }) === 0)?.internal_id ?? row.customer,
       piecesPerSaleUnit: piecesInSaleUnit(saleUnit, displayName, row.description),
     })));
     const preview = result.status === "ready" ? editCreditPreview(result, { rate: entry.unitRate || undefined, ...entry.previewEdits }) : null;
@@ -248,28 +264,28 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
   return <section className="card">
     <h2>{t("Créditos y Retornos", "Credits and returns")}</h2>
     <div role="tablist" aria-label={t("Créditos y Retornos", "Credits and returns")} className={styles.tabs}>
-      {(["draft", "catalog", "saved"] as const).map((tab) => <button key={tab} type="button" role="tab"
+      {sections.map(({ id: tab, icon, label, short }, index) => <button key={tab} type="button" role="tab"
         id={`${tabsId}-${tab}`} aria-controls={`${tabsId}-panel`} aria-selected={section === tab}
         tabIndex={section === tab ? 0 : -1} className="secondary" disabled={busy} onClick={() => { if (tab === "draft" && section === "saved") startDraft(); else setSection(tab); }}
         onKeyDown={(event) => {
           if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
           event.preventDefault();
-          const tabs = ["draft", "catalog", "saved"] as const;
-          const index = tabs.indexOf(tab);
-          const next = event.key === "Home" ? tabs[0] : event.key === "End" ? tabs[2] : tabs[(index + (event.key === "ArrowRight" ? 1 : 2)) % 3];
+          const last = sections.length - 1;
+          const next = sections[event.key === "Home" ? 0 : event.key === "End" ? last
+            : (index + (event.key === "ArrowRight" ? 1 : last)) % sections.length].id;
           setSection(next);
           document.getElementById(`${tabsId}-${next}`)?.focus();
-        }}><Icon name={tab === "draft" ? "invoice" : tab === "catalog" ? "grid" : "folder"} /> {tab === "draft" ? "Nuevo crédito" : tab === "catalog" ? "Catálogo de productos" : "Créditos guardados"}</button>)}
+        }} aria-label={label}><Icon name={icon} /><span className={styles.fullTab}>{label}</span><span className={styles.shortTab}>{short}</span></button>)}
     </div>
     <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${section}`}>
-    {section === "catalog" ? <CreditProductCatalog companyId={companyId} onUpdate={() => {
+    {section === "history" ? <ProductSalesImport companyId={companyId} /> : section === "catalog" ? <CreditProductCatalog companyId={companyId} onUpdate={() => {
       setCatalogVersion((value) => value + 1); setHistory(undefined);
     }} /> : section === "saved" ? <section className={styles.saved} aria-label="Créditos guardados">
       {error && <p role="alert">{error}</p>}
       <label>Cliente o PO<input type="search" value={savedQuery} maxLength={100} onChange={(event) => { setSavedQuery(event.target.value); setSavedPage(0); }} /></label>
       {!saved.length ? <p>No hay créditos guardados en esta página.</p> : <ul>{saved.map((item) => <li key={item.id}>
-        <strong>{item.customer_name}</strong><small>{item.credit_date} · PO {item.po}</small>
-        <button type="button" className="secondary" disabled={busy} onClick={() => void restoreDraft(item.id)}><Icon name="view" /> Abrir crédito</button>
+        <div className={styles.rowText}><strong title={item.customer_name}>{item.customer_name}</strong><small>{item.credit_date} · PO {item.po}</small></div>
+        <button type="button" className="secondary" disabled={busy} aria-label="Abrir crédito" onClick={() => void restoreDraft(item.id)}><Icon name="view" /><span className={styles.desktop}>Abrir crédito</span></button>
       </li>)}</ul>}
       <div className="row">
         <button type="button" className="secondary" disabled={!savedPage || busy} onClick={() => setSavedPage(savedPage - 1)}>Anterior</button>
@@ -279,8 +295,8 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
     {draftId && <button type="button" className="secondary" disabled={busy} onClick={startDraft}>Crear otro crédito</button>}
     <header className={styles.header}>
       <div className={styles.fields}>
-        <label>{t("Fecha", "Date")}<input type="date" value={date} onChange={(event) => setDate(event.target.value)} required disabled={busy} /></label>
-        <label>PO #<input value={po} onChange={(event) => setPo(event.target.value)} maxLength={100} disabled={busy} /></label>
+        <label><span><Icon name="calendar" /> {t("Fecha", "Date")}</span><input type="date" value={date} onChange={(event) => setDate(event.target.value)} required disabled={busy} /></label>
+        <label><span><Icon name="invoice" /> PO #</span><input value={po} onChange={(event) => setPo(event.target.value)} maxLength={100} disabled={busy} /></label>
       </div>
       <div className={styles.selected}>
         {shops.length > 0 && <ul className={styles.shops}>{shops.map((shop, index) => <li key={shop.internal_id}>
@@ -310,12 +326,12 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
     <div className={styles.editor}>
     <div className={styles.mobileItems}>
       {lineEntries.length > 0 && <ul>{lineEntries.map((entry) => <li key={entry.id}>
-        <strong>{entry.description || products[catalogKey(entry.code)]?.display_name || entry.code}</strong>
-        <small>{entry.code} · {entry.quantity} · {entry.presentation === "other" ? "Otra" : presentations[entry.presentation]}</small>
-        <div className="row">
-          <button type="button" className="secondary" disabled={busy} onClick={() => {
+        <div className={styles.rowText}><strong title={entry.description || products[catalogKey(entry.code)]?.display_name || entry.code}>{entry.description || products[catalogKey(entry.code)]?.display_name || entry.code}</strong>
+        <small>{entry.code} · {entry.quantity} · {entry.presentation === "other" ? "Otra" : presentations[entry.presentation]}</small></div>
+        <div className={styles.rowActions}>
+          <button type="button" className="secondary" disabled={busy} aria-label="Editar producto" onClick={() => {
             setMobileEntry(entry); setMobileProduct(products[catalogKey(entry.code)]);
-          }}>Editar producto</button>
+          }}><Icon name="edit" /></button>
           <button type="button" className="secondary" disabled={busy} aria-label={`Quitar ${entry.code}`} onClick={() => {
             setEntries((previous) => previous.length === 1 ? [blank(entry.id)] : previous.filter((item) => item.id !== entry.id));
             setHistory(undefined);
@@ -337,7 +353,7 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
         ? previous.map((entry) => entry.id === mobileEntry.id ? mobileEntry : entry)
         : [...previous.filter((entry) => entry.code), mobileEntry]);
       if (mobileEntry.id === nextId) setNextId(nextId + 1);
-      setHistory(undefined); setMobileEntry(undefined);
+      setHistory(undefined); setMobileEntry(undefined); setMobileProduct(undefined);
     }}>
       <label>Descripción<input maxLength={500} value={mobileEntry.description ?? mobileProduct?.display_name ?? ""} onChange={(event) => setMobileEntry({ ...mobileEntry, description: event.target.value })} /></label>
       <label>Cantidad<input required type="number" min="1" step="1" value={mobileEntry.quantity} onChange={(event) => setMobileEntry({ ...mobileEntry, quantity: event.target.value })} /></label>
@@ -412,7 +428,7 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
     </div>
     <aside className={styles.preview} aria-label="Vista previa">
       <h3>Vista previa</h3>
-      {consulting ? <p className={styles.loading} role="status"><span aria-hidden="true" />{progress || "Consultando NetSuite…"}</p> : !reviewed ? <p>Consulta los productos para calcular el crédito.</p> : <>
+      {consulting ? <p className={styles.loading} role="status"><span aria-hidden="true" />{progress || "Consultando historial en EVA…"}</p> : !reviewed ? <p>Consulta los productos para calcular el crédito.</p> : <>
         <div className="table-scroll"><table className={styles.previewTable}>
           <colgroup><col className={styles.previewCodeCol} /><col className={styles.previewQuantityCol} /><col />
             <col className={styles.previewRateCol} /><col className={styles.previewAmountCol} /></colgroup>

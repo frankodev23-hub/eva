@@ -138,10 +138,14 @@ async function readReceivablesOnce(searchUrl) {
   }
 }
 
-async function readCreditHistory(customer, code) {
+async function readCreditHistory(customer, code, range) {
+  if (range && (!/^\d{4}-\d{2}-\d{2}$/.test(range.from) || !/^\d{4}-\d{2}-\d{2}$/.test(range.to) ||
+    !(Date.parse(range.to) - Date.parse(range.from) >= 0 && Date.parse(range.to) - Date.parse(range.from) <= 10 * 86400000))) {
+    throw new Error("Período inválido para el reporte 2869.");
+  }
   if (typeof customer !== "string" || customer.length > 250 ||
-      typeof code !== "string" || !/^[\w. /-]{1,80}$/.test(code)) throw new Error("Cliente o código inválido.");
-  const url = buildCreditPriceSearch(customer);
+      typeof code !== "string" || (!range && !/^[\w. /-]{1,80}$/.test(code))) throw new Error("Cliente o código inválido.");
+  const url = buildCreditPriceSearch(customer, range);
   const tab = await creditTab(url.href, false);
   const sales = [];
   let signature = "";
@@ -149,7 +153,8 @@ async function readCreditHistory(customer, code) {
   const visited = new Set();
   let rows = 0;
   try {
-    const expires = Date.now() + 25000;
+    const singleDay = range && range.from === range.to;
+    const expires = Date.now() + (singleDay ? 180000 : range ? 45000 : 25000);
     do {
       const state = await chrome.tabs.get(tab.id);
       if (state.status === "complete" && state.url) {
@@ -158,8 +163,12 @@ async function readCreditHistory(customer, code) {
           !["searchid", "scrollid"].some((key) => current.searchParams.get(key) === "2869")) {
           throw new Error("NetSuite no abrió la búsqueda 2869. Revisa tu sesión y los permisos.");
         }
+        if (range && rows === 0 && ["Transaction_TRANDATEfrom", "Transaction_TRANDATEto"].some((key) =>
+          (current.searchParams.get(key) || "").replace(/\b0(?=\d)/g, "") !== url.searchParams.get(key).replace(/\b0(?=\d)/g, ""))) {
+          throw new Error("NetSuite no conservó el período solicitado para el historial 2869.");
+        }
         const [execution] = await chrome.scripting.executeScript({
-          target: { tabId: tab.id }, func: readCreditPricePage, args: [customer, code, signature, rows],
+          target: { tabId: tab.id }, func: readCreditPricePage, args: [customer, code, signature, rows, null, !!range],
         });
         const page = execution?.result;
         if (page?.error) throw new Error(page.error);
@@ -169,6 +178,11 @@ async function readCreditHistory(customer, code) {
           }
           visited.add(page.signature);
           total = page.total;
+          if (range && total > (singleDay ? 20000 : 5000)) {
+            throw new Error(singleDay
+              ? `Demasiadas filas del historial 2869 para ${range.from} (${total}; máximo 20,000 por día).`
+              : "Demasiadas filas del historial 2869.");
+          }
           sales.push(...page.sales);
           if (page.done) return { incomplete: false, sales };
           signature = page.signature;
@@ -252,6 +266,11 @@ chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
       ? readCreditHistory(request.customer, request.code)
       : request.type === "eva-credit-item" ? lookupCreditItem(request.itemId) : openCreditDraft(request.draft);
     void operation.then(respond).catch((error) => respond({ error: error.message }));
+    return true;
+  }
+  if (["/business", "/employee"].includes(path) && request?.type === "eva-product-sales-2869") {
+    void readCreditHistory("", "", { from: request.from, to: request.to })
+      .then(respond).catch((error) => respond({ error: error.message }));
     return true;
   }
   if (["/business", "/employee"].includes(path) && request?.type === "eva-read-receivables-2474") {

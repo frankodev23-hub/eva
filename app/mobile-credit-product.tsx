@@ -209,10 +209,10 @@ export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onS
           {lenses.map(({ deviceId, label }, index) => <option value={deviceId} key={deviceId}>{label || `Cámara ${index + 1}`}</option>)}
         </select></label>}
       </div>
-    </> : <button type="button" className="secondary" disabled={readingPhoto || requestingCamera} onClick={() => void openCamera()}><Icon name="search" /> Escanear código de barras</button>}
+    </> : <button type="button" className="secondary" disabled={readingPhoto || requestingCamera} onClick={() => void openCamera()}><Icon name="scan" /> Escanear código de barras</button>}
     <div className={styles.scanPhoto}>
       {[true, false].map((capture) => <label key={String(capture)}>
-        {capture ? "Tomar foto del código" : "Elegir foto del código"}
+        <Icon name={capture ? "camera" : "image"} /> {capture ? "Tomar foto" : "Elegir foto"}
         <input type="file" accept="image/*" capture={capture ? "environment" : undefined} disabled={readingPhoto}
           onChange={(event) => {
             const file = event.currentTarget.files?.[0];
@@ -229,7 +229,7 @@ export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onS
         <input value={term} maxLength={100} inputMode="text" onChange={(event) => {
           lookupId.current++; setTerm(event.target.value); setResults([]); setStatus(""); setProduct(undefined); onSelect(undefined);
         }} /></label>
-      <button type="submit" disabled={readingPhoto}>Buscar</button>
+      <button type="submit" disabled={readingPhoto}><Icon name="search" /> Buscar</button>
     </form>
     {status && <p role="status">{status}</p>}
     {!!results.length && <ul className={styles.productResults}>{results.map((item) => <li key={item.code}>

@@ -32,3 +32,19 @@ test("recorre dos páginas, compara el código y toma Unit Price, incluido cero"
   assert.deepEqual([...a.sales, ...b.sales].map((sale) => sale.salesPrice), ["5.66", "0.00"]);
   assert.match(readCreditPricePage("", "14-0115", "", 0, doc(3, [sale("A", "14-0115", "2.00")])).error, /página siguiente/);
 });
+
+test("el reporte 2869 por fechas conserva las diez columnas para Supabase", () => {
+  const url = buildCreditPriceSearch("", { from: "2026-12-01", to: "2026-12-04" });
+  assert.equal(url.searchParams.get("Transaction_TRANDATEfrom"), "12/01/2026");
+  assert.equal(url.searchParams.get("Transaction_TRANDATEto"), "12/04/2026");
+  assert.equal(url.searchParams.has("_csrf"), false);
+  const columnRow = { cells: [...head.cells, ...row("SALES REP", "CUSTOMER INTERNAL ID").cells] };
+  const saleRow = { cells: [...sale("NEW ROCHELLE FARMS", "14-0115", "0.00").cells, ...row("Vendedor", "28015").cells] };
+  const page = readCreditPricePage("", "", "", 0, {
+    body: { textContent: "TOTAL: 1" },
+    querySelectorAll: (selector) => selector === "table" ? [{ rows: [columnRow, saleRow] }] : [],
+  }, true);
+  assert.equal(page.done, true);
+  assert.deepEqual(page.sales[0], { date: "06/30/2026", invoice: "INV353590", customer: "NEW ROCHELLE FARMS",
+    customer_id: "28015", code: "14-0115", description: "PH Sanatos", quantity: "6", unit_price: "0.00", total: "33.96", seller: "Vendedor" });
+});
