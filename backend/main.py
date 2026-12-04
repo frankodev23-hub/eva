@@ -61,6 +61,7 @@ class Assignment(CompanyTarget):
     target_sales_rep: str = ""
     extra_roles: list[Literal["billing", "credits_returns", "collections"]] | None = None
     additional_role_ids: list[UUID] | None = None
+    additional_locations: list[str] | None = None
 
 
 class Invitation(Assignment):
@@ -99,7 +100,7 @@ Command = Literal[
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "employee_additional_roles": True, "employee_company_roles": True}
+    return {"status": "ok", "employee_additional_roles": True, "employee_company_roles": True, "employee_multiple_locations": True}
 
 
 @app.post("/v1/companies/actions/{command}")
@@ -129,7 +130,12 @@ async def company_action(
     procedure = command
     if command in procedures:
         selected_roles = data.pop("additional_role_ids", None)
-        if selected_roles is not None:
+        locations = data.pop("additional_locations", None)
+        if locations is not None:
+            procedure = procedures[command].replace("_with_roles", "_with_locations")
+            data.update(additional_locations=locations, additional_role_ids=selected_roles or [],
+                        extra_roles=data.get("extra_roles") or [])
+        elif selected_roles is not None:
             procedure = procedures[command].replace("_with_roles", "_with_company_roles")
             data["additional_role_ids"] = selected_roles
             data["extra_roles"] = data.get("extra_roles") or []

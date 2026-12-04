@@ -151,3 +151,112 @@ tbody tr:hover { background: var(--soft); }
 html[data-theme="dark"] .billing-results tbody tr[data-route-added] { background: #49303c; }
 html[data-theme="dark"] .billing-results tbody tr[data-route-added]:hover { background: #553746; }
 .billing-added-label, .billing-balance-label { display: block; margin-top: .2rem; font-size: .75rem; }
+
+.team-table th, .team-table td { padding: .75rem; vertical-align: middle; }
+.team-table tbody th { text-align: left; background: transparent; }
+.team-role-tags { display: flex; flex-wrap: wrap; gap: .35rem; }
+.team-role-tags span { background: var(--accent-soft); color: var(--accent-ink); border-radius: 999px; padding: .2rem .55rem; font-size: .85rem; }
+.team-editor > td { background: var(--soft); }
+.team-role-picker { border: 1px solid var(--border); border-radius: .6rem; padding: .5rem .7rem; min-width: min(100%, 17rem); }
+.team-role-picker summary { cursor: pointer; }
+.team-role-options { display: grid; gap: .35rem; margin-top: .6rem; }
+.team-role-option { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; }
+.team-role-option > span { flex: 1; }
+.team-role-option label { display: inline-flex; align-items: center; gap: .3rem; margin: 0; }
+.team-role-option input { width: auto; min-width: 0; margin: 0; }
+.route-zip-dialog form { display: grid; gap: .75rem; }
+
+.customer-dashboard.customer-dashboard-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.customer-dashboard-single .customer-dashboard-sidebar {
+  position: static;
+}
+.catalog-toolbar { gap: .55rem; }
+.catalog-toolbar label:has(input[type="search"]) { flex: 1 1 12rem; }
+.eva-icon { width: 1.22em; height: 1.22em; }
+.portal-navigation .eva-icon { color: var(--accent-ink); }
+@media (max-width: 740px) {
+  .portal-navigation .business-navigation {
+    display: flex; flex-wrap: nowrap; overflow-x: auto; max-width: 100%;
+    gap: .3rem; padding-block: .22rem; overscroll-behavior-inline: contain;
+  }
+  .portal-navigation .business-navigation button { flex: 0 0 auto; min-height: 44px; white-space: nowrap; }
+}
+.eva-dashboard { display: grid; gap: .75rem; min-width: 0; }
+.eva-dashboard-heading { display: flex; justify-content: space-between; align-items: center; gap: .55rem; flex-wrap: wrap; }
+.eva-dashboard-heading h1 { margin: 0; font-size: clamp(1.45rem, 2.7vw, 2rem); letter-spacing: -.025em; }
+.eva-dashboard-heading small { color: var(--muted); }
+.eva-dashboard-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .65rem; margin-block: .35rem; }
+.eva-dashboard-metrics > div, .business-metrics > button {
+  --metric-color: #5141a0; --metric-bg: #ede8ff;
+  display: flex; align-items: center; text-align: start; gap: .62rem;
+  border: 1px solid var(--border); border-top: 3px solid var(--metric-color);
+  border-radius: .75rem; background: var(--surface); padding: .75rem;
+}
+.eva-dashboard-metrics > :nth-child(2), .business-metrics > :nth-child(2) { --metric-color: #086c87; --metric-bg: #dcf4fb; }
+.eva-dashboard-metrics > :nth-child(3), .business-metrics > :nth-child(3) { --metric-color: #9c4a0a; --metric-bg: #ffefd8; }
+.eva-dashboard-metrics > :nth-child(4), .business-metrics > :nth-child(4) { --metric-color: #a33164; --metric-bg: #ffe5f1; }
+.eva-dashboard-metrics .metric-icon, .business-metrics .metric-icon {
+  display: grid; place-items: center; flex: 0 0 2rem; height: 2rem;
+  border-radius: .6rem; color: var(--metric-color); background: var(--metric-bg);
+}
+.eva-dashboard-metrics strong { display: block; font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.business-metrics > button strong { margin-inline-start: auto; color: var(--ink); }
+.eva-dashboard-chart { display: grid; gap: .4rem; }
+.eva-chart-row { display: grid; grid-template-columns: 5rem minmax(0, 1fr) max-content; align-items: center; gap: .6rem; font-size: .86rem; }
+.eva-chart-row progress { width: 100%; height: .65rem; accent-color: #7960d3; }
+.eva-chart-row:nth-of-type(3n + 2) progress { accent-color: #247f9d; }
+.eva-chart-row:nth-of-type(3n + 3) progress { accent-color: #b54981; }
+.eva-search-slot { flex: 1 1 17rem; max-width: 32rem; min-width: 0; margin-inline: auto; }
+.eva-search-slot:empty { display: none; }
+.eva-global-search { position: relative; }
+.eva-global-search form { display: flex; gap: .35rem; }
+.eva-global-search input { flex: 1; min-width: 0; }
+.eva-global-search button { flex: none; }
+.eva-search-results {
+  position: absolute; z-index: 28; inset: calc(100% + .4rem) 0 auto;
+  max-height: min(62vh, 25rem); overflow: auto; background: var(--surface);
+  border: 1px solid var(--border); border-radius: .7rem; padding: .65rem; box-shadow: 0 .75rem 2rem #17173825;
+}
+.eva-search-results ul { list-style: none; margin: .3rem 0 0; padding: 0; }
+.eva-search-results li { display: grid; gap: .12rem; padding: .45rem .2rem; border-top: 1px solid var(--border); }
+.eva-loading { display: flex; align-items: center; gap: .5rem; margin-block: .4rem; color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .eva-loading .eva-icon, button[aria-busy=true] .eva-icon-refresh { animation: eva-spin .8s linear infinite; }
+  .eva-page-enter { animation: eva-enter .24s ease-out both; }
+  @keyframes eva-spin { to { transform: rotate(360deg); } }
+  @keyframes eva-enter { from { opacity: .45; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+}
+@media (max-width: 740px) {
+  .eva-search-slot { order: 1; flex: 1 0 100%; max-width: none; }
+  .portal-navigation { order: 2; }
+  .eva-global-search input, .eva-global-search button { min-height: 44px; }
+}
+.eva-master-sync { display: flex; gap: .25rem; position: relative; }
+.eva-master-sync .eva-sync-results { left: auto; right: 0; width: min(19rem, 86vw); }
+.eva-account { position: relative; }
+.eva-account-options { inset-inline: auto 0; width: min(16rem, 84vw); display: grid; gap: .5rem; }
+.eva-account-options b { overflow-wrap: anywhere; }
+.eva-account > button span { overflow: hidden; text-overflow: ellipsis; max-width: 8rem; }
+.eva-floating-chat { position: fixed; right: max(1rem, env(safe-area-inset-right)); bottom: max(1rem, env(safe-area-inset-bottom)); z-index: 8; border-radius: 2rem; box-shadow: var(--shadow); }
+:root[data-palette="pink"] { --palette: #a62d68; --palette-soft: #f5d6e8; }
+:root[data-palette="violet"] { --palette: #6746ad; --palette-soft: #e9dffc; }
+:root[data-palette="blue"] { --palette: #226498; --palette-soft: #d7eaf9; }
+:root[data-palette]:not([data-palette="green"]) {
+  --accent: var(--palette); --action: var(--palette); --on-action: #fff; --focus: var(--palette);
+  --accent-soft: color-mix(in srgb, var(--palette) 16%, var(--surface)); --accent-ink: color-mix(in srgb, var(--palette) 72%, var(--ink));
+  --canvas: color-mix(in srgb, var(--palette) 5%, var(--soft));
+}
+:root[data-theme="dark"][data-palette]:not([data-palette="green"]) {
+  --accent: color-mix(in srgb, var(--palette) 52%, white);
+  --accent-ink: color-mix(in srgb, var(--palette) 38%, white);
+}
+dialog.eva-chat-window[open] { position: fixed; inset: auto 1rem 4.65rem auto; margin: 0; width: min(26rem, calc(100vw - 2rem)); max-height: min(75dvh, 46rem); z-index: 25; box-shadow: 0 12px 42px #14202f40; }
+.eva-chat-bubble { background: var(--accent-soft); color: var(--accent-ink); border-radius: .75rem .75rem .75rem .22rem; padding: .65rem .8rem; }
+.eva-header-actions { display: flex; align-items: center; gap: .4rem; }
+.eva-notification-bell span { border-radius: 2rem; background: var(--action); color: var(--on-action); padding: 0 .25rem; font-size: .7rem; }
+.eva-account-avatar, .eva-profile-avatar { width: 1.5rem; height: 1.5rem; border-radius: 50%; object-fit: cover; }
+.eva-profile-avatar { width: 3.4rem; height: 3.4rem; }
+.eva-account-options input[type="file"] { max-width: 100%; }
+.eva-chat-user { margin-inline-start: auto; width: fit-content; max-width: 90%; padding: .55rem .75rem; background: var(--soft); border: 1px solid var(--border); border-radius: .7rem .7rem .2rem .7rem; overflow-wrap: anywhere; }

@@ -1,5 +1,6 @@
 "use client";
 
+import { usePortalText } from "./account-menu";
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
 import { message, supabase } from "./client";
 import { requestNetSuite } from "./netsuite-bridge";
@@ -8,7 +9,7 @@ import { billingQuery, creditNumber, invoiceDate, invoiceNumber } from "./invoic
 import { defaultSheetTitle, displayRouteDate, exportDocumentNumber, missingRouteFields, nextRouteDate, sheetDateSerial, routeAssignments, trailingInvoiceWeek } from "./route-export";
 import { Icon } from "./eva-icon";
 import { currentInvoiceWeek } from "./invoice-week";
-import { routeZoneKey } from "./route-zone";
+import { compareRouteZones, routeZoneKey } from "./route-zone";
 
 type Document = { document: string; date: string; credit: boolean; remaining: string; comments?: string; invoiceId?: string };
 type Result = { rows: Document[]; incomplete: boolean };
@@ -25,7 +26,7 @@ const routeCollator = new Intl.Collator("es", { numeric: true, sensitivity: "bas
 type Kind = "INVOICE" | "CREDIT" | "COBRO";
 type RouteRow = {
   key: string; customer: string; date: string; assignment?: Assignment; document: string; kind: Kind;
-  invoiceId?: string; amount: number; unavailable?: "Sin saldo" | "Saldo no disponible"; payment: string; check: string; received: string; comments: string;
+  addedBy?: string; invoiceId?: string; amount: number; unavailable?: "Sin saldo" | "Saldo no disponible"; payment: string; check: string; received: string; comments: string;
 };
 type Customer = { internal_id: string; fields: Record<string, string | null> };
 type Assignment = { route: string; seller: string; location: string };
@@ -82,6 +83,7 @@ function amount(value: string) {
 }
 
 export function NetSuiteLive({ companyId, user, token, territory, active }: { companyId: string; user: string; token: string; territory?: string | null; active: boolean }) {
+  const t = usePortalText();
   const [query, setQuery] = useState("");
   const [customers, setCustomers] = useState<Choice[]>([]);
   const [activeCustomer, setActiveCustomer] = useState("");
@@ -115,6 +117,19 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   const [routeOrder, setRouteOrder] = useState<RouteOrder>("zone-asc");
   const [sorting, setSorting] = useState(false);
   const [sortMessage, setSortMessage] = useState("");
+  const [sortLocation, setSortLocation] = useState("");
+  const zipStorageKey = `eva:route-zip:v1:${companyId}:${user}`;
+  const [zipByLocation, setZipByLocation] = useState<Record<string, string>>({});
+  const [zipInput, setZipInput] = useState("");
+  const [zipError, setZipError] = useState("");
+  const zipDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(zipStorageKey) || "{}");
+      setZipByLocation(Object.fromEntries(Object.entries(saved).filter(([, value]) =>
+        typeof value === "string" && /^\d{5}$/.test(value))) as Record<string, string>);
+    } catch { setZipByLocation({}); }
+  }, [zipStorageKey]);
   const [sortError, setSortError] = useState("");
   const [sheetName, setSheetName] = useState("");
   const [previewError, setPreviewError] = useState("");
@@ -196,6 +211,23 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   } : { ...newDay(book.date), revision: savedDay?.updated_at });
   const draft = day.drafts.find(({ id }) => id === day.activeId) ?? day.drafts[0];
   const { rows, header } = draft;
+  const routeLocations = [...new Set([...invoiceTerritories, ...rows.flatMap((row) =>
+    row.assignment?.location ? [row.assignment.location] : [])])];
+  const selectedLocation = sortLocation || territory || routeLocations[0] || "";
+  const referenceZip = zipByLocation[key(selectedLocation)] ?? "";
+
+  function saveReferenceZip(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const zip = zipInput.trim();
+    if (!selectedLocation || !/^\d{5}$/.test(zip)) return;
+    const next = { ...zipByLocation, [key(selectedLocation)]: zip };
+    try {
+      localStorage.setItem(zipStorageKey, JSON.stringify(next));
+      setZipByLocation(next);
+      zipDialog.current?.close();
+    } catch { setZipError("El navegador no pudo guardar el código ZIP."); }
+  }
+
   const selectedMonth = book.date.slice(0, 7);
   const monthLabel = (month: string) => new Intl.DateTimeFormat("es", {
     month: "long", year: "numeric", timeZone: "UTC",
@@ -328,6 +360,19 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
     }
   }, [active, busy]);
 
+  const reloadCurrentSearch = useEffectEvent(() => {
+    const previous = lastSearch.current;
+    if (active && !busy && previous) void search(previous.selected, previous.period, previous.input, previous.dates);
+  });
+
+  useEffect(() => {
+    function onSync(event: Event) {
+      if ((event as CustomEvent<string>).detail === companyId) reloadCurrentSearch();
+    }
+    window.addEventListener("eva-sync-complete", onSync);
+    return () => window.removeEventListener("eva-sync-complete", onSync);
+  }, [companyId]);
+
   async function search(selected?: Choice, searchPeriod = period, input = query, previousDates?: DateRange) {
     const recent = trailingInvoiceWeek();
     const searchRange = previousDates ?? (searchPeriod === "today" ? { from: recent.to, to: recent.to }
@@ -394,7 +439,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
           ? [attempt.value] : []);
         if (!successful.length) {
           const failed = attempts.find((attempt) => attempt.status === "rejected");
-          throw failed?.reason ?? new Error("NetSuite no devolvió el reporte 2866.");
+          throw failed?.reason ?? new Error("NetSuite no devolvió el reporte 2474.");
         }
         if (successful.length < attempts.length || successful.some((result) => result.complete === false)) incomplete = true;
         reportPages += successful.reduce((total, result) => total + (result.pages || 1), 0);
@@ -422,80 +467,12 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
 
       async function applicable(customer: Choice, invoiceFilter?: string) {
         const dates = limited ? searchRange : { from: "2000-01-01", to: "2099-12-31" };
-        if (!invoiceFilter || creditOnly || bareNumber) {
-          try {
-            const credits = await readReport(dates, customer.id, invoiceFilter, true);
-            for (const record of credits) {
-              if (customer.aliases.includes(key(record.customer)) && matchesReference(record.document, record.credit)) {
-                collect({ ...record, credit: record.credit === true }, customer.name, customer.assignment);
-              }
-            }
-          } catch (reason) {
-            if (creditOnly) throw reason;
-            incomplete = true;
+        const records = await readReport(dates, customer.id, invoiceFilter);
+        for (const record of records) {
+          if (customer.aliases.includes(key(record.customer)) && matchesReference(record.document, record.credit)) {
+            collect({ ...record, credit: record.credit === true }, customer.name, customer.assignment);
           }
         }
-        if (creditOnly) return;
-        let paymentRead = false;
-        try {
-          const result = await readNetSuite({ type: "eva-read-applicable", customerId: customer.id });
-          if (!("rows" in result)) throw new Error("No se recibieron los documentos aplicables.");
-          paymentRead = true;
-          incomplete ||= result.incomplete;
-          const before = next.size;
-          const excludedBefore = excludedByDate;
-          for (const record of result.rows) {
-            if (matchesReference(record.document, record.credit)) {
-              collect(record, customer.name, customer.assignment);
-            }
-          }
-          const unresolved = [...next.values()].filter((row) =>
-            row.customer === customer.name && row.kind === "INVOICE" && (!row.invoiceId || !row.comments));
-          if (next.size > before && unresolved.length === 0) return;
-          if (next.size === before && excludedByDate > excludedBefore) return;
-          if (unresolved.length) {
-            try {
-              const report = await readNetSuite({
-                type: "eva-read-cad-invoices-range", customerId: customer.id, documentNumber: invoiceFilter,
-                ...(limited ? searchRange : { from: "2000-01-01", to: "2099-12-31" }),
-              });
-              if ("invoices" in report) {
-                for (const row of unresolved) {
-                  const matching = report.invoices.filter((record) =>
-                    customer.aliases.includes(key(record.customer)) && invoiceNumber(record.document) === row.document &&
-                    row.date && invoiceDate(record.date) === row.date);
-                  const ids = new Set(matching.flatMap((record) => record.invoiceId ? [record.invoiceId] : []));
-                  const comments = new Set(matching.flatMap((record) => record.comments?.trim() ? [record.comments.trim()] : []));
-                  if (!row.invoiceId && ids.size === 1) row.invoiceId = [...ids][0];
-                  if (!row.comments && comments.size === 1) row.comments = [...comments][0].slice(0, 240);
-                }
-              }
-            } catch {
-              // The payment grid still provides the balance when the report cannot confirm a record ID.
-            }
-            return;
-          }
-        } catch {
-          incomplete = true;
-        }
-        setNotice("Verificando el reporte de facturas de NetSuite…");
-        const report = await readNetSuite({
-          type: "eva-read-cad-invoices-range", customerId: customer.id, documentNumber: invoiceFilter,
-          ...(limited ? searchRange : { from: "2000-01-01", to: "2099-12-31" }),
-        });
-        if (!("invoices" in report)) throw new Error("NetSuite no devolvió el reporte de facturas.");
-        const verified = report.invoices.filter((record) =>
-          customer.aliases.includes(key(record.customer)) && matchesReference(record.document, record.credit));
-        const before = next.size;
-        const excludedBefore = excludedByDate;
-        for (const record of verified) collect({ ...record, credit: record.credit === true }, customer.name, customer.assignment);
-        if (next.size === before && excludedByDate === excludedBefore &&
-            ![...next.values()].some((row) => row.customer === customer.name)) {
-          const detail = paymentRead ? "La pantalla de cobro no devolvió documentos con saldo verificable." :
-            "EVA no pudo leer la pantalla de cobro.";
-          throw new Error(`${detail} El reporte 2866 tampoco confirmó facturas para esta búsqueda.`);
-        }
-        incomplete = true;
       }
 
       if (listing) {
@@ -647,7 +624,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
 
   function addToRoute(row: RouteRow) {
     if (row.unavailable === "Saldo no disponible" || !readyToPersist || exporting) return;
-    const entry = { ...row, key: crypto.randomUUID() };
+    const entry = { ...row, key: crypto.randomUUID(), addedBy: user };
     setRows((previous) => [...previous, entry]);
   }
 
@@ -684,6 +661,10 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
         const right = external ? values.get(b.customer) : criterion === "amount" ? Math.abs(b.amount) : b.customer;
         if (left === undefined) return right === undefined ? 0 : 1;
         if (right === undefined) return -1;
+        if (byZone && typeof left === "string" && typeof right === "string") {
+          return compareRouteZones(left, right, key(a.assignment?.location ?? ""), key(b.assignment?.location ?? ""),
+            key(selectedLocation), referenceZip, descending, routeCollator);
+        }
         const order = typeof left === "number" && typeof right === "number"
           ? left - right : routeCollator.compare(String(left), String(right));
         return descending ? -order : order;
@@ -756,24 +737,24 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   }
 
   return <div className="billing-split billing-workbench">
-    <h2 id="billing-heading"><Icon name="invoice" /> Facturación</h2>
-    <h2 id="route-heading"><Icon name="calendar" /> Hojas de ruta</h2>
+    <h2 id="billing-heading"><Icon name="invoice" /> {t("Facturación", "Billing")}</h2>
+    <h2 id="route-heading"><Icon name="calendar" /> {t("Hojas de ruta", "Route sheets")}</h2>
     <section className="billing-pane billing-results billing-compact" aria-label="Buscar documentos">
     <form className="row billing-search" onSubmit={(event) => void consult(event)}>
-      <label className="billing-query"><input aria-label="Cliente o factura" maxLength={160} value={query} placeholder="Nombre, factura o nota de crédito"
+      <label className="billing-query"><input aria-label="Cliente o factura" maxLength={160} value={query} placeholder={t("Nombre, factura o nota de crédito", "Customer, invoice or credit memo")}
         onChange={(event) => { setQuery(event.target.value); setCustomers([]); setActiveCustomer(""); }} disabled={busy} /></label>
-      <button type="button" className="secondary" disabled={busy} onClick={refreshToday}>Hoy</button>
+      <button type="button" className="secondary" disabled={busy} onClick={refreshToday}>{t("Hoy", "Today")}</button>
       <button type="button" className="secondary" aria-expanded={advancedSearch} disabled={busy} onClick={() => {
         setAdvancedSearch(!advancedSearch);
         if (!advancedSearch && period === "today") setPeriod("week");
-      }}>Búsqueda avanzada</button>
+      }}>{t("Búsqueda avanzada", "Advanced search")}</button>
       {advancedSearch && <select aria-label="Periodo de búsqueda" value={period === "today" ? "week" : period} disabled={busy}
         onChange={(event) => setPeriod(event.target.value as Period)}>
         <option value="week">Últimos siete días</option>
         <option value="current-week">Semana actual</option><option value="range">Por rango</option>
         {period === "all" && <option value="all">Todas las pendientes</option>}
       </select>}
-      <button disabled={busy} aria-label="Buscar" title="Buscar"><Icon name="search" /></button>
+      <button disabled={busy} aria-label={t("Buscar", "Search")} title={t("Buscar", "Search")}><Icon name="search" /></button>
       <button type="button" className="secondary icon-button" aria-label="Recargar última búsqueda" title="Recargar última búsqueda"
         disabled={busy || !lastSearch.current} onClick={() => {
           const previous = lastSearch.current;
@@ -786,9 +767,9 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
           void search(previous.selected, previous.period, previous.input, previous.dates);
         }}><Icon name="refresh" /></button>
       <div id="billing-range" className={rangeOpen ? "row billing-range" : "billing-range"} hidden={!rangeOpen}>
-        <label>Desde<input type="date" value={range.from} max={range.to}
+        <label>{t("Desde", "From")}<input type="date" value={range.from} max={range.to}
           onChange={(event) => setRange({ ...range, from: event.target.value })} disabled={busy || !rangeOpen} /></label>
-        <label>Hasta<input type="date" value={range.to} min={range.from}
+        <label>{t("Hasta", "To")}<input type="date" value={range.to} min={range.from}
           onChange={(event) => setRange({ ...range, to: event.target.value })} disabled={busy || !rangeOpen} /></label>
       </div>
     {customers.length > 1 && <label className="billing-customer-select">Cliente
@@ -804,33 +785,33 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
     <div className="table-scroll">
       <table aria-label="Coincidencias de NetSuite">
         <thead><tr><th colSpan={8}><div className="billing-head-filters">
-      <label>Tipo<select value={documentType} onChange={(event) => setDocumentType(event.target.value)}>
-        <option value="all">Facturas y créditos</option><option value="INVOICE">Facturas</option><option value="CREDIT">Créditos</option>
+      <label>{t("Tipo", "Type")}<select value={documentType} onChange={(event) => setDocumentType(event.target.value)}>
+        <option value="all">{t("Facturas y créditos", "Invoices and credits")}</option><option value="INVOICE">{t("Facturas", "Invoices")}</option><option value="CREDIT">{t("Créditos", "Credits")}</option>
       </select></label>
-      <label>Territorio<select value={invoiceTerritory} onChange={(event) => setInvoiceTerritory(event.target.value)}>
-        <option value="">Todos los territorios</option>
+      <label>{t("Territorio", "Territory")}<select value={invoiceTerritory} onChange={(event) => setInvoiceTerritory(event.target.value)}>
+        <option value="">{t("Todos los territorios", "All territories")}</option>
         {invoiceTerritories.map((name) =>
           <option key={name} value={name}>{name}</option>)}
       </select></label>
-        </div></th></tr><tr><th>Acción</th><th>Cliente</th><th>Documento</th>
-          <th>Fecha<details><summary aria-label="Filtrar fecha">Filtrar</summary>
-            <input aria-label="Desde" type="date" value={resultFrom} max={resultTo || undefined} onChange={(event) => setResultFrom(event.target.value)} />
-            <input aria-label="Hasta" type="date" value={resultTo} min={resultFrom || undefined} onChange={(event) => setResultTo(event.target.value)} />
-          </details></th><th>Saldo</th>
-          <th>Ruta<select aria-label="Filtrar ruta" value={routeFilter} onChange={(event) => setRouteFilter(event.target.value)}>
-            <option value="">Todas</option>{resultRoutes.map((name) => <option key={name}>{name}</option>)}
+        </div></th></tr><tr><th>{t("Acción", "Action")}</th><th>{t("Cliente", "Customer")}</th><th>{t("Documento", "Document")}</th>
+          <th>{t("Fecha", "Date")}<details><summary aria-label={t("Filtrar fecha", "Filter date")}>{t("Filtrar", "Filter")}</summary>
+            <input aria-label={t("Desde", "From")} type="date" value={resultFrom} max={resultTo || undefined} onChange={(event) => setResultFrom(event.target.value)} />
+            <input aria-label={t("Hasta", "To")} type="date" value={resultTo} min={resultFrom || undefined} onChange={(event) => setResultTo(event.target.value)} />
+          </details></th><th>{t("Saldo", "Balance")}</th>
+          <th>{t("Ruta", "Route")}<select aria-label={t("Filtrar ruta", "Filter route")} value={routeFilter} onChange={(event) => setRouteFilter(event.target.value)}>
+            <option value="">{t("Todas", "All")}</option>{resultRoutes.map((name) => <option key={name}>{name}</option>)}
           </select></th>
-          <th>Vendedor<select aria-label="Filtrar vendedor" value={sellerFilter} onChange={(event) => setSellerFilter(event.target.value)}>
-            <option value="">Todos</option>{resultSellers.map((name) => <option key={name}>{name}</option>)}
-          </select></th><th>Comentarios</th></tr></thead>
+          <th>{t("Vendedor", "Sales rep")}<select aria-label={t("Filtrar vendedor", "Filter sales rep")} value={sellerFilter} onChange={(event) => setSellerFilter(event.target.value)}>
+            <option value="">{t("Todos", "All")}</option>{resultSellers.map((name) => <option key={name}>{name}</option>)}
+          </select></th><th>{t("Comentarios", "Comments")}</th></tr></thead>
         <tbody>{filteredMatches.map((row) => {
-          const added = assignedRows.some((entry) => sameDocument(entry, row));
+          const added = assignedRows.some((entry) => entry.addedBy === user && sameDocument(entry, row));
           return <tr key={row.key} data-route-added={added || undefined}>
             <td><button type="button" className="secondary"
               disabled={exporting || !readyToPersist || row.unavailable === "Saldo no disponible"}
-              aria-label={`Agregar ${row.document} a ${draft.name}`} title="Agregar a la hoja de ruta"
+              aria-label={`Agregar ${row.document} a ${draft.name}`} title={t("Agregar a la hoja de ruta", "Add to route sheet")}
               onClick={() => addToRoute(row)}><Icon name="plus" /></button>
-              {added && <span className="billing-added-label">Agregado</span>}</td>
+              {added && <span className="billing-added-label">{t("Agregado", "Added")}</span>}</td>
             <td>{row.customer}</td><td>{row.invoiceId && /^[1-9]\d{0,17}$/.test(row.invoiceId)
               ? <a href={`https://5616726.app.netsuite.com/app/accounting/transactions/${row.kind === "CREDIT" ? "custcred" : "custinvc"}.nl?id=${row.invoiceId}`}
                   target="_blank" rel="noopener noreferrer">{row.document}</a>
@@ -898,7 +879,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
         {fields[field]}
         <select value={header[field]} disabled={exporting || !readyToPersist}
           onChange={(event) => setHeader({ ...header, [field]: event.target.value })}>
-          <option value="">Seleccionar</option>
+          <option value="">{t("Seleccionar", "Select")}</option>
           {[...new Set([header[field], ...visibleLabels(field)])].filter(Boolean).map((name) =>
             <option key={name} value={name}>{name}</option>)}
         </select>
@@ -907,6 +888,18 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
     </div>
       {storageError && <p role="alert">{storageError}</p>}
     {sortMessage && <p className="route-save-state" role="status">{sortMessage}</p>}
+    <dialog ref={zipDialog} className="route-zip-dialog" aria-labelledby="route-zip-title">
+      <form onSubmit={saveReferenceZip}>
+        <h3 id="route-zip-title">ZIP de referencia</h3>
+        <p>{selectedLocation}</p>
+        <label>Código ZIP<input value={zipInput} onChange={(event) => setZipInput(event.target.value)}
+          inputMode="numeric" autoComplete="postal-code" pattern="[0-9]{5}" maxLength={5} required /></label>
+        <small>Orden por numeración postal. La locación seleccionada queda primero.</small>
+        {zipError && <p role="alert">{zipError}</p>}
+        <div className="row"><button type="submit">Guardar ZIP</button>
+          <button type="button" className="secondary" onClick={() => zipDialog.current?.close()}>{t("Cancelar", "Cancel")}</button></div>
+      </form>
+    </dialog>
     {sortError && <p className="route-save-state" role="alert">{sortError}</p>}
     {rows.length > 0 && <>
       <div className="table-scroll"><table className="route-sheet-table">
@@ -925,6 +918,16 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
       <button type="button" className="secondary" disabled={sorting || exporting} onClick={() => void sortRoute()}>
         {sorting ? "Ordenando…" : "Ordenar"}
       </button>
+      {routeOrder.startsWith("zone-") && <>
+        <select aria-label="Locación de referencia" value={selectedLocation} disabled={sorting || exporting}
+          onChange={(event) => setSortLocation(event.target.value)}>
+          {!routeLocations.length && <option value="">Sin locaciones</option>}
+          {routeLocations.map((location) => <option value={location} key={location}>{location}</option>)}
+        </select>
+        <button type="button" className="secondary" disabled={!selectedLocation || sorting || exporting} onClick={() => {
+          setZipInput(referenceZip); setZipError(""); zipDialog.current?.showModal();
+        }}>{referenceZip ? `ZIP ${referenceZip}` : "Configurar ZIP"}</button>
+      </>}
     </div></th></tr>}<tr><th scope="col" aria-label="Acciones de fila" />{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead>
         <tbody>{rows.map((row, index) => <tr key={row.key} data-drop-target={dropTarget === row.key}
           onDragOver={(event) => { if (dragged.current) { event.preventDefault(); setDropTarget(row.key); } }}
@@ -964,8 +967,8 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
       </table></div>
     </>}
     {!rows.length && <div className="table-scroll"><table aria-label="Hoja de ruta vacía">
-      <thead><tr><th>Cliente</th><th>Documento</th><th>Monto</th></tr></thead>
-      <tbody><tr><td colSpan={3}>Agrega documentos desde la búsqueda.</td></tr></tbody>
+      <thead><tr><th>{t("Cliente", "Customer")}</th><th>{t("Documento", "Document")}</th><th>{t("Monto", "Amount")}</th></tr></thead>
+      <tbody><tr><td colSpan={3}>{t("Agrega documentos desde la búsqueda.", "Add documents from the search results.")}</td></tr></tbody>
     </table></div>}
       <div className="route-book-tabs" role="group" aria-label="Hojas del día">
         {day.drafts.map((item) => <div className="route-tab" key={item.id}>
@@ -1014,7 +1017,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
       {savedSheet && <>
         <div className="dialog-title">
           <h2 id="route-history-title">{savedSheet.name}</h2>
-          <button type="button" className="secondary" onClick={() => historyDialog.current?.close()}>Cerrar</button>
+          <button type="button" className="secondary" onClick={() => historyDialog.current?.close()}>{t("Cerrar", "Close")}</button>
         </div>
         {savedSheet.url && <a href={savedSheet.url} target="_blank" rel="noopener noreferrer">Abrir en Google Sheets</a>}
         <dl className="customer-fields">{Object.entries(savedSheet.header).map(([field, value]) =>
@@ -1036,7 +1039,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
       <div className="dialog-title"><h2 id="route-preview-title">Vista previa de Google Sheets</h2>
         <div className="row">
           {!exporting && <CatalogAddDialog companyId={companyId} reload={reload} territories={territories} initialTerritory={invoiceTerritory} />}
-          <button type="button" className="secondary" disabled={exporting} onClick={() => preview.current?.close()}>Cerrar</button>
+          <button type="button" className="secondary" disabled={exporting} onClick={() => preview.current?.close()}>{t("Cerrar", "Close")}</button>
         </div>
       </div>
       <form className="stack" onSubmit={(event) => { event.preventDefault(); void publishGoogle(); }}>

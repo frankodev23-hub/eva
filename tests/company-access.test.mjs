@@ -458,6 +458,367 @@ test("empresa, invitaciones, roles y revocación con RLS", async () => {
     await assert.rejects(query(assignCompanyRoles, [company, employee, member.role_id, member.customer_location, [adminRole.id]]), /roles de empleado/);
     await db.exec("reset role");
     await db.exec(await readFile(new URL("../supabase/migrations/20261202230000_credit_product_catalog.sql", import.meta.url), "utf8"));
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203003000_receivables_customer_assignments.sql", import.meta.url), "utf8"));
+    const receivables = "select * from receivables_customer_assignments($1, array['BRAVO SUPERMARKET CLIFTON'])";
+    await login(owner);
+    assert.equal((await query(receivables, [company])).length, 1);
+    await query(assign, [company, employee, member.role_id, member.customer_location]);
+    await login(employee);
+    assert.equal((await query(receivables, [company])).length, 1);
+    assert.deepEqual(await query(receivables, [otherCompany]), []);
+    await login(other);
+    assert.deepEqual(await query(receivables, [company]), []);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203004000_locations_and_sales_visits.sql", import.meta.url), "utf8"));
+    const assignLocations = "select update_employee_with_locations($1,$2,$3,$4,'',true,array['collections','credits_returns'],array[]::uuid[],array['Pennsylvania'])";
+    await login(other);
+    await assert.rejects(query(assignLocations, [company, employee, member.role_id, "New Jersey"]));
+    await login(owner);
+    await query(assignLocations, [company, employee, member.role_id, "New Jersey"]);
+    assert.deepEqual(await query("select additional_locations from company_members where company_id=$1 and user_id=$2", [company, employee]),
+      [{ additional_locations: ["Pennsylvania"] }]);
+    await query("select import_customers($1,'visitas.xlsx',$2::jsonb,false)", [company, JSON.stringify([
+      { internal_id: "1001", fields: { "CAD Territory": "Clifton", "Sales Rep": "Rep Dos" } },
+    ])]);
+    const saveVisit = "select save_sales_route_visit($1,'1001','2026-12-03','visited','cash',20,'Confirmar entrega',true)";
+    await query(saveVisit, [company]);
+    await login(employee);
+    assert.deepEqual(await query("select outcome,payment,needs_followup from sales_route_visits"),
+      [{ outcome: "visited", payment: "cash", needs_followup: true }]);
+    await assert.rejects(query(saveVisit, [company]));
+    await login(other);
+    assert.deepEqual(await query("select outcome from sales_route_visits"), []);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203005000_field_operations.sql", import.meta.url), "utf8"));
+    const snapshotSql = "select save_receivables_snapshot($1,$2::jsonb,$3)";
+    const snapshots = "select payload from receivables_snapshots where company_id=$1";
+    await login(employee);
+    const cached = { customers: [{ name: "BRAVO SUPERMARKET CLIFTON" }], missing: 0 };
+    await query(snapshotSql, [company, JSON.stringify(cached), "2026-12-01T08:00:00Z"]);
+    await query(snapshotSql, [company, JSON.stringify({ customers: [] }), "2026-12-01T07:00:00Z"]);
+    assert.deepEqual(await query(snapshots, [company]), [{ payload: cached }]);
+    await assert.rejects(query(snapshotSql, [company, JSON.stringify({ customers: [{ name: "Fuera de locación" }] }), "2026-12-01T08:00:00Z"]));
+    await login(other);
+    assert.deepEqual(await query(snapshots, [company]), []);
+    await login(seller);
+    await query("select save_sales_visit_result($1,'1001','2026-12-03','visited','cash',20,'Seguimiento',true,$2::jsonb,null)", [
+      company, JSON.stringify({ collections: "Confirmar pago" }),
+    ]);
+    await login(employee);
+    assert.ok((await query("select body from customer_notifications_inbox($1,false)", [company])).some((row) => row.body === "Confirmar pago"));
+    await login(owner);
+    await query("insert into driver_route_assignments values ($1,$2,'Driver Test')", [company, driver]);
+    await query("insert into billing_route_folders (company_id,name,route_date,sheets) values ($1,'Field test','2026-12-04',$2::jsonb)", [company,
+      JSON.stringify([{ id: "sheet1", header: { route: "Clifton", driver: "Driver Test" }, rows: [
+        { key: "row1", customer: "Bravo Supermarket Clifton", document: "INV123", kind: "INVOICE" },
+      ] }])]);
+    const driverStops = "select invoice,outcome from driver_delivery_stops($1,'2026-12-04')";
+    const saveDelivery = "select save_driver_delivery($1,'2026-12-04','sheet1','row1','delivered','cash',12,'Entregado',false,false)";
+    await login(driver);
+    assert.deepEqual(await query(driverStops, [company]), [{ invoice: "INV123", outcome: null }]);
+    await query(saveDelivery, [company]);
+    await query(saveDelivery, [company]);
+    assert.deepEqual(await query(driverStops, [company]), [{ invoice: "INV123", outcome: "delivered" }]);
+    await login(other);
+    assert.deepEqual(await query(driverStops, [company]), []);
+    await assert.rejects(query(saveDelivery, [company]));
+    await login(employee);
+    assert.deepEqual(await query("select invoice,outcome from receivables_delivery_results($1,'2026-12-04')", [company]),
+      [{ invoice: "INV123", outcome: "delivered" }]);
+    await login(employee);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203006000_sales_dashboard.sql", import.meta.url), "utf8"));
+    const saveSales = "select save_sales_invoice_month($1,'2026-12-01',$2::jsonb,$3)";
+    const savedRows = JSON.stringify([{ number: "INV123", customer: "Bravo Supermarket Clifton", id: "123", amount: 1200 }]);
+    await login(owner);
+    await query(saveSales, [company, savedRows, "2026-12-02T08:00:00Z"]);
+    await query(saveSales, [company, "[]", "2026-12-01T08:00:00Z"]);
+    const cachedSales = "select * from cached_sales_invoice($1,'INV123')";
+    assert.deepEqual(await query(cachedSales, [company]), [{ number: "INV123", customer: "Bravo Supermarket Clifton", invoice_id: "123" }]);
+    const dashboardCounts = "select customer_dashboard_counts($1,true) as counts";
+    assert.ok((await query(dashboardCounts, [company]))[0].counts.customers > 0);
+    await login(employee);
+    assert.deepEqual(await query(cachedSales, [company]), []);
+    await assert.rejects(query(saveSales, [company, savedRows, "2026-12-02T08:00:00Z"]));
+    await login(other);
+    assert.deepEqual(await query(dashboardCounts, [company]), [{ counts: { customers: 0, locations: 0, routes: 0, withoutSeller: 0 } }]);
+    await login(employee);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203007000_customer_catalog_filters.sql", import.meta.url), "utf8"));
+    const filters = "select * from filtered_customer_catalog($1,'Bravo',0,$2,'','Clifton','Rep Dos','')";
+    await login(owner);
+    assert.deepEqual((await query(filters, [company, false])).map((row) => row.internal_id), ["1001"]);
+    const [sharedCustomer] = await query(filters, [company, true]);
+    assert.equal(sharedCustomer.fields["CAD Territory"], "Clifton");
+    assert.equal(sharedCustomer.fields["Billing City"], undefined);
+    const optionsSql = "select customer_catalog_filter_options($1,false) as options";
+    assert.ok((await query(optionsSql, [company]))[0].options.route.includes("Clifton"));
+    await login(other);
+    assert.deepEqual(await query(filters, [company, true]), []);
+    assert.deepEqual((await query(optionsSql, [company]))[0].options, { location: [], route: [], seller: [], terms: [] });
+    await login(employee);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203008000_customer_quick_view.sql", import.meta.url), "utf8"));
+    const customerDetails = "select discount_percent,business_hours from customer_eva_details where company_id=$1";
+    const financialView = "select kind,documents from customer_financial_snapshots where company_id=$1 and customer_id='1001'";
+    const saveFinances = "select save_customer_financial_snapshot($1,'1001','credits',$2::jsonb,$3)";
+    await login(owner);
+    await query("insert into customer_eva_details values($1,'1001',2,'Lun–vie 9–17')", [company]);
+    await assert.rejects(query("update customer_eva_details set discount_percent=101 where company_id=$1", [company]));
+    const credits = [{ number: "CM123", cents: -250, id: "100" }];
+    await query(saveFinances, [company, JSON.stringify(credits), "2026-12-02T08:00:00Z"]);
+    await query(saveFinances, [company, "[]", "2026-12-01T08:00:00Z"]);
+    assert.deepEqual(await query(financialView, [company]), [{ kind: "credits", documents: credits }]);
+    await login(employee);
+    assert.deepEqual(await query(customerDetails, [company]), [{ discount_percent: "2.00", business_hours: "Lun–vie 9–17" }]);
+    assert.deepEqual(await query(financialView, [company]), []);
+    await login(other);
+    assert.deepEqual(await query(customerDetails, [company]), []);
+    await assert.rejects(query(saveFinances, [company, "[]", "2026-12-02T08:00:00Z"]));
+    await login(employee);
+    const accessFinances = "select can_read_customer_finances($1,'1001') as allowed";
+    await assert.rejects(query(accessFinances, [company]), /permission denied for schema private/);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203009000_customer_finance_access.sql", import.meta.url), "utf8"));
+    await login(owner);
+    assert.deepEqual(await query(accessFinances, [company]), [{ allowed: true }]);
+    await login(other);
+    assert.deepEqual(await query(accessFinances, [company]), [{ allowed: false }]);
+    await login(employee);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203010000_shared_receivables.sql", import.meta.url), "utf8"));
+    await login(owner);
+    const companyPortfolio = { customers: [
+      { name: "BRAVO SUPERMARKET CLIFTON", location: "dato anterior", invoices: [{ number: "INV123" }] },
+      { name: "Cliente sin asignación comprobada", location: "New Jersey", invoices: [{ number: "INV999" }] },
+    ], missing: 2 };
+    await query("select save_receivables_snapshot($1,$2::jsonb,$3)", [company, JSON.stringify(companyPortfolio), "2026-12-03T08:00:00Z"]);
+    const companySnapshot = "select load_receivables_snapshot($1) as snapshot";
+    assert.deepEqual((await query(companySnapshot, [company]))[0].snapshot, companyPortfolio);
+    await db.exec("reset role");
+    await query("delete from receivables_snapshots where company_id=$1 and user_id=$2", [company, employee]);
+    await login(employee);
+    const sharedPortfolio = (await query(companySnapshot, [company]))[0].snapshot;
+    assert.deepEqual(sharedPortfolio.customers.map((customer) => customer.invoices[0].number), ["INV123"]);
+    assert.equal(sharedPortfolio.customers[0].location, "Pennsylvania");
+    assert.equal(sharedPortfolio.missing, 0);
+    await login(other);
+    await assert.rejects(query(companySnapshot, [company]), /Sin acceso/);
+    await login(employee);
+    await db.exec("reset role");
+    for (const migration of ["20261203011000_shared_customer_balances.sql", "20261203012000_combined_field_roles.sql"]) {
+      await db.exec(await readFile(new URL(`../supabase/migrations/${migration}`, import.meta.url), "utf8"));
+    }
+    await login(owner);
+    const bulk = JSON.stringify([{ number: "CM456", customer: "BRAVO SUPERMARKET CLIFTON", cents: -275, id: "456" }]);
+    const saveBulk = "select save_company_credit_cache($1,$2::jsonb,now())";
+    await query(saveBulk, [company, bulk]);
+    const summarize = "select kind,documents from load_customer_financial_summary($1,'1001')";
+    await login(employee);
+    assert.deepEqual((await query(summarize, [company])).find(({ kind }) => kind === "credits").documents,
+      [{ number: "CM456", cents: -275, id: "456" }]);
+    await assert.rejects(query(saveBulk, [company, bulk]), /Sin acceso/);
+    await login(other);
+    assert.deepEqual(await query(summarize, [company]), []);
+    await login(owner);
+    await query("select update_employee_with_locations($1,$2,$3,'New Jersey','Rep Dos',true,array['collections','credits_returns'],array[$4]::uuid[],array['Pennsylvania'])",
+      [company, employee, member.role_id, roles.Ventas]);
+    assert.deepEqual(await query("select sales_rep from company_members where company_id=$1 and user_id=$2", [company, employee]), [{ sales_rep: "Rep Dos" }]);
+    await login(employee);
+    await db.exec("reset role");
+    for (const migration of ["20261203013000_profile_photos.sql", "20261203014000_profile_role_and_credit_polish.sql"]) {
+      await db.exec(await readFile(new URL(`../supabase/migrations/${migration}`, import.meta.url), "utf8"));
+    }
+    await login(owner);
+    await query("insert into storage.objects values ('eva-profile-photos',$1)", [owner + "/avatar"]);
+    await assert.rejects(query("insert into storage.objects values ('eva-profile-photos',$1)", [employee + "/avatar"]));
+    const sharedCredit = [{ number: "CM999", cents: -625, id: "999" }];
+    await query("select save_customer_financial_snapshot($1,'1001','credits',$2::jsonb,now()+interval '1 second')", [company, JSON.stringify(sharedCredit)]);
+    await login(employee);
+    assert.deepEqual(await query("select name from storage.objects where bucket_id='eva-profile-photos'"), []);
+    assert.deepEqual((await query(summarize, [company])).find(({ kind }) => kind === "credits").documents, sharedCredit);
+    await login(other);
+    assert.deepEqual(await query(summarize, [company]), []);
+    await login(employee);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203015000_transaction_archive.sql", import.meta.url), "utf8"));
+    const beginArchive = "select start_eva_transaction_archive($1,$2) as batch";
+    const stageArchive = "select stage_eva_transaction_archive($1,$2,$3,$4,$5,$6::jsonb)";
+    const finishArchive = "select finish_eva_transaction_archive($1,$2)";
+    await assert.rejects(query(beginArchive, [company, true]), /administrador/);
+    await login(owner);
+    await assert.rejects(query(beginArchive, [company, false]), /carga histórica/);
+    const [{ batch: firstArchive }] = await query(beginArchive,[company,true]);
+    await assert.rejects(query(beginArchive,[company,true]), /sincronización activa/);
+    const oldInvoice = { id: "900", number: "INV900", customer: "BRAVO SUPERMARKET CLIFTON", date: "2000-03-01", balance: 700, amount: 1200 };
+    const oldCredit = { id: "901", number: "CM901", customer: oldInvoice.customer, date: oldInvoice.date, balance: 350 };
+    await query(stageArchive,[company,firstArchive.id,"invoice",firstArchive.from,firstArchive.to,JSON.stringify([oldInvoice])]);
+    await assert.rejects(query(finishArchive,[company,firstArchive.id]), /Faltan períodos/);
+    await query(stageArchive,[company,firstArchive.id,"credit",firstArchive.from,firstArchive.to,JSON.stringify([oldCredit])]);
+    await query(finishArchive,[company,firstArchive.id]);
+    const [{ batch: nextArchive }] = await query(beginArchive,[company,false]);
+    assert.equal(nextArchive.to, (await query("select ((now() at time zone 'America/New_York')::date+7)::text as day"))[0].day);
+    for (const kind of ["invoice","credit"]) await query(stageArchive,[company,nextArchive.id,kind,nextArchive.from,nextArchive.to,"[]"]);
+    await query(finishArchive,[company,nextArchive.id]);
+    await db.exec("reset role");
+    await query("update customer_financial_snapshots set queried_at='2001-01-01' where company_id=$1", [company]);
+    await login(employee);
+    const historicalRows = await query(summarize,[company]);
+    assert.ok(historicalRows.some(({ kind, documents }) => kind === "credits" && documents.some((row) => row.number === "CM901" && row.cents === -350)));
+    assert.ok((await query(companySnapshot,[company]))[0].snapshot.customers.some(({ invoices }) => invoices.some((row) => row.number === "INV900")));
+
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203016000_archive_2020_to_today.sql", import.meta.url), "utf8"));
+    await login(owner);
+    const [{ batch: revisedArchive }] = await query(beginArchive, [company, true]);
+    assert.equal(revisedArchive.from, "2020-01-01");
+    assert.equal(revisedArchive.to, (await query("select ((now() at time zone 'America/New_York')::date)::text as day"))[0].day);
+    const byEntityId = { id: "235218", number: "CM235218", customer: "Different NetSuite display name",
+      customerId: "1001", date: "2020-01-01", balance: 3702 };
+    const foreignEntity = { ...byEntityId, id: "235219", number: "CM235219", customer: oldInvoice.customer, customerId: "1002" };
+    await query(stageArchive, [company,revisedArchive.id,"invoice",revisedArchive.from,revisedArchive.to,"[]"]);
+    await query(stageArchive, [company,revisedArchive.id,"credit",revisedArchive.from,revisedArchive.to,JSON.stringify([byEntityId, foreignEntity])]);
+    await query(finishArchive, [company,revisedArchive.id]);
+    await login(employee);
+    const latestCredits = (await query(summarize,[company])).find(({ kind }) => kind === "credits").documents;
+    assert.ok(latestCredits.some((row) => row.number === "CM235218" && row.cents === -3702));
+    assert.ok(!latestCredits.some((row) => row.number === "CM235219"));
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203017000_transaction_csv_and_weekly_sync.sql", import.meta.url), "utf8"));
+    await login(employee);
+    await assert.rejects(query(beginArchive, [company, true]), /administrador/);
+    await login(owner);
+    const [{ batch: weekly }] = await query(beginArchive, [company, false]);
+    const [bounds] = await query("select ((now() at time zone 'America/New_York')::date-7)::text as first, ((now() at time zone 'America/New_York')::date+7)::text as last");
+    assert.equal(weekly.from, bounds.first);
+    assert.equal(weekly.to, bounds.last);
+    const weeklyInvoice = { id: "781", kind: "invoice", type: "Invoice", number: "INV781",
+      customer: oldInvoice.customer, customerId: "1001", date: weekly.from, balance: 125, amount: 650 };
+    const otherType = { id: "782", kind: "other", type: "Customer Deposit", number: "DEP782",
+      customer: "", date: weekly.from, balance: null, amount: 400 };
+    await query(stageArchive, [company,weekly.id,"invoice",weekly.from,weekly.to,JSON.stringify([weeklyInvoice])]);
+    await query(stageArchive, [company,weekly.id,"credit",weekly.from,weekly.to,"[]"]);
+    await assert.rejects(query(finishArchive, [company,weekly.id]), /Faltan períodos/);
+    await query(stageArchive, [company,weekly.id,"other",weekly.from,weekly.to,JSON.stringify([otherType])]);
+    await query(finishArchive, [company,weekly.id]);
+    const archiveLookup = "select * from read_eva_transaction_archive($1,$2,$3)";
+    assert.equal((await query(archiveLookup, [company,"other","deposit"]))[0].document.type, "Customer Deposit");
+    assert.equal((await query(archiveLookup, [company,"credit","CM235218"])).length, 1);
+    await login(other);
+    assert.deepEqual(await query(archiveLookup, [company,"other",null]), []);
+    assert.deepEqual(await query(archiveLookup, [company,"invoice",null]), []);
+    await login(employee);
+    assert.deepEqual(await query(archiveLookup, [company,"other",null]), []);
+    assert.ok((await query(archiveLookup, [company,"credit","CM235218"])).length > 0);
+    assert.deepEqual(await query(archiveLookup, [company,"credit","CM000000"]), []);
+    assert.ok((await query("select * from read_eva_sales_archive($1,$2,$3)", [company,weekly.from,weekly.to]))
+      .some(({ invoices }) => invoices.some(({ number }) => number === "INV781")));
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203018000_transaction_csv_optional_columns.sql", import.meta.url), "utf8"));
+    await login(owner);
+    const sparse = { id: "", kind: "invoice", type: "Invoice", number: "INV789",
+      date: "2020-02-01", created: "2020-02-01", amount: null, balance: null, customer: "" };
+    async function saveHistorical(document) {
+      const [{ batch }] = await query(beginArchive, [company, true]);
+      for (const kind of ["invoice", "credit", "other"]) {
+        await query(stageArchive, [company,batch.id,kind,batch.from,batch.to,JSON.stringify(kind==="invoice" ? [document] : [])]);
+      }
+      await query(finishArchive, [company,batch.id]);
+    }
+    await saveHistorical(sparse);
+    const [savedSparse] = await query(archiveLookup, [company,"invoice","INV789"]);
+    assert.match(savedSparse.id, /^csv:/);
+    assert.equal(savedSparse.document.balance, undefined);
+    await saveHistorical({ ...sparse, id: "789", amount: 2500, balance: 1300 });
+    await saveHistorical(sparse);
+    const reconciled = await query(archiveLookup, [company,"invoice","INV789"]);
+    assert.equal(reconciled.length, 1);
+    assert.equal(reconciled[0].id, "789");
+    assert.equal(reconciled[0].document.balance, 1300);
+    await saveHistorical({ ...sparse, id: "789", csvRows: [sparse, { ...sparse, amount: 125 }] });
+    const [withRepeatedRows] = await query(archiveLookup, [company,"invoice","INV789"]);
+    assert.equal(withRepeatedRows.document.csvRows.length, 2);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203019000_transaction_sync_optional_columns.sql", import.meta.url), "utf8"));
+    await login(owner);
+    const [{ batch: sync }] = await query(beginArchive, [company, false]);
+    const journal = { kind: "other", type: "Journal", number: "JE5723", date: sync.from, amount: null, balance: null };
+    const duplicateJournal = { ...journal, csvRows: [journal, { ...journal, amount: 125 }] };
+    for (const kind of ["invoice", "credit", "other"]) {
+      await query(stageArchive, [company,sync.id,kind,sync.from,sync.to,JSON.stringify(kind==="other" ? [duplicateJournal] : [])]);
+    }
+    await query(finishArchive, [company,sync.id]);
+    const [savedJournal] = await query(archiveLookup, [company,"other","JE5723"]);
+    assert.equal(savedJournal.document.csvRows.length, 2);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203020000_unify_customer_and_receivables_balances.sql", import.meta.url), "utf8"));
+    await login(owner);
+    const old = { ...sparse, id: "789", customer: oldInvoice.customer, customerId: "1001", amount: 2500, balance: 1300 };
+    await saveHistorical(old);
+    const stale = [{ number: "INV789", cents: 1300, id: "789" }];
+    await query("select save_customer_financial_snapshot($1,'1001','invoices',$2::jsonb,now()+interval '1 second')", [company, JSON.stringify(stale)]);
+    const [{ batch: extended }] = await query(beginArchive,[company,false]);
+    assert.ok(extended.from <= old.date);
+    for (const kind of ["invoice","credit","other"]) {
+      await query(stageArchive,[company,extended.id,kind,extended.from,extended.to,
+        JSON.stringify(kind === "invoice" ? [{ ...old, balance: 0, status: "Paid In Full" }] : [])]);
+    }
+    await query(finishArchive,[company,extended.id]);
+    await db.exec("reset role");
+    await query("update customer_financial_snapshots set queried_at=now()+interval '1 day' where company_id=$1 and customer_id='1001' and kind='invoices'", [company]);
+    await query("update receivables_snapshots set updated_at=now()+interval '1 day', payload=$2::jsonb where company_id=$1 and scope='business'",
+      [company,JSON.stringify({ customers: [{ name: oldInvoice.customer, invoices: [{ number: "INV789", balance: 1300 }] }], missing: 0 })]);
+    await login(owner);
+    const summaryAfter = (await query(summarize,[company])).find(({ kind }) => kind === "invoices").documents;
+    assert.ok(!summaryAfter.some(({ number }) => number === "INV789"));
+    const after = (await query(companySnapshot,[company]))[0].snapshot;
+    assert.ok(!after.customers.some(({ invoices }) => invoices.some(({ number }) => number === "INV789")));
+    await saveHistorical(old);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203021000_daily_window_fast_receivables.sql", import.meta.url), "utf8"));
+    await login(owner);
+    const [{ batch: daily }] = await query(beginArchive, [company,false]);
+    const [dailyBounds] = await query("select ((now() at time zone 'America/New_York')::date-1)::text as first, ((now() at time zone 'America/New_York')::date+7)::text as last");
+    assert.equal(daily.from, dailyBounds.first);
+    assert.equal(daily.to, dailyBounds.last);
+    for (const kind of ["invoice","credit","other"]) {
+      await query(stageArchive,[company,daily.id,kind,daily.from,daily.to,"[]"]);
+    }
+    await query(finishArchive,[company,daily.id]);
+    const savedReceivables = (await query(companySnapshot,[company]))[0].snapshot;
+    assert.ok(savedReceivables.customers.some(({ invoices }) => invoices.some(({ number, balance }) => number === "INV789" && balance === 1300)));
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203022000_selected_sync_and_exact_document.sql", import.meta.url), "utf8"));
+    await login(owner);
+    const beginSelected = "select start_eva_selected_transaction_sync($1,$2,$3) as batch";
+    const [{ batch: exact }] = await query(beginSelected,[company,"invoice","INV789"]);
+    await assert.rejects(query(beginSelected,[company,"credit",null]), /sincronización activa/);
+    await assert.rejects(query(stageArchive,[company,exact.id,"invoice",exact.from,exact.to,
+      JSON.stringify([{ ...old, number: "INV788", balance: 0 }])]), /lote tiene documentos/i);
+    for (const kind of ["invoice","credit","other"]) {
+      await query(stageArchive,[company,exact.id,kind,exact.from,exact.to,
+        JSON.stringify(kind==="invoice" ? [{ ...old, balance: 0 }] : [])]);
+    }
+    assert.equal(Number((await query(finishArchive,[company,exact.id]))[0].finish_eva_transaction_archive), 1);
+    const afterExact = (await query(companySnapshot,[company]))[0].snapshot;
+    assert.ok(!afterExact.customers.some(({ invoices }) => invoices.some(({ number }) => number === "INV789")));
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203023000_verified_credit_availability.sql", import.meta.url), "utf8"));
+    await login(owner);
+    const [{ batch: legacyCredits }] = await query(beginArchive,[company,true]);
+    const credit = { ...old, kind: "credit", type: "Credit Memo", id: "790", number: "CM235702", status: "Fully Applied", balance: 14649 };
+    const openCredit = { ...credit, id: "791", number: "CM235703", status: "Open", balance: 2552 };
+    for (const kind of ["invoice","credit","other"]) {
+      await query(stageArchive,[company,legacyCredits.id,kind,legacyCredits.from,legacyCredits.to,
+        JSON.stringify(kind==="credit" ? [credit, openCredit] : [])]);
+    }
+    await query(finishArchive,[company,legacyCredits.id]);
+    const available = (await query(summarize,[company])).find(({ kind }) => kind === "credits").documents;
+    assert.ok(!available.some(({ number }) => number === "CM235702"));
+    assert.ok(available.some(({ number, cents }) => number === "CM235703" && cents === -2552));
+    const recheck = await query("select * from eva_older_credits_to_verify($1,$2)",[company,daily.from]);
+    assert.ok(recheck.some(({ number }) => number === "CM235703"));
+    assert.ok(!recheck.some(({ number }) => number === "CM235702"));
     await login(employee);
     const stock = JSON.stringify([{ code: "12-0291", display_name: "Producto de prueba", sale_unit: "CASE", pieces: 24 }]);
     assert.equal((await query("select import_credit_products($1,$2::jsonb) as imported", [company, stock]))[0].imported, 1);

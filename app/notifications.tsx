@@ -1,5 +1,6 @@
 "use client";
 
+import { usePortalText } from "./account-menu";
 import { Icon } from "./eva-icon";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -8,7 +9,31 @@ import { supabase } from "./client";
 type Task = { id: string; customer_name: string; body: string; due_at: string | null;
   created_at: string; completed_at: string | null; attachment_name: string | null; attachment_path: string | null };
 
+export function NotificationBell({ company, onOpen }: { company: string; onOpen: () => void }) {
+  const t = usePortalText();
+  const [count, setCount] = useState<number>();
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      if (document.hidden) return;
+      const result = await supabase!.rpc("customer_notifications_inbox", { target_company: company, show_completed: false });
+      if (active && !result.error) setCount(new Set(result.data.map((task: Task) => task.id)).size);
+    }
+    void load();
+    const timer = window.setInterval(() => void load(), 15000);
+    const refresh = () => void load();
+    window.addEventListener("eva-notification-change", refresh);
+    window.addEventListener("focus", refresh);
+    return () => { active = false; clearInterval(timer); window.removeEventListener("eva-notification-change", refresh); window.removeEventListener("focus", refresh); };
+  }, [company]);
+  const label = t("Notificaciones", "Notifications") + (count === undefined ? "" : ` · ${count}${count === 100 ? "+" : ""}`);
+  return <button type="button" className="secondary eva-notification-bell" aria-label={label} title={label} onClick={onOpen}>
+    <Icon name="bell" />{!!count && <span>{count === 100 ? "100+" : count}</span>}
+  </button>;
+}
+
 export function Notifications({ company }: { company: string }) {
+  const t = usePortalText();
   const [pending, setPending] = useState<Task[]>([]);
   const [history, setHistory] = useState<Task[]>([]);
   const [completed, setCompleted] = useState(false);
@@ -49,7 +74,7 @@ export function Notifications({ company }: { company: string }) {
     try {
       const result = await supabase!.rpc("complete_customer_notification", { target_company: company, target_notification: id });
       if (result.error) throw new Error(result.error.message);
-      await load();
+      window.dispatchEvent(new Event("eva-notification-change"));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "No se pudo completar la tarea.");
     } finally { setBusy(undefined); }
@@ -69,21 +94,28 @@ export function Notifications({ company }: { company: string }) {
   }
 
   const tasks = completed ? history : pending;
-  return <details className="card notification-panel">
-    <summary><Icon name="bell" /> <strong>Notificaciones</strong> <span className="notification-count">{pending.length}{pending.length === 100 ? "+" : ""} pendientes</span></summary>
+  return <section className="card notification-panel" aria-label={t("Notificaciones", "Notifications")}>
+    <div className="eva-dashboard-heading"><h2><Icon name="bell" /> {t("Notificaciones", "Notifications")}</h2>
+      <span className="notification-count">{pending.length}{pending.length === 100 ? "+" : ""} {t("pendientes", "pending")}</span>
+    </div>
+    <div className="row">
+      <button type="button" className="secondary" aria-pressed={!completed} onClick={() => setCompleted(false)}>{t("Pendientes", "Pending")}</button>
+      <button type="button" className="secondary" aria-pressed={completed} onClick={() => setCompleted(true)}>{t("Completadas", "Completed")}</button>
+    </div>
     {error && <p role="alert">{error}</p>}
-    <label className="inline-check"><input type="checkbox" checked={completed} onChange={(event) => setCompleted(event.target.checked)} /> Ver completadas</label>
-    {!tasks.length && <p className="muted">Sin tareas {completed ? "completadas" : "pendientes"}.</p>}
-    {tasks.map((task) => <article className="followup-entry" key={task.id}>
-      <strong>{task.customer_name}</strong>
-      <p className="preserve-lines">{task.body}</p>
-      {task.due_at && <p className={new Date(task.due_at) <= new Date() && !task.completed_at ? "task-overdue" : "muted"}>
-        {new Date(task.due_at) <= new Date() && !task.completed_at ? "Recordatorio vencido · " : "Recordatorio · "}
-        {new Date(task.due_at).toLocaleString("es-US")}</p>}
-      <div className="row">
-        {task.attachment_path && <button className="secondary" onClick={() => void attachment(task)}>{task.attachment_name || "Descargar adjunto"}</button>}
-        {!task.completed_at && <button disabled={Boolean(busy)} onClick={() => void complete(task.id)}><Icon name="done" />Completar mi tarea</button>}
-      </div>
-    </article>)}
-  </details>;
+    <div className="table-scroll"><table><thead><tr>
+      <th scope="col">{t("Cliente", "Customer")}</th><th scope="col">{t("Mensaje", "Message")}</th>
+      <th scope="col">{t("Vencimiento", "Due")}</th><th scope="col">{t("Acciones", "Actions")}</th>
+    </tr></thead><tbody>
+    {!tasks.length && <tr><td colSpan={4}>{completed ? t("Sin tareas completadas.", "No completed tasks.") : t("Sin tareas pendientes.", "No pending tasks.")}</td></tr>}
+    {tasks.map((task) => <tr key={task.id}>
+      <th scope="row">{task.customer_name}</th><td className="preserve-lines">{task.body}</td>
+      <td className={task.due_at && new Date(task.due_at) <= new Date() && !task.completed_at ? "task-overdue" : undefined}>
+        {task.due_at ? new Date(task.due_at).toLocaleString(t("es-US", "en-US")) : "—"}</td>
+      <td><div className="row">
+        {task.attachment_path && <button className="secondary" onClick={() => void attachment(task)}>{task.attachment_name || t("Descargar adjunto", "Download attachment")}</button>}
+        {!task.completed_at && <button disabled={Boolean(busy)} onClick={() => void complete(task.id)}><Icon name="done" />{t("Completar", "Complete")}</button>}
+      </div></td>
+    </tr>)}</tbody></table></div>
+  </section>;
 }

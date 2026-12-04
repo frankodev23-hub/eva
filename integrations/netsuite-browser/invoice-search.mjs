@@ -53,3 +53,23 @@ export function isInvoiceSearch(address, expected) {
     && ["searchid", "Transaction_TYPE", "Transaction_LOCATION", "Transaction_TRANDATEfrom", "Transaction_TRANDATEto", "Transaction_TRANDATEmodi", "Transaction_NAME", "Transaction_NUMBERTEXT", "Transaction_NUMBERTEXTtype"]
       .every((key) => (url.searchParams.get(key) || "") === (expected.searchParams.get(key) || ""));
 }
+
+export const GENERAL_TRANSACTION_REPORT = new URL(`${SEARCH_PATH}?searchid=2474&whence=`, NETSUITE_ORIGIN).href;
+
+export function buildGeneralTransactionSearch(from, to, customerId, documentNumber, credit, locationId) {
+  const filters = buildInvoiceSearch(from, to, customerId, documentNumber, credit, locationId);
+  if (!filters) return null;
+  const url = new URL(GENERAL_TRANSACTION_REPORT);
+  for (const [key, value] of filters.searchParams) {
+    if (!["searchid", "Transaction_EMPLOYEE", "Transaction_LOCATION"].includes(key)) url.searchParams.set(key, value);
+  }
+  if (locationId && locationId !== "@ALL@") url.searchParams.set("Transaction_LOCATION", locationId);
+  if (credit === undefined) url.searchParams.set("Transaction_TYPE", "@ALL@");
+  url.searchParams.set("scrollid", "2474");
+  url.searchParams.set("Transaction_NAME", customerId ?? "");
+  url.searchParams.set("Transaction_SALESREP", "");
+  url.searchParams.set("CUSTBODY_CAD_TERRITROY_TRANSACTION", "");
+  url.searchParams.set("sortcol", "Transaction_DAYSOPEN_raw");
+  url.searchParams.set("sortdir", "ASC");
+  return url;
+}

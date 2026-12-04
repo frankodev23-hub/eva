@@ -1,25 +1,35 @@
 "use client";
 
+import { usePortalText } from "./account-menu";
+import { DashboardMetrics, Loading } from "./dashboard-ui";
+import { Phone, ExternalLink, Store, Pencil } from "lucide-react";
+import styles from "./customer-catalog.module.css";
+import { CustomerFinances } from "./customer-finances";
 import { Icon } from "./eva-icon";
 
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { action, api, message, supabase } from "./client";
-import { requestNetSuite } from "./netsuite-bridge";
+import { action, message, supabase } from "./client";
+import { syncCustomerCatalog } from "./netsuite-sync";
 import { FollowupCalendar, FollowupDialog } from "./followup";
 
-type Customer = { internal_id: string; fields: Record<string, string | number | boolean | null> };
+export type Customer = { internal_id: string; fields: Record<string, string | number | boolean | null> };
 type Totals = { created: number; updated: number; unchanged: number };
 type History = { id: string; file_name: string; imported_at: string; created_count: number; updated_count: number; unchanged_count: number };
 const PAGE_SIZE = 25;
+const emptyFilters = { location: "", route: "", seller: "", terms: "" };
+const filterLabels = emptyFilters;
+type FilterOptions = Record<keyof typeof emptyFilters, string[]>;
 
 function Summary({ totals }: { totals: Totals }) {
+  const t = usePortalText();
   return <p>Nuevos <strong>{totals.created}</strong> · Actualizados <strong>{totals.updated}</strong> · Sin cambios <strong>{totals.unchanged}</strong></p>;
 }
 
-export function CustomerCatalog({ company, token, user, mode, onImport, profile }: {
+export function CustomerCatalog({ company, token, user, mode, onImport, profile, view = "both" }: {
   company: { id: string; netsuite_account: string | null }; token: string; user: string;
-  mode: "business" | "employee" | "sales" | "shared"; onImport?: () => Promise<void>; profile?: ReactNode;
+  mode: "business" | "employee" | "sales" | "shared"; onImport?: () => Promise<void>; profile?: ReactNode; view?: "both" | "clients" | "agenda";
 }) {
+  const t = usePortalText();
   const id = company.id;
   const [shared, setShared] = useState(mode === "shared");
   const [followup, setFollowup] = useState<{ internal_id: string; name: string; phone?: string | null } | "global">();
@@ -29,6 +39,8 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
   const [account, setAccount] = useState(company.netsuite_account || "");
   const [savedAccount, setSavedAccount] = useState(account);
   const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState(emptyFilters);
+  const [options, setOptions] = useState<FilterOptions>();
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -38,16 +50,20 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [loaded, setLoaded] = useState(false);
+  const [paging, setPaging] = useState(false);
+  const [metrics, setMetrics] = useState<{ customers: number; locations: number; routes: number; withoutSeller: number }>();
+  const [catalogRevision, setCatalogRevision] = useState(0);
 
   const loadCustomers = useCallback(async (signal: AbortSignal) => {
-    const result = await supabase!.rpc(shared ? "shared_customer_catalog" : "search_customers", {
-      target_company: id, query_text: search, page_number: page,
+    const result = await supabase!.rpc("filtered_customer_catalog", {
+      target_company: id, query_text: search, page_number: page, shared_catalog: shared,
+      filter_location: filters.location, filter_route: filters.route, filter_seller: filters.seller, filter_terms: filters.terms,
     }).abortSignal(signal);
     if (signal.aborted) return;
     if (result.error) throw new Error(result.error.message);
     setCustomers(result.data);
     setLoaded(true);
-  }, [id, search, page, shared]);
+  }, [id, search, page, shared, filters]);
 
   const loadHistory = useCallback(async () => {
     const result = await supabase!.from("customer_imports")
@@ -59,15 +75,42 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
 
   useEffect(() => {
     const controller = new AbortController();
+    setPaging(true);
     void loadCustomers(controller.signal).catch((reason) => {
       if (!controller.signal.aborted) setError(message(reason));
-    });
+    }).finally(() => { if (!controller.signal.aborted) setPaging(false); });
     return () => controller.abort();
   }, [loadCustomers]);
 
   useEffect(() => {
     if (mode === "business") void loadHistory().catch((reason) => setError(message(reason)));
   }, [loadHistory, mode]);
+
+  useEffect(() => {
+    if (view === "agenda") return;
+    let current = true;
+    setMetrics(undefined);
+    void supabase!.rpc("customer_dashboard_counts", { target_company: id, full_catalog: mode === "business" || shared })
+      .then(({ data, error }) => {
+        if (!current) return;
+        if (error) setError(error.message);
+        else setMetrics(data);
+      });
+    return () => { current = false; };
+  }, [id, mode, shared, view, catalogRevision]);
+
+  useEffect(() => {
+    if (view === "agenda") return;
+    const controller = new AbortController();
+    setOptions(undefined);
+    void supabase!.rpc("customer_catalog_filter_options", { target_company: id, shared_catalog: shared })
+      .abortSignal(controller.signal).then(({ data, error }) => {
+        if (controller.signal.aborted) return;
+        if (error) setError(error.message);
+        else setOptions(data as FilterOptions);
+      });
+    return () => controller.abort();
+  }, [id, shared, view, catalogRevision]);
 
   async function run(operation: () => Promise<void>) {
     setBusy(true);
@@ -80,22 +123,11 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
 
   async function syncCustomers() {
     await run(async () => {
-      const { workbook } = await requestNetSuite<{ workbook?: string }>({ type: "eva-read-cad-customers" });
-      if (!workbook) throw new Error("Recarga la extensión EVA | CAD v 1.8.8 para importar el Excel de NetSuite.");
-      const bytes = Uint8Array.from(atob(workbook), (character) => character.charCodeAt(0));
-      const body = new FormData();
-      body.append("file", new Blob([bytes], {
-        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      }), "NetSuite-reporte-2865.xlsx");
-      const response = await fetch(`${api}/v1/companies/${id}/customers/import?preview=false`, {
-        method: "POST", headers: { Authorization: `Bearer ${token}` }, body,
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "No se pudo importar el Excel de NetSuite.");
-      const totals = result.totals as Totals;
+      const totals = await syncCustomerCatalog(id, token);
       setDetail(undefined);
       setStatus(`Catálogo actualizado: ${totals.created} nuevos, ${totals.updated} actualizados y ${totals.unchanged} sin cambios.`);
       await Promise.all([loadHistory(), loadCustomers(new AbortController().signal), onImport?.()]);
+      setCatalogRevision((value) => value + 1);
     });
   }
 
@@ -117,34 +149,52 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
   }
 
   return <>
-  <div className={mode === "business" ? "business-catalog" : "customer-dashboard"}>
-  <div className="customer-dashboard-main">
+  <div className={mode === "business" ? "business-catalog" : view === "both" ? "customer-dashboard" : "customer-dashboard customer-dashboard-single"}>
+  {view !== "agenda" && <div className="customer-dashboard-main">
+  <DashboardMetrics items={[
+    { label: "Clientes", icon: "people", value: metrics?.customers.toLocaleString("es") ?? "—" },
+    { label: "Locaciones", icon: "mapPin", value: metrics?.locations.toLocaleString("es") ?? "—" },
+    { label: "Rutas", icon: "route", value: metrics?.routes.toLocaleString("es") ?? "—" },
+    { label: "Sin vendedor", icon: "sales", value: metrics?.withoutSeller.toLocaleString("es") ?? "—" },
+  ]} />
   <section className="card" aria-labelledby="customer-heading">
-    <div className="row followup-heading"><h2 id="customer-heading">{mode === "business" ? "Catálogo de clientes" : shared ? "Clientes de la empresa" : mode === "sales" ? "Mis clientes" : "Clientes de mi ubicación"}</h2>
-      {mode === "business" && <button type="button" disabled={busy || savedAccount !== "5616726"} onClick={() => void syncCustomers()}>
-        <Icon name="refresh" />{busy ? "Procesando…" : "Actualizar clientes desde NetSuite"}
+    <div className="row followup-heading"><h2 id="customer-heading">{mode === "business" ? t("Catálogo de clientes", "Customer catalog") : shared ? t("Clientes de la empresa", "Company customers") : mode === "sales" ? t("Mis clientes", "My customers") : t("Clientes de mi ubicación", "Customers in my location")}</h2>
+      {mode === "business" && <button type="button" aria-busy={busy} disabled={busy || savedAccount !== "5616726"} onClick={() => void syncCustomers()}>
+        <Icon name="refresh" />{busy ? t("Procesando…", "Processing…") : t("Actualizar clientes desde NetSuite", "Update customers from NetSuite")}
       </button>}
-      {mode !== "business" && <button type="button" onClick={() => setFollowup("global")}><Icon name="message" />Hablar con EVA</button>}
+
     </div>
-    {(mode === "sales" || mode === "employee") && <div className="row">
-      <label>Vista del catálogo<select value={shared ? "company" : "assigned"} onChange={(event) => {
-        setShared(event.target.value === "company"); setPage(0); setCustomers([]);
-      }}><option value="assigned">{mode === "sales" ? "Mis clientes" : "Clientes de mi ubicación"}</option>
-        <option value="company">Clientes de la empresa</option></select></label>
-    </div>}
     {error && <p role="alert">{error}</p>}
     {status && <p role="status">{status}</p>}
-    <form className="row catalog-block" onSubmit={(event) => {
+    <form className="row catalog-block catalog-toolbar" onSubmit={(event) => {
       event.preventDefault(); setDetail(undefined); setSearch(query.trim()); setPage(0);
     }}>
-      <label>Buscar cliente<input value={query} maxLength={120} onChange={(event) => setQuery(event.target.value)}
-        placeholder="Nombre, territorio, ubicación o teléfono" /></label>
-      <button className="secondary" disabled={busy}><Icon name="search" />Buscar</button>
+      {(mode === "sales" || mode === "employee") && <label>Alcance<select value={shared ? "company" : "assigned"} onChange={(event) => {
+        setShared(event.target.value === "company"); setFilters(emptyFilters); setPage(0); setCustomers([]);
+      }}><option value="assigned">{mode === "sales" ? t("Mis clientes", "My customers") : "Mi ubicación"}</option>
+        <option value="company">Toda la empresa</option></select></label>}
+      <label>Buscar<input type="search" value={query} maxLength={120} onChange={(event) => setQuery(event.target.value)}
+        placeholder="Nombre, ruta o teléfono" /></label>
+      <button className="secondary" disabled={busy} aria-label="Buscar cliente" title="Buscar cliente"><Icon name="search" /></button>
     </form>
-    <div className="table-scroll">
+    <div className={styles.filters}>
+      {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).map((key) => <label key={key}>{(key === "location" ? t("Locación", "Location") : key === "route" ? t("Ruta", "Route") : key === "seller" ? t("Vendedor", "Sales rep") : t("Términos de pago", "Payment terms"))}
+        <select value={filters[key]} disabled={!options} onChange={(event) => {
+          setFilters({ ...filters, [key]: event.target.value }); setPage(0);
+        }}>
+          <option value="">Sin filtro</option>
+          {[...new Set([...(options?.[key] ?? []), ...(filters[key] ? [filters[key]] : [])])].map((value) => <option key={value}>{value}</option>)}
+        </select>
+      </label>)}
+      {(search || query || Object.values(filters).some(Boolean)) && <button type="button" className="secondary" onClick={() => {
+        setQuery(""); setSearch(""); setFilters(emptyFilters); setPage(0);
+      }}><Icon name="close" /> Limpiar filtros</button>}
+    </div>
+    {paging && <Loading>Cargando clientes…</Loading>}
+    <div className="table-scroll" aria-busy={paging}>
       <table>
-        <thead><tr><th>Nombre del cliente</th><th>CAD Territory</th><th>Customer Location</th><th>Phone</th><th>Terms</th>{mode === "business" && <th>Sales Rep</th>}<th>Acciones</th>{mode !== "business" && <th>Seguimiento</th>}</tr></thead>
-        <tbody>{customers.slice(0, PAGE_SIZE).map((customer) => <tr key={customer.internal_id}>
+        <thead><tr><th>Cliente</th><th>Ruta</th><th>Locación</th><th>Teléfono</th><th>Términos</th>{mode === "business" && <th>Sales Rep</th>}<th>Acciones</th>{mode !== "business" && <th>Seguimiento</th>}</tr></thead>
+        <tbody key={customers.map(({ internal_id }) => internal_id).join(",")} className="eva-page-enter">{customers.slice(0, PAGE_SIZE).map((customer) => <tr key={customer.internal_id}>
           <td>{customerName(customer)}</td>
           <td>{fieldValue(customer, "CAD Territory")}</td>
           <td>{fieldValue(customer, "Customer Location")}</td>
@@ -161,13 +211,11 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
     </div>
     {loaded && customers.length === 0 && <p className="muted">No hay clientes para esta búsqueda.</p>}
     {(page > 0 || customers.length > PAGE_SIZE) && <div className="row">
-      <button className="secondary" disabled={page === 0 || busy} onClick={() => setPage(page - 1)}><Icon name="left" />Anterior</button>
+      <button className="secondary" disabled={page === 0 || busy || paging} onClick={() => setPage(page - 1)}><Icon name="left" />Anterior</button>
       <span>Página {page + 1}</span>
-      <button className="secondary" disabled={customers.length <= PAGE_SIZE || busy} onClick={() => setPage(page + 1)}><Icon name="right" />Siguiente</button>
+      <button className="secondary" disabled={customers.length <= PAGE_SIZE || busy || paging} onClick={() => setPage(page + 1)}><Icon name="right" />Siguiente</button>
     </div>}
-    {detail && <CustomerDialog customer={detail} onClose={() => setDetail(undefined)}>
-      {netSuiteLink(detail)}
-    </CustomerDialog>}
+    {detail && <CustomerDialog key={detail.internal_id} customer={detail} companyId={id} account={savedAccount} onClose={() => setDetail(undefined)} />}
     {mode === "business" && <div className="catalog-settings catalog-block">
       <form className="stack" onSubmit={saveAccount}>
         <label>ID de cuenta de NetSuite
@@ -186,8 +234,8 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
       </div>)}
     </details>}
   </section>
-  </div>
-  {mode !== "business" && <aside className="customer-dashboard-sidebar">
+  </div>}
+  {view !== "clients" && mode !== "business" && <aside className="customer-dashboard-sidebar">
     {profile}
     <FollowupCalendar company={id} user={user} canManage={false} revision={revision} agendaDate={agendaDate} onOpen={setFollowup}
       onCreate={(date) => { setNewEventDate(date); setFollowup("global"); }} />
@@ -201,7 +249,7 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile 
   </>;
 }
 
-function customerName(customer: Customer) {
+export function customerName(customer: Customer) {
   return String(customer.fields["Company Name"] || customer.fields.Name || "Cliente " + customer.internal_id);
 }
 
@@ -210,7 +258,15 @@ function fieldValue(customer: Customer, heading: string) {
   return String((key && customer.fields[key]) ?? "—");
 }
 
-function CustomerDialog({ customer, onClose, children }: { customer: Customer; onClose: () => void; children: ReactNode }) {
+export function customerRecordLink(account: string | null, id: string) {
+  return account && /^[\w-]+$/.test(account)
+    ? `https://${account}.app.netsuite.com/app/common/entity/custjob.nl?id=${encodeURIComponent(id)}` : undefined;
+}
+
+export function CustomerDialog({ customer, companyId, account, onClose }: {
+  customer: Customer; companyId: string; account: string | null; onClose: () => void;
+}) {
+  const t = usePortalText();
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -219,17 +275,107 @@ function CustomerDialog({ customer, onClose, children }: { customer: Customer; o
     if (element && !element.open) element.showModal();
   }, []);
 
-  return <dialog ref={dialog} className="customer-dialog" aria-labelledby={titleId} onClose={onClose}>
-    <div className="dialog-title">
-      <h2 id={titleId}>{customerName(customer)}</h2>
-      <button type="button" className="secondary" autoFocus onClick={() => dialog.current?.close()}><Icon name="close" />Cerrar</button>
+  const name = customerName(customer);
+  const phone = fieldValue(customer, "Phone");
+  const dial = phone.split(/\b(?:ext\.?|x)\s*\d+/i)[0].replace(/[^+\d]/g, "");
+  const balance = fieldValue(customer, "Balance");
+  const numericBalance = /^-?\$?\s*(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(balance)
+    ? Number(balance.replace(/[$,\s]/g, "")) : NaN;
+  const lastModified = fieldValue(customer, "Last Modified");
+  const datePrefix = lastModified.match(/^(\d{4}-\d{2}-\d{2})(?:T|$)/)?.[1];
+  const date = datePrefix ? new Date(datePrefix + "T00:00:00Z") : null;
+  const modified = date && Number.isFinite(date.getTime())
+    ? new Intl.DateTimeFormat("es-US", { dateStyle: "medium", timeZone: "UTC" }).format(date) : lastModified;
+  const comments = fieldValue(customer, "Comments");
+  const href = customerRecordLink(account, customer.internal_id);
+  const address = fieldValue(customer, "Shipping Address");
+  const addressLines = address.split(/\r?\n/);
+  if (addressLines.length > 1 && addressLines[0].trim().toLowerCase() === name.trim().toLowerCase()) addressLines.shift();
+  const info = [
+    { label: t("Teléfono", "Phone"), icon: null, value: dial.length >= 7 ? <a href={`tel:${dial}`}>{phone}</a> : phone },
+    { label: t("Términos de pago", "Payment terms"), icon: "calendar", value: fieldValue(customer, "Terms") },
+    { label: t("Nivel de precio", "Price level"), icon: "invoice", value: fieldValue(customer, "Price Level") },
+    { label: t("Vendedor", "Sales rep"), icon: "people", value: fieldValue(customer, "Sales Rep") },
+    { label: t("Territorio", "Territory"), icon: "route", value: fieldValue(customer, "CAD Territory") },
+    { label: t("Locación", "Location"), icon: "mapPin", value: fieldValue(customer, "Customer Location") },
+    { label: t("Dirección de envío", "Shipping address"), wide: true, icon: "truck", value: addressLines.map((line) => line.trim()).filter(Boolean).join(", ") },
+  ] as const;
+
+  return <dialog ref={dialog} className={`customer-dialog ${styles.dialog}`} aria-labelledby={titleId} onClose={onClose}>
+    <div className={styles.profile}>
+      <span className={styles.avatar}><Store aria-hidden="true" /></span>
+      <div><h2 id={titleId}>{name}</h2>
+        {modified !== "—" && modified.trim() && <small>{t("Última modificación", "Last modified")} · {modified}</small>}
+      </div>
+      <div className={styles.profileActions}>{href && <a href={href} target="_blank" rel="noreferrer"><ExternalLink size={16} aria-hidden="true" /> Abrir en NetSuite</a>}
+      <button type="button" className="secondary" autoFocus aria-label="Cerrar ficha" onClick={() => dialog.current?.close()}><Icon name="close" /></button></div>
     </div>
-    {children}
-    <dl className="customer-fields">
-      <div><dt>Internal ID</dt><dd>{customer.internal_id}</dd></div>
-      {Object.entries(customer.fields).map(([name, value]) => <div key={name}>
-        <dt>{name}</dt><dd>{String(value ?? "—")}</dd>
-      </div>)}
-    </dl>
+    <div className={styles.finances}>
+      {account !== "5616726" && balance !== "—" && balance.trim() && <div className={styles.balance}><Icon name="wallet" /><div>{t("Saldo del catálogo", "Catalog balance")}
+        <strong>{Number.isFinite(numericBalance) ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(numericBalance) : balance}</strong>
+      </div></div>}
+      {account === "5616726" && <CustomerFinances key={customer.internal_id} companyId={companyId} customerId={customer.internal_id} />}
+    </div>
+    <CustomerEvaDetails companyId={companyId} customerId={customer.internal_id} />
+    <dl className={styles.details}>{info.filter(({ value }) => typeof value !== "string" || (value !== "—" && value.trim())).map((field) => { const { label, icon, value } = field; return <div key={label} className={"wide" in field ? styles.fullWidth : undefined}>
+      <dt>{icon ? <Icon name={icon} /> : <Phone size={16} aria-hidden="true" />}{label}</dt><dd>{value}</dd>
+    </div>; })}</dl>
+    {comments !== "—" && comments.trim() && <section className={styles.notes}>
+      <h3><Icon name="message" />Comentarios</h3><p>{comments}</p>
+    </section>}
   </dialog>;
+}
+
+function CustomerEvaDetails({ companyId, customerId }: { companyId: string; customerId: string }) {
+  const t = usePortalText();
+  const [details, setDetails] = useState<{ discount_percent: number | null; business_hours: string }>();
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    let current = true;
+    void supabase!.from("customer_eva_details").select("discount_percent,business_hours")
+      .eq("company_id", companyId).eq("customer_id", customerId).maybeSingle().then(({ data, error }) => {
+        if (!current) return;
+        if (error) setError(error.message);
+        else setDetails(data ?? { discount_percent: null, business_hours: "" });
+      });
+    return () => { current = false; };
+  }, [companyId, customerId]);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const percent = String(fields.get("discount") ?? "").trim();
+    const updated = {
+      discount_percent: percent === "" ? null : Number(percent),
+      business_hours: String(fields.get("hours") ?? "").trim(),
+    };
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const { error } = await supabase!.from("customer_eva_details").upsert({
+        company_id: companyId, customer_id: customerId, ...updated,
+      });
+      if (error) throw new Error(error.message);
+      setDetails(updated); setEditing(false); setNotice("Datos guardados en EVA.");
+    } catch (reason) { setError(message(reason)); }
+    finally { setSaving(false); }
+  }
+
+  return <section className={styles.evaCompact} aria-label={t("Datos en EVA", "EVA details")}>
+    {error && <p role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    {editing ? <form className={styles.evaForm} onSubmit={(event) => void save(event)}>
+      <label>{t("Descuento (%)", "Discount (%)")}<input name="discount" type="number" min="0" max="100" step=".01" defaultValue={details?.discount_percent ?? ""} /></label>
+      <label>{t("Horario de atención", "Business hours")}<textarea name="hours" rows={2} maxLength={600} defaultValue={details?.business_hours ?? ""} /></label>
+      <div className="row"><button disabled={saving}>{t("Guardar", "Save")}</button>
+        <button className="secondary" type="button" disabled={saving} onClick={() => setEditing(false)}>{t("Cancelar", "Cancel")}</button></div>
+    </form> : details && <div className={styles.evaLine}><dl>
+      <div><dt><Icon name="wallet" /> {t("Descuento", "Discount")}</dt><dd>{details.discount_percent === null ? t("Sin registrar", "Not set") : `${details.discount_percent} %`}</dd></div>
+      <div><dt><Icon name="calendar" /> {t("Horario de atención", "Business hours")}</dt><dd>{details.business_hours || t("Sin registrar", "Not set")}</dd></div>
+    </dl><button type="button" className={styles.smallIcon} title="Editar descuento y horario" aria-label="Editar descuento y horario"
+      onClick={() => { setEditing(true); setNotice(""); }}><Pencil size={15} /></button></div>}
+  </section>;
 }

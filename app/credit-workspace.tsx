@@ -1,5 +1,7 @@
 "use client";
 
+import { usePortalText } from "./account-menu";
+import { TransactionLookup } from "./transaction-lookup";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { message, supabase } from "./client";
 import { creditLine, creditMemoItem, editCreditPreview, defaultCreditPercentage, piecesInSaleUnit, type CreditPreviewEdits, type CreditPresentation, type CreditReason } from "./credit-pricing";
@@ -26,9 +28,11 @@ const customerName = (item: Customer) => item.fields.Name || item.fields["Compan
 const caseUnit = /^(?:CS|CASE|CAJA)(?:[ -]?\d+)?$/i;
 const presentations = { piece: "Unitario", "six-pack": "Six pack", dozen: "Docena", case: "Caja" };
 const money = (cents: number) => (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
+const transactionReport = "https://5616726.app.netsuite.com/app/common/search/searchresults.nl?searchid=2474&whence=";
 const report = "https://5616726.app.netsuite.com/app/common/search/adhocsearchresults.nl?searchtype=Transaction&searchid=2869&scrollid=2869";
 
 export function CreditWorkspace({ companyId }: { companyId: string }) {
+  const t = usePortalText();
   const [query, setQuery] = useState("");
   const [candidates, setCandidates] = useState<Customer[]>([]);
   const [shops, setShops] = useState<Customer[]>([]);
@@ -174,8 +178,9 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
   }
 
   return <section className="card">
-    <h2>Créditos y Retornos</h2>
-    <div role="tablist" aria-label="Créditos y Retornos" className={styles.tabs}>
+    <TransactionLookup companyId={companyId} kind="credit" />
+    <h2>{t("Créditos y Retornos", "Credits and returns")}</h2>
+    <div role="tablist" aria-label={t("Créditos y Retornos", "Credits and returns")} className={styles.tabs}>
       {(["draft", "catalog"] as const).map((tab) => <button key={tab} type="button" role="tab"
         id={`${tabsId}-${tab}`} aria-controls={`${tabsId}-panel`} aria-selected={section === tab}
         tabIndex={section === tab ? 0 : -1} className="secondary" onClick={() => setSection(tab)}
@@ -193,7 +198,7 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
     }} /> : <>
     <header className={styles.header}>
       <div className={styles.fields}>
-        <label>Fecha<input type="date" value={date} onChange={(event) => setDate(event.target.value)} required disabled={busy} /></label>
+        <label>{t("Fecha", "Date")}<input type="date" value={date} onChange={(event) => setDate(event.target.value)} required disabled={busy} /></label>
         <label>PO #<input value={po} onChange={(event) => setPo(event.target.value)} maxLength={100} disabled={busy} /></label>
       </div>
       <div className={styles.selected}>
@@ -210,7 +215,7 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
         <form className={styles.search} onSubmit={search}>
           <input aria-label={primary ? "Buscar sucursal" : "Buscar cliente principal"} placeholder={primary ? "Buscar sucursal" : "Buscar cliente principal"}
             value={query} onChange={(event) => { setQuery(event.target.value); setCandidates([]); }} maxLength={100} required />
-          <button disabled={busy || query.trim().length < 2}><Icon name="search" /> Buscar</button>
+          <button disabled={busy || query.trim().length < 2}><Icon name="search" /> {t("Buscar", "Search")}</button>
         </form>
         {candidates.length > 0 && <ul className={styles.candidates}>{candidates.map((item) => <li key={item.internal_id}>
           <button className="secondary" type="button" disabled={busy || shops.length >= 10 || shops.some((shop) => shop.internal_id === item.internal_id)}
@@ -251,7 +256,7 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
           </datalist>
           {descriptionSearch?.id === entry.id && descriptionStatus && <small role="status">{descriptionStatus}</small>}
         </td>
-        <td><input aria-label="Cantidad" type="number" min="1" disabled={busy} value={entry.quantity}
+        <td><input aria-label={t("Cantidad", "Quantity")} type="number" min="1" disabled={busy} value={entry.quantity}
           onChange={(event) => change(entry.id, { quantity: event.target.value })} /></td>
         <td><select aria-label="Presentación" value={entry.presentation} disabled={busy} onChange={(event) => change(entry.id, { presentation: event.target.value as CreditPresentation })}>
           {Object.entries(presentations).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -273,7 +278,8 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
       }}><Icon name="plus" /> Agregar producto</button>
       <button type="button" disabled={busy || !primary || entries.some((entry) => !products[catalogKey(entry.code)])}
         onClick={() => void load()}><Icon name="view" /> Consultar y previsualizar</button>
-      <a href={report} target="_blank" rel="noreferrer">Abrir búsqueda 2869</a>
+      <a href={transactionReport} target="_blank" rel="noreferrer">{t("Abrir facturas y créditos en NetSuite", "Open invoices and credits in NetSuite")}</a>
+      <a href={report} target="_blank" rel="noreferrer">{t("Abrir historial de precios", "Open price history")}</a>
     </div>
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}
