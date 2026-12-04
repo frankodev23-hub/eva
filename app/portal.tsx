@@ -49,6 +49,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 export function Portal({ mode }: { mode: PortalMode }) {
+  const [menuOpen, setMenuOpen] = useState(false);
   const [language, setLanguage] = useState<"es" | "en">("es");
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
@@ -60,6 +61,7 @@ export function Portal({ mode }: { mode: PortalMode }) {
     if (!supabase) return;
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, current) => {
       setSession(current);
+      if (!current) setMenuOpen(false);
       setReady(true);
     });
     return () => subscription.unsubscribe();
@@ -67,11 +69,18 @@ export function Portal({ mode }: { mode: PortalMode }) {
   return <PortalLanguage.Provider value={language}>
     <header className={`portal-header ${receivablesStyles.portalHeader}`}>
       <div className="portal-brand"><Link href="/" className="brand"><span className="brand-mark"><Icon name="spark" /></span>EVA</Link><span ref={setBranding} /></div>
+      {session && <button type="button" className="secondary eva-menu-toggle" aria-label={language === "es" ? "Menú" : "Menu"}
+        aria-controls="eva-portal-menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
+        <Icon name={menuOpen ? "close" : "menu"} />
+      </button>}
+      <div id="eva-portal-menu" className="eva-portal-menu" data-session={!!session} data-open={menuOpen}
+        onKeyDown={(event) => { if (event.key === "Escape") setMenuOpen(false); }}
+        onClick={(event) => { if ((event.target as HTMLElement).closest?.(".business-navigation button")) setMenuOpen(false); }}>
       <div className="eva-search-slot" ref={setSearchSlot} />
       <div className="portal-navigation" ref={setNavigation} />
       <div className="session"><div className="eva-header-actions" ref={setSyncSlot} />
         {session ? <AccountMenu key={session.user.id} userId={session.user.id} email={session.user.email ?? ""} profile={session.user.user_metadata} setLanguage={setLanguage} /> : <ThemeButton />}
-      </div></header>
+      </div></div></header>
     <main>
       {!supabase ? <p role="alert">Configura las variables públicas de Supabase para iniciar EVA.</p>
         : !ready ? <Loading>Cargando sesión…</Loading>
@@ -310,8 +319,8 @@ function Team({ company, session, navigation, syncSlot }: {
   const assignmentLabel = mode === "sales" ? "Sales Rep" : "Customer Location";
   const isAdmin = access === "owner" || access === "admin";
   const master = syncSlot && current?.active && createPortal(<>
-    {company.netsuite_account === "5616726" && <MasterSync companyId={id} token={session.access_token}
-      reload={() => setSyncRevision((version) => version + 1)} />}
+    <MasterSync key={id} companyId={id} cad={company.netsuite_account === "5616726"} token={session.access_token}
+      reload={() => setSyncRevision((version) => version + 1)} />
     <NotificationBell company={id} onOpen={() => isAdmin ? setPanel("notifications") : setEmployeePanel("notifications")} />
   </>, syncSlot);
   if (access !== "owner" && access !== "admin") {
@@ -356,12 +365,12 @@ function Team({ company, session, navigation, syncSlot }: {
       {billingRole && <div hidden={activePanel !== "billing"}>
         <Billing company={company} user={session.user.id} token={session.access_token} territory={current?.customer_location} active={activePanel === "billing"} />
       </div>}
-      {creditRole && <div hidden={activePanel !== "credits"}><CreditWorkspace companyId={id} /></div>}
+      {creditRole && <div hidden={activePanel !== "credits"}><CreditWorkspace key={id} companyId={id} /></div>}
       {collectionRole && <div hidden={activePanel !== "receivables"}><ReceivablesDashboard key={id} revision={syncRevision} companyId={id} scoped /></div>}
       {activePanel === "deliveries" && <DriverWorkspace key={id} companyId={id} />}
-      {activePanel === "visits" && <SalesDashboard companyId={id} cad={company.netsuite_account === "5616726"} revision={syncRevision} canSync={false} />}
+      {activePanel === "visits" && <SalesDashboard companyId={id} cad={company.netsuite_account === "5616726"} revision={syncRevision} />}
       {activePanel === "notifications" && <Notifications company={id} />}
-      {(activePanel === "customers" || activePanel === "agenda") && <CustomerCatalog key={syncRevision} view={activePanel === "agenda" ? "agenda" : "clients"} company={company} token={session.access_token} user={session.user.id}
+      {(activePanel === "customers" || activePanel === "agenda") && <CustomerCatalog key={id} catalogRevision={syncRevision} view={activePanel === "agenda" ? "agenda" : "clients"} company={company} token={session.access_token} user={session.user.id}
       mode={mode === "driver" || !assigned ? "shared" : mode === "sales" ? "sales" : "employee"}
       profile={<details className="card employee-profile">
         <summary>Perfil del empleado</summary>
@@ -406,11 +415,11 @@ function Team({ company, session, navigation, syncSlot }: {
     {panel === "drivers" && <DeliveryResults companyId={id} />}
     {panel === "sellers" && <SalesVisitBoard companyId={id} canEdit showSummary />}
     {panel === "billing" && <Billing company={company} user={session.user.id} token={session.access_token} active />}
-    {panel === "credits" && <CreditWorkspace companyId={id} />}
+    {panel === "credits" && <CreditWorkspace key={id} companyId={id} />}
     {panel === "notifications" && <Notifications company={id} />}
     {panel === "sales" && <SalesDashboard key={id} revision={syncRevision} companyId={id} cad={company.netsuite_account === "5616726"} />}
     {panel === "dashboard" && <BusinessDashboard key={syncRevision} company={company.id} onNavigate={setPanel} />}
-    {panel === "customers" && <CustomerCatalog key={syncRevision} company={company} token={session.access_token} user={session.user.id} mode="business" onImport={load} />}
+    {panel === "customers" && <CustomerCatalog key={id} catalogRevision={syncRevision} company={company} token={session.access_token} user={session.user.id} mode="business" />}
     {panel === "config" && <>
       {company.netsuite_account === "5616726" && <TransactionImport key={id} companyId={id} reload={() => setSyncRevision((version) => version + 1)} />}
       {company.netsuite_account === "5616726" && <TransactionLookup key={id} companyId={id} kind="other" />}

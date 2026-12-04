@@ -1,7 +1,7 @@
 "use client";
 
 import { usePortalText } from "./account-menu";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { message, supabase } from "./client";
 import { transactionLink } from "./document-links";
 import { DashboardPeriod } from "./dashboard-period";
@@ -54,12 +54,6 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0 }
     return () => { active = false; };
   }, [companyId, revision]);
 
-  function refresh(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError("");
-    window.dispatchEvent(new CustomEvent("eva-sync-request", { detail: companyId }));
-  }
-
   const customers = allDates ? snapshot?.customers ?? [] : (snapshot?.customers ?? []).flatMap((customer) => {
     const invoices = customer.invoices.filter((invoice) => invoice.created.startsWith(period + "-"));
     return invoices.length ? [{ ...customer, invoices }] : [];
@@ -89,10 +83,6 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0 }
 
   return <section className={styles.dashboard} aria-label="Cuentas por cobrar">
     <div className={styles.heading}><h1>{t("Cuentas por cobrar", "Accounts receivable")}</h1>
-      {tab === "invoices" && <form className={styles.sync} onSubmit={refresh}>
-        <span className={styles.muted}>{snapshot ? `EVA · ${new Date(snapshot.updated).toLocaleString("es-US", { timeZone: "America/New_York" })}` : "EVA"}</span>
-        <button><Icon name="refresh" />{t("Actualizar", "Refresh")}</button>
-      </form>}
     </div>
     <nav className={styles.filters} aria-label="Cuentas por cobrar">
       <button type="button" className="secondary" aria-pressed={tab === "invoices"} onClick={() => setTab("invoices")}><Icon name="invoice" />{t("Facturas abiertas", "Open invoices")}</button>
@@ -135,7 +125,7 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0 }
           <div className={styles.heading}><h2>{t("Cartera de clientes", "Customer portfolio")}</h2>
             <button type="button" className="secondary" aria-pressed={onlyOverdue} onClick={() => { setOnlyOverdue(!onlyOverdue); setPage(0); }}>{onlyOverdue ? t("Ver todos", "Show all") : t("Solo vencidos", "Overdue only")}</button>
           </div>
-          {!visible.length ? <p role="status">{snapshot ? "Sin facturas abiertas para estos filtros." : restoring ? "" : "Todavía no hay una cartera guardada disponible. Un administrador puede sincronizarla desde Actualizar datos."}</p> :
+          {!visible.length ? <p role="status">{snapshot ? "Sin facturas abiertas para estos filtros." : restoring ? "" : "Todavía no hay una cartera guardada disponible."}</p> :
           <div className="table-scroll"><table>
             <thead><tr><th>{t("Cliente", "Customer")}</th><th>{t("Vendedor / Ruta", "Sales rep / Route")}</th><th>{t("Saldo", "Balance")}</th><th>{t("Atraso", "Overdue")}</th><th>{t("Factura", "Invoice")}</th><th>{t("Creación", "Created")}</th><th>{t("Vencimiento", "Due")}</th></tr></thead>
             <tbody key={currentPage} className="eva-page-enter">{visible.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map((item) => <tr key={item.name} data-selected={selectedName === item.name || undefined}>

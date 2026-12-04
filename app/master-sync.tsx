@@ -1,167 +1,136 @@
 "use client";
 
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { usePortalText } from "./account-menu";
-import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
-import { message } from "./client";
+import { message, supabase } from "./client";
 import { Icon } from "./eva-icon";
+import { requestNetSuite } from "./netsuite-bridge";
 import { syncCustomerCatalog } from "./netsuite-sync";
-import { syncTransactionArchive, type SyncKind } from "./transaction-archive";
+import { syncRecentTransactionArchive } from "./transaction-archive";
 
-import styles from "./master-sync.module.css";
+// Supabase sets the five-minute cadence across browsers.
+const interval = 30 * 1000;
+const clock = new Intl.DateTimeFormat("es-US", { timeZone: "America/New_York",
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
-type Option = SyncKind | "catalog";
-type Result = { option: Option; count?: number; warning?: string; error?: string };
-const options: Option[] = ["invoice", "credit", "other", "catalog"];
-const icons = { invoice: "invoice", credit: "wallet", other: "folder", catalog: "people" } as const;
-
-
-export function MasterSync({ companyId, token, reload }: {
-  companyId: string; token: string; reload: () => void;
+export function MasterSync({ companyId, cad, token, reload }: {
+  companyId: string; cad: boolean; token: string; reload: () => void;
 }) {
   const t = usePortalText();
-  const [busy, setBusy] = useState(false);
-  const [selected, setSelected] = useState<Option[]>(["invoice"]);
-  const [references, setReferences] = useState({ invoice: "", credit: "" });
-  const [results, setResults] = useState<Result[]>([]);
-  const [activeOption, setActiveOption] = useState<Option>();
-  const [open, setOpen] = useState(false);
   const running = useRef(false);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  const labels = { invoice: t("Facturas", "Invoices"), credit: t("Créditos", "Credits"),
-    other: t("Otros tipos", "Other types"), catalog: t("Clientes y vendedores", "Customers and sales reps") };
+  const lastAttempt = useRef(0);
+  const [syncing, setSyncing] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [lastSync, setLastSync] = useState<string>();
+  const [clockStatus, setClockStatus] = useState<"loading" | "empty" | "error">("loading");
+
+  const lastSeen = useRef<number | undefined>(undefined);
+
+  async function readLastSync(isCurrent = () => true) {
+    const { data, error } = await supabase!.rpc("last_eva_netsuite_sync", { target_company: companyId });
+    if (!isCurrent()) return false;
+    if (error || typeof data !== "string") {
+      setClockStatus(error ? "error" : "empty");
+      return false;
+    }
+    const latest = Date.parse(data);
+    if (!Number.isFinite(latest) || (lastSeen.current !== undefined && latest <= lastSeen.current)) return false;
+    lastSeen.current = latest;
+    setLastSync(data);
+    return true;
+  }
 
   function refreshViews() {
     window.dispatchEvent(new CustomEvent("eva-sync-complete", { detail: companyId }));
     reload();
   }
 
-  function openSync() {
-    const panel = dialog.current;
-    if (panel && !panel.open) panel.showModal();
-    setOpen(true);
-  }
-
-  const showSync = useEffectEvent(openSync);
-  useEffect(() => {
-    const request = (event: Event) => {
-      if ((event as CustomEvent<string>).detail === companyId) showSync();
-    };
-    window.addEventListener("eva-sync-request", request);
-    return () => window.removeEventListener("eva-sync-request", request);
-  }, [companyId]);
-
-  async function sync(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (running.current || !selected.length) return;
-    const queue = options.filter((option) => selected.includes(option)).map((option) => ({
-      option,
-      number: option === "invoice" || option === "credit" ? references[option].trim().toUpperCase().replace(/\s+/g, "") : "",
-    }));
-    const invalid = queue.filter(({ option, number }) => number &&
-      !(option === "invoice" ? /^INV\d{1,18}$/ : /^CM\d{1,18}$/).test(number));
-    if (invalid.length) {
-      setResults(invalid.map(({ option }) => ({ option, error: option === "invoice" ?
-        t("Usa el número completo, por ejemplo INV123.", "Use the full number, e.g. INV123.") :
-        t("Usa el número completo, por ejemplo CM123.", "Use the full number, e.g. CM123.") })));
-      return;
-    }
-
+  const readClock = useEffectEvent(async (isCurrent: () => boolean) => {
+    if (await readLastSync(isCurrent) && isCurrent()) refreshViews();
+  });
+  const synchronize = useEffectEvent(async (isCurrent: () => boolean, onEntry = false) => {
+    if (!isCurrent() || running.current || (!onEntry && Date.now() - lastAttempt.current < interval)) return;
     running.current = true;
-    setBusy(true); setResults([]);
+    lastAttempt.current = Date.now();
+    let lease: string | undefined;
     let succeeded = false;
     try {
-      for (const { option, number } of queue) {
-        setActiveOption(option);
-        try {
-          let count: number;
-          let warning: string | undefined;
-          if (option === "catalog") {
-            const today = new Intl.DateTimeFormat("sv-SE", {
-              timeZone: "America/New_York", dateStyle: "short",
-            }).format(new Date());
-            const shift = (days: number) => new Date(Date.parse(today) + days * 86_400_000).toISOString().slice(0, 10);
-            const totals = await syncCustomerCatalog(companyId, token, { from: shift(-1), to: shift(7) });
-            count = totals.created + totals.updated;
-          } else {
-            const archived = await syncTransactionArchive(companyId, option, number || undefined);
-            count = archived.count;
-            warning = archived.reconciliationError ?? (archived.unverified ?
-              t(`${archived.unverified} créditos sin verificar.`, `${archived.unverified} credits unverified.`) : undefined);
-          }
-          setResults((current) => [...current, { option, count, warning }]);
-          succeeded = true;
-        } catch (reason) {
-          const detail = message(reason);
-          const code = typeof reason === "object" && reason !== null && "code" in reason ? reason.code : null;
-          const missingMigration = code === "PGRST202" || code === "42883";
-          setResults((current) => [...current, { option, error: missingMigration ?
-            t("Falta una función de sincronización en Supabase. Revisa las migraciones del proyecto publicado.", "The sync function is missing in Supabase. Check the deployed project's migrations.") :
-            /sincronización activa/.test(detail) ?
-            t("Hay otra actualización en curso. Intenta cuando termine.", "Another update is running. Try again when it finishes.") : detail }]);
-        }
+      // Presence is only a preflight; the verified report reader checks the actual session.
+      let available: boolean;
+      try {
+        ({ available } = await requestNetSuite<{ available: boolean }>({ type: "eva-has-netsuite-tab" }));
+      } catch {
+        return;
       }
-      if (succeeded) refreshViews();
+      if (!available || !isCurrent()) return;
+      const claim = await supabase!.rpc("claim_eva_netsuite_sync", { target_company: companyId, on_entry: onEntry });
+      if (claim.error) throw claim.error;
+      if (!claim.data) return;
+      lease = claim.data as string;
+      if (!isCurrent()) return;
+      setSyncing(true);
+      setNotice("");
+      const { from, to } = await syncRecentTransactionArchive(companyId);
+      if (isCurrent()) {
+        await syncCustomerCatalog(companyId, token, { from, to });
+        succeeded = true;
+      }
+    } catch (error) {
+      if (isCurrent()) setNotice(message(error));
     } finally {
-      running.current = false;
-      setActiveOption(undefined);
-      setBusy(false);
+      try {
+        if (lease) {
+          await supabase!.rpc("release_eva_netsuite_sync", { target_company: companyId, lease, succeeded });
+          if (isCurrent()) {
+            if (succeeded) await readLastSync(isCurrent);
+            if (isCurrent()) refreshViews();
+          }
+        }
+      } finally {
+        running.current = false;
+        if (isCurrent()) setSyncing(false);
+      }
     }
-  }
+  });
+
+  useEffect(() => {
+    if (!cad) return;
+    let current = true;
+    const tick = () => {
+      void readClock(() => current);
+      void synchronize(() => current);
+    };
+    const timer = window.setInterval(tick, interval);
+    window.addEventListener("focus", tick);
+    const startup = window.setTimeout(() => {
+      void readClock(() => current);
+      void synchronize(() => current, true);
+    }, 0);
+    return () => {
+      current = false;
+      window.clearTimeout(startup);
+      window.clearInterval(timer);
+      window.removeEventListener("focus", tick);
+    };
+  }, [cad, companyId]);
 
   return <div className="eva-master-sync">
-    <button type="button" className="secondary" onClick={openSync} aria-haspopup="dialog" aria-expanded={open}>
-      <Icon name="refresh" />{t("Actualizar datos", "Sync data")}
+    <button type="button" className="secondary" disabled={syncing} aria-busy={syncing}
+      onClick={() => { refreshViews(); if (cad) void readLastSync(); }}
+      title={notice || t("Recargar los datos guardados en EVA", "Reload saved data from EVA")}>
+      <Icon name="refresh" />
+      <span className="eva-master-sync-label">
+        <span>{t("Actualizar datos", "Refresh data")}</span>
+        {cad && <small className="eva-netsuite-sync-time" role="status">
+          {syncing ? t("Sincronizando NetSuite…", "Syncing NetSuite…")
+            : lastSync ? <time dateTime={lastSync} title={t("Última sincronización con NetSuite · hora de Nueva York", "Last NetSuite sync · New York time")}>
+              NetSuite · {clock.format(new Date(lastSync))}
+            </time> : clockStatus === "loading" ? t("Consultando hora…", "Checking last sync…")
+            : clockStatus === "empty" ? t("Sin sincronización", "No sync yet")
+            : t("Hora no disponible", "Last sync unavailable")}
+        </small>}
+      </span>
     </button>
-    <dialog ref={dialog} aria-labelledby={titleId} onClose={() => setOpen(false)} className={styles.panel}>
-      <header className={styles.header}>
-        <span className={styles.headerIcon}><Icon name="refresh" /></span>
-        <strong id={titleId}>{t("Actualizar datos", "Sync data")}</strong>
-        <button type="button" className={`secondary ${styles.close}`} aria-label={t("Cerrar", "Close")} onClick={() => dialog.current?.close()}>
-          <Icon name="close" />
-        </button>
-      </header>
-      <form onSubmit={(event) => void sync(event)} aria-busy={busy}>
-        <fieldset className={styles.selection} disabled={busy}>
-          <legend>{t("Reportes", "Reports")}</legend>
-          {options.map((option) => {
-            const checked = selected.includes(option);
-            return <label className={styles.option} key={option}>
-              <span className={styles.optionIcon}><Icon name={icons[option]} /></span>
-              <span className={styles.optionLabel}>{labels[option]}</span>
-              <span className={styles.switch}>
-                <input type="checkbox" role="switch" checked={checked} onChange={(event) => {
-                  const enabled = event.target.checked;
-                  setSelected((current) => enabled ? [...current, option] : current.filter((item) => item !== option));
-                }} />
-                <span aria-hidden="true" />
-              </span>
-            </label>;
-          })}
-          {(selected.includes("invoice") || selected.includes("credit")) && <details className={styles.references}>
-            <summary>{t("Buscar un documento específico", "Find a specific document")}</summary>
-            {(["invoice", "credit"] as const).filter((kind) => selected.includes(kind)).map((kind) => <label key={kind}>
-              {kind === "invoice" ? t("Número de factura", "Invoice number") : t("Número de crédito", "Credit number")}
-              <input value={references[kind]} onChange={(event) => {
-                const value = event.target.value;
-                setReferences((current) => ({ ...current, [kind]: value }));
-              }} maxLength={24} placeholder={kind === "invoice" ? "INV123" : "CM123"} />
-            </label>)}
-          </details>}
-          <button type="submit" className={styles.submit} disabled={!selected.length} aria-busy={busy}>
-            <Icon name="refresh" />{busy ? t("Actualizando…", "Updating…") : t("Actualizar", "Update")}
-            {selected.length > 0 && <span>{selected.length}</span>}
-          </button>
-        </fieldset>
-      </form>
-      {(activeOption || results.length > 0) && <div className={styles.results} aria-live="polite">
-        {activeOption && <div className={styles.result}><span>{labels[activeOption]}</span><small>{t("En curso", "In progress")}</small></div>}
-        {results.map(({ option, count, warning, error }) => <div className={styles.result} key={option}>
-          <span>{labels[option]}</span>
-          {error ? <small className={styles.error} role="alert">{error}</small> : <strong>{count} {t("actualizados", "updated")}</strong>}
-          {warning && <small className={styles.error}>{warning}</small>}
-        </div>)}
-      </div>}
-    </dialog>
+    {notice && <span className="sr-only" role="status">{t("Sincronización automática", "Automatic sync")}: {notice}</span>}
   </div>;
 }

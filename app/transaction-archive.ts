@@ -59,7 +59,7 @@ export function importTransactionArchive(company: string, records: Transaction[]
   });
 }
 
-function syncTransactionWindow(company: string, kind: SyncKind, reference?: string) {
+function syncTransactionWindow(company: string, kind?: SyncKind, reference?: string) {
   return withArchiveRun(company, false, async (run) => {
     async function fetchRange(from: string, to: string): Promise<void> {
       let records: Record<string, string>[];
@@ -81,7 +81,7 @@ function syncTransactionWindow(company: string, kind: SyncKind, reference?: stri
         const type = row.type?.trim() ?? "";
         const rowKind = /^(invoice|factura)$/i.test(type) ? "invoice" :
           /^(credit memo|nota de cr[eé]dito)$/i.test(type) ? "credit" : "other";
-        return rowKind === kind;
+        return !kind || rowKind === kind;
       });
       const documents = normalizeTransactions(selected).filter((row) => !reference || row.number.toUpperCase() === reference);
       if (reference && (documents.length !== 1 || documents[0].balance === null || (kind === "credit" && !documents[0].status))) {
@@ -90,7 +90,11 @@ function syncTransactionWindow(company: string, kind: SyncKind, reference?: stri
       await stageRange(company, run, from, to, documents);
     }
     await fetchRange(run.from, run.to);
-  }, { kind, reference });
+  }, kind ? { kind, reference } : undefined);
+}
+
+export function syncRecentTransactionArchive(company: string) {
+  return syncTransactionWindow(company);
 }
 
 export async function syncTransactionArchive(company: string, kind: SyncKind, reference?: string) {

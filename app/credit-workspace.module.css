@@ -60,3 +60,51 @@
 .previewRate { font-variant-numeric: tabular-nums; }
 .previewDescription { resize: vertical; }
 @media (max-width: 980px) { .columns:has(.previewQuantity) { grid-template-columns: minmax(0, 1fr); } }
+
+.mobileItems, .catalogCards { display: none; }
+.saved ul, .mobileItems ul, .catalogCards ul, .productResults { display: grid; gap: .5rem; list-style: none; margin: .6rem 0; padding: 0; }
+.saved li, .mobileItems li, .catalogCards li, .productSummary {
+  display: grid; gap: .35rem; padding: .75rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--soft);
+  overflow-wrap: anywhere; justify-items: start;
+}
+.productDialog { width: min(100% - 1rem, 30rem); max-height: calc(100dvh - 1rem); box-sizing: border-box; overflow-y: auto;
+  padding: .85rem; border: 1px solid var(--border); border-radius: .85rem; color: var(--ink); background: var(--surface); }
+.productDialog::backdrop { background: #101725a8; }
+.productDialog header { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.productDialog h3 { margin: 0; }
+.productDialog video { width: 100%; max-height: 30vh; background: #151515; object-fit: contain; }
+.productDialog fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; padding: 0; border: 0; min-width: 0; margin: .75rem 0 0; }
+.productDialog fieldset > :first-child, .productDialog fieldset > button { grid-column: 1 / -1; }
+.productDialog :is(input, select, button) { min-height: 44px; }
+.productDialog :is(input, select) { width: 100%; min-width: 0; box-sizing: border-box; font-size: 1rem; }
+.productSearch { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: .5rem; margin: .55rem 0; }
+.productSearch button { grid-column: 1 / -1; }
+.productResults { max-height: 12rem; overflow-y: auto; }
+.productResults button { width: 100%; text-align: start; }
+@media (max-width: 760px) {
+  .desktop { display: none !important; }
+  .mobileItems, .catalogCards { display: block; }
+  .tabs { flex-wrap: wrap; }
+  .tabs button { flex: 1 1 auto; min-height: 44px; }
+  .header { grid-template-columns: minmax(0, 1fr); }
+  .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fields input, .catalog input { width: 100%; min-width: 0; box-sizing: border-box; }
+  .customer { grid-row: auto; }
+  .selected { max-height: none; }
+  .editor > :global(.row) { margin-top: .75rem; align-items: stretch; flex-direction: column; }
+  .editor button, .preview button, .catalog button, .saved button { min-height: 44px; }
+  .catalog form { display: grid; align-items: stretch; }
+  .previewTable { min-width: 0; display: block; }
+  .previewTable colgroup, .previewTable thead { display: none; }
+  .previewTable tbody { display: grid; gap: .6rem; }
+  .previewTable tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); border: 1px solid var(--border); border-radius: .55rem; padding: .4rem; }
+  .previewTable tr > :is(th, td):nth-child(odd) { grid-column: 1 / -1; }
+  .previewTable tr > td:nth-child(2) { grid-row: 3; grid-column: 1; }
+  .previewTable tr > td:nth-child(4) { grid-row: 3; grid-column: 2; }
+  .previewTable :is(td, th) { border: 0; }
+}
+
+.scanPhoto { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
+.scanPhoto label { position: relative; display: inline-flex; align-items: center; min-height: 44px; padding-inline: .55rem; border: 1px solid var(--border); border-radius: .55rem; cursor: pointer; overflow: hidden; }
+.scanPhoto label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.scanPhoto input { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
