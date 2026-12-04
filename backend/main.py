@@ -1,3 +1,4 @@
+from datetime import date
 import os
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -12,7 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .customer_excel import MAX_UPLOAD, parse_customers
+from .customer_excel import MAX_UPLOAD, customers_modified_between, parse_customers
 from .followup import router as followup_router
 from .route_sheet import router as route_sheet_router
 
@@ -192,6 +193,7 @@ async def send_employee_invitation(email: str) -> bool:
 async def customer_import(
     company_id: UUID, request: Request, file: UploadFile = File(),
     preview: bool = Query(True),
+    modified_from: date | None = Query(None), modified_to: date | None = Query(None),
     credentials: HTTPAuthorizationCredentials = Security(bearer),
 ):
     filename = (file.filename or "").replace("\\", "/").split("/")[-1]
@@ -204,10 +206,21 @@ async def customer_import(
         sheet, columns, customers = await run_in_threadpool(parse_customers, content)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
-    totals = await rpc(request, "import_customers", {
-        "target_company": str(company_id), "file_name": filename,
-        "customer_rows": customers, "preview": preview,
-    }, credentials.credentials)
+    if modified_from is not None or modified_to is not None:
+        if modified_from is None or modified_to is None or modified_from > modified_to:
+            raise HTTPException(422, "Indica un rango válido de modificación de clientes.")
+        try:
+            customers = customers_modified_between(columns, customers, modified_from, modified_to)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        totals = await rpc(request, "sync_eva_customer_catalog", {
+            "target_company": str(company_id), "customer_rows": customers, "preview": preview,
+        }, credentials.credentials)
+    else:
+        totals = await rpc(request, "import_customers", {
+            "target_company": str(company_id), "file_name": filename,
+            "customer_rows": customers, "preview": preview,
+        }, credentials.credentials)
     return {"sheet": sheet, "columns": columns, "totals": totals,
             "sample": customers[:5] if preview else []}
 

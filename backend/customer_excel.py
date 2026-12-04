@@ -93,3 +93,26 @@ def json_value(value):
     if isinstance(value, float) and not math.isfinite(value):
         return str(value)
     return value
+
+def customers_modified_between(columns, customers, first_day, last_day):
+    heading = next((header for header in columns if " ".join(header.casefold().split()) in {
+        "last modified", "date last modified", "last modified date", "fecha de última modificación",
+    }), None)
+    if heading is None:
+        raise ValueError("El reporte 2865 debe incluir Last Modified para sincronizar clientes por período.")
+    filtered = []
+    for customer in customers:
+        raw = str(customer["fields"].get(heading, "")).strip()
+        try:
+            modified = date.fromisoformat(raw[:10])
+        except ValueError:
+            match = re.fullmatch(r"(\d{1,2}/\d{1,2}/\d{4})(?:\s+.+)?", raw)
+            if not match:
+                raise ValueError("El reporte 2865 incluye un cliente sin Last Modified verificable.") from None
+            try:
+                modified = datetime.strptime(match[1], "%m/%d/%Y").date()
+            except ValueError:
+                raise ValueError("El reporte 2865 incluye una fecha de modificación inválida.") from None
+        if first_day <= modified <= last_day:
+            filtered.append(customer)
+    return filtered
