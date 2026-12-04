@@ -19,3 +19,9 @@
   .toolbar input, .toolbar select, .editor input, .editor select, .editor textarea { max-width: 100%; font-size: 1rem; }
   .days { grid-template-columns: 1fr; }
 }
+
+.visitActions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.dragHandle { display: inline-flex; align-items: center; gap: .3rem; cursor: grab; }
+.dragHandle:active { cursor: grabbing; }
+.routeDays { display: flex; gap: .4rem; overflow-x: auto; padding-block: .25rem; }
+.routeDays > button { flex: 1 0 auto; }

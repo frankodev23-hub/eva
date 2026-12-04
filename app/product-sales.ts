@@ -170,7 +170,7 @@ export function productSalesSyncStart(to: string) {
 }
 
 export async function syncProductSales(company: string, to: string) {
-  async function sync(start: string, end: string): Promise<void> {
+  async function sync(start: string, end: string): Promise<number> {
     let sales: ProductSale[];
     try {
       const result = await requestNetSuite<{ incomplete: boolean; sales: ProductSale[] }>({
@@ -183,11 +183,11 @@ export async function syncProductSales(company: string, to: string) {
       if (start >= end || !/total|páginas?|completar el historial|incompleto|demasiadas filas/i.test(String(error))) throw error;
       const day = 86400000;
       const middle = Date.parse(start) + Math.floor((Date.parse(end) - Date.parse(start)) / day / 2) * day;
-      await sync(start, new Date(middle).toISOString().slice(0, 10));
-      await sync(new Date(middle + day).toISOString().slice(0, 10), end);
-      return;
+      const first = await sync(start, new Date(middle).toISOString().slice(0, 10));
+      const second = await sync(new Date(middle + day).toISOString().slice(0, 10), end);
+      return first + second;
     }
-    await importProductSales(company, sales, { from: start, to: end });
+    return importProductSales(company, sales, { from: start, to: end });
   }
-  await sync(productSalesSyncStart(to), to);
+  return sync(productSalesSyncStart(to), to);
 }
