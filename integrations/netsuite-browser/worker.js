@@ -258,6 +258,15 @@ chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
     void readGeneralDocuments("1900-01-01", "2099-12-31", undefined, undefined, false).then(respond).catch((error) => respond({ error: error.message }));
     return true;
   }
+  if (["/business", "/employee"].includes(path) && request?.type === "eva-has-netsuite-tab") {
+    void chrome.tabs.query({ url: `${NETSUITE_ORIGIN}/*` })
+      .then((tabs) => respond({ available: tabs.some(({ url }) => {
+        const pathname = url ? new URL(url).pathname : "";
+        return pathname.startsWith("/app/") && !pathname.startsWith("/app/login");
+      }) }))
+      .catch((error) => respond({ error: error.message }));
+    return true;
+  }
   if (["/business", "/employee"].includes(path) && request?.type === "eva-read-general-transactions-2474") {
     const credit = request.kind === "credit" ? true : request.kind === "invoice" ? false : undefined;
     const reference = request.reference;

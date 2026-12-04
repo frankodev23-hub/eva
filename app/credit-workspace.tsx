@@ -1,7 +1,7 @@
 "use client";
 
 import { usePortalText } from "./account-menu";
-import { TransactionLookup } from "./transaction-lookup";
+import { MobileCreditProduct } from "./mobile-credit-product";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { message, supabase } from "./client";
 import { creditLine, creditMemoItem, editCreditPreview, defaultCreditPercentage, piecesInSaleUnit, type CreditPreviewEdits, type CreditPresentation, type CreditReason } from "./credit-pricing";
@@ -13,7 +13,11 @@ import { requestNetSuite } from "./netsuite-bridge";
 
 type Customer = { internal_id: string; fields: Record<string, string | undefined> };
 type Sale = { customer: string; code: string; invoice: string; salesPrice: string; description: string };
-type Entry = { id: number; code: string; quantity: string; presentation: CreditPresentation; reason: CreditReason; manual: string; percentage?: string; previewEdits?: CreditPreviewEdits };
+type Entry = { id: number; code: string; quantity: string; presentation: CreditPresentation; reason: CreditReason; manual: string; unitRate?: string; description?: string; percentage?: string; previewEdits?: CreditPreviewEdits };
+type History = Record<string, { sales: Sale[] } | { error: string }>;
+type DraftDetails = { shops: Customer[]; entries: Entry[]; history?: History; products: Record<string, CreditProduct> };
+type SavedCredit = { id: string; credit_date: string; po: string; customer_name: string; updated_at: string };
+const draftPageSize = 20;
 const blank = (id: number): Entry => ({ id, code: "", quantity: "1", presentation: "piece", reason: "expired", manual: "" });
 function formatItemCode(value: string, previous: string) {
   const digits = value.replace(/\D/g, "").slice(0, 6);
@@ -41,7 +45,7 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
   const tabsId = useId();
   const [date, setDate] = useState(() => new Date().toLocaleDateString("sv-SE"));
   const [po, setPo] = useState("");
-  const [history, setHistory] = useState<Record<string, { sales: Sale[] } | { error: string }>>();
+  const [history, setHistory] = useState<History>();
   const [busy, setBusy] = useState(false);
   const [consulting, setConsulting] = useState(false);
   const [progress, setProgress] = useState("");
@@ -50,8 +54,18 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
   const [descriptionStatus, setDescriptionStatus] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [section, setSection] = useState<"draft" | "catalog">("draft");
-  const [products, setProducts] = useState<Record<string, CreditProduct>>({});
+  const [section, setSection] = useState<"draft" | "catalog" | "saved">("draft");
+  const [draftId, setDraftId] = useState<string>();
+  const [saved, setSaved] = useState<SavedCredit[]>([]);
+  const [savedQuery, setSavedQuery] = useState("");
+  const [savedPage, setSavedPage] = useState(0);
+  const [moreSaved, setMoreSaved] = useState(false);
+  const [savedProducts, setSavedProducts] = useState<Record<string, CreditProduct>>({});
+  const [mobileEntry, setMobileEntry] = useState<Entry>();
+  const [mobileProduct, setMobileProduct] = useState<CreditProduct>();
+  const lineEntries = entries.filter((entry) => entry.code.trim());
+  const [catalogProducts, setProducts] = useState<Record<string, CreditProduct>>({});
+  const products = { ...savedProducts, ...catalogProducts };
   const [catalogVersion, setCatalogVersion] = useState(0);
   const codesKey = [...new Set(entries.map((entry) => catalogKey(entry.code)).filter(Boolean))].sort().join("\n");
   useEffect(() => {
@@ -88,6 +102,22 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
     }, 250);
     return () => { current = false; clearTimeout(timer); };
   }, [companyId, descriptionSearch, catalogVersion]);
+  useEffect(() => {
+    if (section !== "saved") return;
+    let current = true;
+    const offset = savedPage * draftPageSize;
+    let request = supabase!.from("credit_drafts").select("id,credit_date,po,customer_name,updated_at").eq("company_id", companyId);
+    const filter = savedQuery.trim().replace(/[(),"]/g, "").replace(/[%_\\]/g, "\\$&");
+    if (filter) request = request.or(`po.ilike.%${filter}%,customer_name.ilike.%${filter}%`);
+    void request.order("updated_at", { ascending: false }).order("id", { ascending: false })
+      .range(offset, offset + draftPageSize).then(({ data, error }) => {
+        if (!current) return;
+        if (error) setError(error.message);
+        else { setSaved(data.slice(0, draftPageSize)); setMoreSaved(data.length > draftPageSize); }
+      });
+    return () => { current = false; };
+  }, [companyId, section, savedPage, savedQuery]);
+
   const primary = shops[0];
   const location = primary?.fields["Customer Location"] || "";
 
@@ -111,6 +141,44 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
     if ("code" in changes) setHistory(undefined);
   }
 
+  async function saveDraft() {
+    if (!primary || !date || !po.trim() || !lineEntries.length) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const details: DraftDetails = { shops, entries: lineEntries, history,
+        products: Object.fromEntries(lineEntries.flatMap(({ code }) => products[catalogKey(code)] ? [[catalogKey(code), products[catalogKey(code)]]] : [])) };
+      const values = { credit_date: date, po: po.trim(), customer_name: customerName(primary), details, updated_at: new Date().toISOString() };
+      const table = supabase!.from("credit_drafts");
+      const result = await (draftId ? table.update(values).eq("company_id", companyId).eq("id", draftId)
+        : table.insert({ ...values, company_id: companyId })).select("id").single();
+      if (result.error) throw new Error(result.error.message);
+      setDraftId(result.data.id);
+      setNotice("Crédito guardado.");
+    } catch (reason) { setError(message(reason)); }
+    finally { setBusy(false); }
+  }
+
+  async function restoreDraft(id: string) {
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await supabase!.from("credit_drafts").select("credit_date,po,details").eq("company_id", companyId).eq("id", id).single();
+      if (result.error) throw new Error(result.error.message);
+      const details = result.data.details as DraftDetails;
+      setDate(result.data.credit_date); setPo(result.data.po); setShops(details.shops);
+      setEntries(details.entries); setNextId(Math.max(0, ...details.entries.map((entry) => entry.id)) + 1);
+      setProducts({}); setSavedProducts(details.products); setHistory(details.history);
+      setDraftId(id); setCandidates([]); setQuery(""); setDescriptionSearch(undefined); setSection("draft");
+    } catch (reason) { setError(message(reason)); }
+    finally { setBusy(false); }
+  }
+
+  function startDraft() {
+    setDraftId(undefined); setPo(""); setDate(new Date().toLocaleDateString("sv-SE"));
+    setShops([]); setEntries([blank(1)]); setNextId(2); setProducts({}); setSavedProducts({});
+    setHistory(undefined); setQuery(""); setCandidates([]); setDescriptionSearch(undefined);
+    setNotice(""); setError(""); setSection("draft");
+  }
+
   async function load() {
     setBusy(true); setConsulting(true); setProgress(""); setError(""); setNotice(""); setHistory(undefined);
     try {
@@ -120,7 +188,7 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
         return result.sales;
       };
       const results = new Map<string, { sales: Sale[] } | { error: string }>();
-      const uniqueCodes = [...new Set(entries.map((entry) => catalogKey(entry.code)))];
+      const uniqueCodes = [...new Set(lineEntries.map((entry) => catalogKey(entry.code)))];
       for (const [index, code] of uniqueCodes.entries()) {
         setProgress(`Consultando ${code} (${index + 1}/${uniqueCodes.length})…`);
         try {
@@ -137,18 +205,18 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
     finally { setConsulting(false); setBusy(false); }
   }
 
-  const reviewed = history && entries.map((entry) => {
+  const reviewed = history && lineEntries.map((entry) => {
     const lookup = history[catalogKey(entry.code)];
     if (lookup && "error" in lookup) {
       return { entry, result: { status: "history-error", error: lookup.error } as const, preview: null };
     }
     const matching = lookup?.sales ?? [];
-    const product = products[catalogKey(entry.code)];
+    const product = draftId ? savedProducts[catalogKey(entry.code)] ?? products[catalogKey(entry.code)] : products[catalogKey(entry.code)];
     const displayName = product?.display_name ?? "";
     const saleUnit = product?.sale_unit ?? "";
     const pieces = piecesInSaleUnit(saleUnit, displayName);
     const result = creditLine({
-      code: catalogKey(entry.code), displayName, description: displayName,
+      code: catalogKey(entry.code), displayName, description: entry.description || displayName,
       reason: entry.reason, percentage: entry.percentage ? Number(entry.percentage) : undefined, quantity: Number(entry.quantity), presentation: entry.presentation,
       piecesPerPackage: caseUnit.test(saleUnit) || !product?.sale_unit ? pieces ?? undefined : undefined,
       customerIds: shops.map((shop) => shop.internal_id), manualUnitPrice: entry.manual,
@@ -158,7 +226,7 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
       customerId: shops.find((shop) => customerName(shop).localeCompare(row.customer, undefined, { sensitivity: "base" }) === 0)?.internal_id ?? row.customer,
       piecesPerSaleUnit: piecesInSaleUnit(saleUnit, displayName, row.description),
     })));
-    const preview = result.status === "ready" ? editCreditPreview(result, entry.previewEdits) : null;
+    const preview = result.status === "ready" ? editCreditPreview(result, { rate: entry.unitRate || undefined, ...entry.previewEdits }) : null;
     return { entry, result, preview };
   });
   const prepared = reviewed?.flatMap(({ preview }) => preview ? [creditMemoItem(preview)] : []) ?? [];
@@ -178,24 +246,37 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
   }
 
   return <section className="card">
-    <TransactionLookup companyId={companyId} kind="credit" />
     <h2>{t("Créditos y Retornos", "Credits and returns")}</h2>
     <div role="tablist" aria-label={t("Créditos y Retornos", "Credits and returns")} className={styles.tabs}>
-      {(["draft", "catalog"] as const).map((tab) => <button key={tab} type="button" role="tab"
+      {(["draft", "catalog", "saved"] as const).map((tab) => <button key={tab} type="button" role="tab"
         id={`${tabsId}-${tab}`} aria-controls={`${tabsId}-panel`} aria-selected={section === tab}
-        tabIndex={section === tab ? 0 : -1} className="secondary" onClick={() => setSection(tab)}
+        tabIndex={section === tab ? 0 : -1} className="secondary" disabled={busy} onClick={() => { if (tab === "draft" && section === "saved") startDraft(); else setSection(tab); }}
         onKeyDown={(event) => {
           if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
           event.preventDefault();
-          const next = event.key === "Home" ? "draft" : event.key === "End" ? "catalog" : tab === "draft" ? "catalog" : "draft";
+          const tabs = ["draft", "catalog", "saved"] as const;
+          const index = tabs.indexOf(tab);
+          const next = event.key === "Home" ? tabs[0] : event.key === "End" ? tabs[2] : tabs[(index + (event.key === "ArrowRight" ? 1 : 2)) % 3];
           setSection(next);
           document.getElementById(`${tabsId}-${next}`)?.focus();
-        }}><Icon name={tab === "draft" ? "invoice" : "grid"} /> {tab === "draft" ? "Nuevo crédito" : "Catálogo de productos"}</button>)}
+        }}><Icon name={tab === "draft" ? "invoice" : tab === "catalog" ? "grid" : "folder"} /> {tab === "draft" ? "Nuevo crédito" : tab === "catalog" ? "Catálogo de productos" : "Créditos guardados"}</button>)}
     </div>
     <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${section}`}>
     {section === "catalog" ? <CreditProductCatalog companyId={companyId} onUpdate={() => {
       setCatalogVersion((value) => value + 1); setHistory(undefined);
-    }} /> : <>
+    }} /> : section === "saved" ? <section className={styles.saved} aria-label="Créditos guardados">
+      {error && <p role="alert">{error}</p>}
+      <label>Cliente o PO<input type="search" value={savedQuery} maxLength={100} onChange={(event) => { setSavedQuery(event.target.value); setSavedPage(0); }} /></label>
+      {!saved.length ? <p>No hay créditos guardados en esta página.</p> : <ul>{saved.map((item) => <li key={item.id}>
+        <strong>{item.customer_name}</strong><small>{item.credit_date} · PO {item.po}</small>
+        <button type="button" className="secondary" disabled={busy} onClick={() => void restoreDraft(item.id)}><Icon name="view" /> Abrir crédito</button>
+      </li>)}</ul>}
+      <div className="row">
+        <button type="button" className="secondary" disabled={!savedPage || busy} onClick={() => setSavedPage(savedPage - 1)}>Anterior</button>
+        <button type="button" className="secondary" disabled={!moreSaved || busy} onClick={() => setSavedPage(savedPage + 1)}>Siguiente</button>
+      </div>
+    </section> : <>
+    {draftId && <button type="button" className="secondary" disabled={busy} onClick={startDraft}>Crear otro crédito</button>}
     <header className={styles.header}>
       <div className={styles.fields}>
         <label>{t("Fecha", "Date")}<input type="date" value={date} onChange={(event) => setDate(event.target.value)} required disabled={busy} /></label>
@@ -227,7 +308,50 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
     </header>
     <div className={styles.columns}>
     <div className={styles.editor}>
-    <div className="table-scroll"><table className={styles.items}>
+    <div className={styles.mobileItems}>
+      {lineEntries.length > 0 && <ul>{lineEntries.map((entry) => <li key={entry.id}>
+        <strong>{entry.description || products[catalogKey(entry.code)]?.display_name || entry.code}</strong>
+        <small>{entry.code} · {entry.quantity} · {entry.presentation === "other" ? "Otra" : presentations[entry.presentation]}</small>
+        <div className="row">
+          <button type="button" className="secondary" disabled={busy} onClick={() => {
+            setMobileEntry(entry); setMobileProduct(products[catalogKey(entry.code)]);
+          }}>Editar producto</button>
+          <button type="button" className="secondary" disabled={busy} aria-label={`Quitar ${entry.code}`} onClick={() => {
+            setEntries((previous) => previous.length === 1 ? [blank(entry.id)] : previous.filter((item) => item.id !== entry.id));
+            setHistory(undefined);
+          }}><Icon name="trash" /></button>
+        </div>
+      </li>)}</ul>}
+      <button className="secondary" type="button" disabled={busy || lineEntries.length >= 50} onClick={() => {
+        setMobileProduct(undefined); setMobileEntry(blank(nextId));
+      }}><Icon name="plus" /> Agregar producto</button>
+    </div>
+    {mobileEntry && <MobileCreditProduct companyId={companyId} initial={mobileProduct} onSelect={(item) => {
+      setMobileProduct(item);
+      setMobileEntry({ ...mobileEntry, code: item?.code || "", description: item?.display_name || "", previewEdits: undefined });
+    }} onClose={() => setMobileEntry(undefined)} onSave={() => {
+      if (!mobileProduct?.code) return;
+      const code = catalogKey(mobileProduct.code);
+      setSavedProducts((previous) => ({ ...previous, [code]: mobileProduct }));
+      setEntries((previous) => previous.some((entry) => entry.id === mobileEntry.id)
+        ? previous.map((entry) => entry.id === mobileEntry.id ? mobileEntry : entry)
+        : [...previous.filter((entry) => entry.code), mobileEntry]);
+      if (mobileEntry.id === nextId) setNextId(nextId + 1);
+      setHistory(undefined); setMobileEntry(undefined);
+    }}>
+      <label>Descripción<input maxLength={500} value={mobileEntry.description ?? mobileProduct?.display_name ?? ""} onChange={(event) => setMobileEntry({ ...mobileEntry, description: event.target.value })} /></label>
+      <label>Cantidad<input required type="number" min="1" step="1" value={mobileEntry.quantity} onChange={(event) => setMobileEntry({ ...mobileEntry, quantity: event.target.value })} /></label>
+      <label>Presentación<select value={mobileEntry.presentation} onChange={(event) => setMobileEntry({ ...mobileEntry, presentation: event.target.value as CreditPresentation })}>
+        {Object.entries(presentations).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select></label>
+      <label>Motivo<select value={mobileEntry.reason} onChange={(event) => setMobileEntry({ ...mobileEntry, reason: event.target.value as CreditReason })}>
+        <option value="expired">Vencido</option><option value="damage">Dañado</option>
+      </select></label>
+      <label>Precio (%)<input type="number" min="0" max="100" step="1" value={mobileEntry.percentage ?? defaultCreditPercentage(mobileProduct?.display_name ?? "", mobileEntry.reason)}
+        onChange={(event) => setMobileEntry({ ...mobileEntry, percentage: event.target.value })} /></label>
+      <label>Precio unitario final (opcional)<input type="number" min="0" step="0.01" inputMode="decimal" value={mobileEntry.unitRate ?? ""} onChange={(event) => setMobileEntry({ ...mobileEntry, unitRate: event.target.value, previewEdits: undefined })} /></label>
+    </MobileCreditProduct>}
+    <div className={`table-scroll ${styles.desktop}`}><table className={styles.items}>
       <colgroup><col className={styles.code} /><col /><col className={styles.quantity} /><col className={styles.presentation} />
         <col className={styles.reason} /><col className={styles.percent} /><col className={styles.action} /></colgroup>
       <thead><tr>{["Item", "Description", "Cantidad", "Presentación", "Motivo", "Precio (%)", "Acción"].map((name) => <th scope="col" key={name}>{name}</th>)}</tr></thead>
@@ -273,11 +397,13 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
       </tr>)}</tbody>
     </table></div>
     <div className="row">
-      <button className="secondary" type="button" disabled={busy || entries.length >= 50} onClick={() => {
+      <button className={`secondary ${styles.desktop}`} type="button" disabled={busy || entries.length >= 50} onClick={() => {
         setEntries((previous) => [...previous, blank(nextId)]); setNextId(nextId + 1); setHistory(undefined);
       }}><Icon name="plus" /> Agregar producto</button>
-      <button type="button" disabled={busy || !primary || entries.some((entry) => !products[catalogKey(entry.code)])}
+      <button type="button" disabled={busy || !primary || !lineEntries.length || lineEntries.some((entry) => !products[catalogKey(entry.code)])}
         onClick={() => void load()}><Icon name="view" /> Consultar y previsualizar</button>
+      <button type="button" className="secondary" disabled={busy || !primary || !date || !po.trim() || !lineEntries.length}
+        onClick={() => void saveDraft()}><Icon name="save" /> Guardar crédito</button>
       <a href={transactionReport} target="_blank" rel="noreferrer">{t("Abrir facturas y créditos en NetSuite", "Open invoices and credits in NetSuite")}</a>
       <a href={report} target="_blank" rel="noreferrer">{t("Abrir historial de precios", "Open price history")}</a>
     </div>
@@ -308,7 +434,7 @@ export function CreditWorkspace({ companyId }: { companyId: string }) {
                 onChange={(event) => revise("description", event.target.value)} />
                 {needsReview && <small>Revisa el precio por pieza y la cantidad.</small>}</td>
               <td><input className={styles.previewRate} aria-label={`Precio unitario de ${entry.code}`}
-                inputMode="decimal" disabled={busy} value={entry.previewEdits?.rate ?? (result.rateCents / 100).toFixed(2)}
+                inputMode="decimal" disabled={busy} value={entry.previewEdits?.rate ?? (entry.unitRate || (result.rateCents / 100).toFixed(2))}
                 onChange={(event) => revise("rate", event.target.value)} /></td>
               <td>{preview ? money(preview.totalCents) : <small>Revisa los valores</small>}</td>
             </tr>;

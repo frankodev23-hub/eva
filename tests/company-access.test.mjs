@@ -841,6 +841,55 @@ test("empresa, invitaciones, roles y revocación con RLS", async () => {
     assert.equal(Number((await query(finishArchive,[company,employeeSync.id]))[0].finish_eva_transaction_archive), 1);
     const employeeCredits = (await query(summarize,[company])).find(({ kind }) => kind === "credits").documents;
     assert.ok(!employeeCredits.some(({ number }) => number === "CM235703"));
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261204000000_automatic_netsuite_sync.sql", import.meta.url), "utf8"));
+    await db.exec(await readFile(new URL("../supabase/migrations/20261204001000_billing_open_documents.sql", import.meta.url), "utf8"));
+    const billingOpen = "select * from read_eva_billing_documents($1,$2,$3)";
+    await login(owner);
+    const [{ batch: billingHistory }] = await query(beginArchive,[company,true]);
+    const invoiceForBilling = { ...old, id: "792", number: "INV123792", status: "Open" };
+    for (const kind of ["invoice","credit","other"]) {
+      const records = kind === "invoice" ? [invoiceForBilling] : kind === "credit" ? [credit, openCredit] : [];
+      await query(stageArchive,[company,billingHistory.id,kind,billingHistory.from,billingHistory.to,JSON.stringify(records)]);
+    }
+    await query(finishArchive,[company,billingHistory.id]);
+    const billingNumbers = (await query(billingOpen,[company,old.date,old.date])).map(({ document }) => document.number);
+    assert.deepEqual(billingNumbers, ["CM235703","INV123792"]);
+    await login(other);
+    assert.deepEqual(await query(billingOpen,[company,old.date,old.date]), []);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261204002000_netsuite_sync_on_entry.sql", import.meta.url), "utf8"));
+    const claimOnEntry = "select claim_eva_netsuite_sync($1,true) as lease";
+    const claimAuto = "select claim_eva_netsuite_sync($1) as lease";
+    const lastAuto = "select last_eva_netsuite_sync($1) as completed";
+    const releaseAuto = "select release_eva_netsuite_sync($1,$2,$3)";
+    await login(employee);
+    const [{ lease }] = await query(claimAuto,[company]);
+    assert.ok(lease);
+    await login(owner);
+    assert.equal((await query(claimAuto,[company]))[0].lease, null);
+    assert.equal((await query(claimOnEntry,[company]))[0].lease, null);
+    await query(releaseAuto,[company,lease,true]);
+    assert.equal((await query(lastAuto,[company]))[0].completed, null);
+    await login(employee);
+    await query(releaseAuto,[company,lease,true]);
+    const [{ completed }] = await query(lastAuto,[company]);
+    assert.ok(completed);
+    assert.equal((await query(claimAuto,[company]))[0].lease, null);
+    const [{ lease: entryLease }] = await query(claimOnEntry,[company]);
+    assert.ok(entryLease && entryLease !== lease);
+    await query(releaseAuto,[company,entryLease,false]);
+    await db.exec("reset role");
+    await query("update private.eva_netsuite_sync_schedule set started_at=now()-interval '5 minutes' where company_id=$1",[company]);
+    await login(owner);
+    const [{ lease: nextLease }] = await query(claimAuto,[company]);
+    assert.ok(nextLease && nextLease !== lease);
+    await query(releaseAuto,[company,nextLease,false]);
+    assert.deepEqual((await query(lastAuto,[company]))[0].completed, completed);
+    await login(other);
+    await assert.rejects(query(claimAuto,[company]), /Sin acceso/);
+    assert.equal((await query(lastAuto,[company]))[0].completed, null);
+    await login(employee);
     const stock = JSON.stringify([{ code: "12-0291", display_name: "Producto de prueba", sale_unit: "CASE", pieces: 24 }]);
     assert.equal((await query("select import_credit_products($1,$2::jsonb) as imported", [company, stock]))[0].imported, 1);
     await query("select import_credit_products($1,$2::jsonb)", [company, JSON.stringify([{ code: "12-0291", display_name: "Nombre actualizado" }])]);
@@ -850,6 +899,23 @@ test("empresa, invitaciones, roles y revocación con RLS", async () => {
     await login(other);
     assert.deepEqual(await query("select code from credit_products"), []);
     await assert.rejects(query("select import_credit_products($1,$2::jsonb)", [company, stock]), /Sin acceso/);
+    await db.exec("reset role");
+    for (const migration of ["20261203000000_credit_product_master.sql", "20261203001000_credit_product_optional_fields.sql",
+      "20261204003000_mobile_credit_drafts.sql", "20261204004000_alphanumeric_product_upc.sql", "20261204005000_product_upc_dots.sql"]) {
+      await db.exec(await readFile(new URL(`../supabase/migrations/${migration}`, import.meta.url), "utf8"));
+    }
+    await login(employee);
+    await query("select replace_credit_products($1,$2::jsonb)", [company, JSON.stringify([
+      { code: "12-0291", display_name: "Producto UPC", upc_code: "7.80746E+11", base_price: 1.23 },
+    ])]);
+    assert.deepEqual(await query("select upc_code from credit_products where code='12-0291'"), [{ upc_code: "7.80746E+11" }]);
+    const [{ id: savedCredit }] = await query(
+      "insert into credit_drafts(company_id,credit_date,po,customer_name,details) values ($1,'2026-12-04','PO-1','Cliente','{}') returning id", [company]);
+    assert.ok(savedCredit);
+    await query("update credit_drafts set po='PO-2' where id=$1", [savedCredit]);
+    assert.deepEqual(await query("select po from credit_drafts where id=$1", [savedCredit]), [{ po: "PO-2" }]);
+    await login(other);
+    assert.deepEqual(await query("select id from credit_drafts where id=$1", [savedCredit]), []);
   } finally {
     await db.close();
   }

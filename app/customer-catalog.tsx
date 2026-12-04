@@ -9,7 +9,6 @@ import { Icon } from "./eva-icon";
 
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { action, message, supabase } from "./client";
-import { syncCustomerCatalog } from "./netsuite-sync";
 import { FollowupCalendar, FollowupDialog } from "./followup";
 
 export type Customer = { internal_id: string; fields: Record<string, string | number | boolean | null> };
@@ -25,9 +24,9 @@ function Summary({ totals }: { totals: Totals }) {
   return <p>Nuevos <strong>{totals.created}</strong> · Actualizados <strong>{totals.updated}</strong> · Sin cambios <strong>{totals.unchanged}</strong></p>;
 }
 
-export function CustomerCatalog({ company, token, user, mode, onImport, profile, view = "both" }: {
+export function CustomerCatalog({ company, token, user, mode, catalogRevision = 0, profile, view = "both" }: {
   company: { id: string; netsuite_account: string | null }; token: string; user: string;
-  mode: "business" | "employee" | "sales" | "shared"; onImport?: () => Promise<void>; profile?: ReactNode; view?: "both" | "clients" | "agenda";
+  mode: "business" | "employee" | "sales" | "shared"; catalogRevision?: number; profile?: ReactNode; view?: "both" | "clients" | "agenda";
 }) {
   const t = usePortalText();
   const id = company.id;
@@ -52,7 +51,6 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile,
   const [loaded, setLoaded] = useState(false);
   const [paging, setPaging] = useState(false);
   const [metrics, setMetrics] = useState<{ customers: number; locations: number; routes: number; withoutSeller: number }>();
-  const [catalogRevision, setCatalogRevision] = useState(0);
 
   const loadCustomers = useCallback(async (signal: AbortSignal) => {
     const result = await supabase!.rpc("filtered_customer_catalog", {
@@ -80,11 +78,11 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile,
       if (!controller.signal.aborted) setError(message(reason));
     }).finally(() => { if (!controller.signal.aborted) setPaging(false); });
     return () => controller.abort();
-  }, [loadCustomers]);
+  }, [loadCustomers, catalogRevision]);
 
   useEffect(() => {
     if (mode === "business") void loadHistory().catch((reason) => setError(message(reason)));
-  }, [loadHistory, mode]);
+  }, [loadHistory, mode, catalogRevision]);
 
   useEffect(() => {
     if (view === "agenda") return;
@@ -121,16 +119,6 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile,
     finally { setBusy(false); }
   }
 
-  async function syncCustomers() {
-    await run(async () => {
-      const totals = await syncCustomerCatalog(id, token);
-      setDetail(undefined);
-      setStatus(`Catálogo actualizado: ${totals.created} nuevos, ${totals.updated} actualizados y ${totals.unchanged} sin cambios.`);
-      await Promise.all([loadHistory(), loadCustomers(new AbortController().signal), onImport?.()]);
-      setCatalogRevision((value) => value + 1);
-    });
-  }
-
   function saveAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void run(async () => {
@@ -159,9 +147,6 @@ export function CustomerCatalog({ company, token, user, mode, onImport, profile,
   ]} />
   <section className="card" aria-labelledby="customer-heading">
     <div className="row followup-heading"><h2 id="customer-heading">{mode === "business" ? t("Catálogo de clientes", "Customer catalog") : shared ? t("Clientes de la empresa", "Company customers") : mode === "sales" ? t("Mis clientes", "My customers") : t("Clientes de mi ubicación", "Customers in my location")}</h2>
-      {mode === "business" && <button type="button" aria-busy={busy} disabled={busy || savedAccount !== "5616726"} onClick={() => void syncCustomers()}>
-        <Icon name="refresh" />{busy ? t("Procesando…", "Processing…") : t("Actualizar clientes desde NetSuite", "Update customers from NetSuite")}
-      </button>}
 
     </div>
     {error && <p role="alert">{error}</p>}

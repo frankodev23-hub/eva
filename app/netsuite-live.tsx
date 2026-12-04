@@ -1,25 +1,15 @@
 "use client";
 
 import { usePortalText } from "./account-menu";
-import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { message, supabase } from "./client";
-import { requestNetSuite } from "./netsuite-bridge";
+import type { Transaction } from "./transaction-csv";
 import { CatalogAddDialog, catalogTerritories, useRouteCatalog } from "./route-catalog";
-import { billingQuery, creditNumber, invoiceDate, invoiceNumber } from "./invoice-number";
 import { defaultSheetTitle, displayRouteDate, exportDocumentNumber, missingRouteFields, nextRouteDate, sheetDateSerial, routeAssignments, trailingInvoiceWeek } from "./route-export";
 import { Icon } from "./eva-icon";
-import { currentInvoiceWeek } from "./invoice-week";
 import { compareRouteZones, routeZoneKey } from "./route-zone";
 
-type Document = { document: string; date: string; credit: boolean; remaining: string; comments?: string; invoiceId?: string };
-type Result = { rows: Document[]; incomplete: boolean };
-type InvoiceSearch = {
-  invoices: (Omit<Document, "credit"> & { customer: string; credit?: boolean })[];
-  pages?: number;
-  complete?: boolean;
-};
-type ExtensionResult = Result | InvoiceSearch;
-type Period = "today" | "week" | "current-week" | "range" | "all";
+type Period = "today" | "tomorrow" | "range";
 type RouteOrder = "name-asc" | "name-desc" | "price-asc" | "price-desc" |
   "amount-asc" | "amount-desc" | "zone-asc" | "zone-desc";
 const routeCollator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
@@ -28,11 +18,8 @@ type RouteRow = {
   key: string; customer: string; date: string; assignment?: Assignment; document: string; kind: Kind;
   addedBy?: string; invoiceId?: string; amount: number; unavailable?: "Sin saldo" | "Saldo no disponible"; payment: string; check: string; received: string; comments: string;
 };
-type Customer = { internal_id: string; fields: Record<string, string | null> };
 type Assignment = { route: string; seller: string; location: string };
-type Choice = { id: string; name: string; aliases: string[]; assignment: Assignment };
 type DateRange = { from: string; to: string };
-type Search = { selected?: Choice; period: Period; input: string; dates: DateRange };
 type CustomerAssignment = { customer_name: string; customer_location: string | null; route: string | null; seller: string | null };
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const columns = ["Nombre", "Tipo", "Número", "Fecha del documento", "Monto $$ Invoices", "Monto $$ Créditos/Cobros",
@@ -60,12 +47,6 @@ function newDay(date: string): RouteDay {
   return { activeId: id, drafts: [newDraft(id, "Hoja 1", date)], next: 2 };
 }
 
-async function readNetSuite(payload: object) {
-  const reply = await requestNetSuite<ExtensionResult>(payload);
-  if (!("rows" in reply || "invoices" in reply)) throw new Error("NetSuite no devolvió documentos.");
-  return reply;
-}
-
 function key(value: string) {
   return value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
@@ -77,40 +58,20 @@ function sameDocument(a: RouteRow, b: RouteRow) {
   return a.document === b.document && (a.kind !== "CREDIT" || key(a.customer) === key(b.customer));
 }
 
-function amount(value: string) {
-  const normalized = value.replace(/[$,\s]/g, "").replace(/^\((.*)\)$/, "-$1");
-  return /^-?\d+(\.\d{1,2})?$/.test(normalized) ? Number(normalized) : NaN;
-}
-
 export function NetSuiteLive({ companyId, user, token, territory, active }: { companyId: string; user: string; token: string; territory?: string | null; active: boolean }) {
   const t = usePortalText();
-  const [query, setQuery] = useState("");
-  const [customers, setCustomers] = useState<Choice[]>([]);
-  const [activeCustomer, setActiveCustomer] = useState("");
-  const [outsideRange, setOutsideRange] = useState(false);
-  const recentCustomers = useRef(new Map<string, Choice>());
   const [matches, setMatches] = useState<RouteRow[]>([]);
   const { entries, reload, error: catalogError } = useRouteCatalog(companyId);
-  const [period, setPeriod] = useState<Period>("week");
+  const [period, setPeriod] = useState<Period>("today");
   const [documentType, setDocumentType] = useState("all");
   const [invoiceTerritory, setInvoiceTerritory] = useState(territory || "");
   const [sellerFilter, setSellerFilter] = useState("");
   const [routeFilter, setRouteFilter] = useState("");
-  const [resultFrom, setResultFrom] = useState("");
-  const [resultTo, setResultTo] = useState("");
-  const unclassified = matches.filter((row) => !row.assignment?.location).length;
-  const [territoryError, setTerritoryError] = useState("");
-  const [didList, setDidList] = useState(false);
-  const [advancedSearch, setAdvancedSearch] = useState(false);
-  const rangeOpen = advancedSearch && period === "range" && !query.trim();
-  const invoiceCustomers = useRef(new Map<string, Choice>());
-  const lastSearch = useRef<Search | null>(null);
   const filteredMatches = matches.filter((row) =>
     (!invoiceTerritory || key(row.assignment?.location || "") === key(invoiceTerritory)) &&
     (documentType === "all" || row.kind === documentType) &&
     (!sellerFilter || key(row.assignment?.seller || "") === key(sellerFilter)) &&
-    (!routeFilter || key(row.assignment?.route || "") === key(routeFilter)) &&
-    (!resultFrom || row.date >= resultFrom) && (!resultTo || row.date <= resultTo));
+    (!routeFilter || key(row.assignment?.route || "") === key(routeFilter)));
   const resultSellers = [...new Set(matches.map((row) => row.assignment?.seller?.trim()).filter((v): v is string => Boolean(v)))].sort();
   const resultRoutes = [...new Set(matches.map((row) => row.assignment?.route?.trim()).filter((v): v is string => Boolean(v)))].sort();
   const [zoneMaps, setZoneMaps] = useState<Record<string, ReadonlyMap<string, string>>>({});
@@ -137,7 +98,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   const territories = catalogTerritories(entries);
   const invoiceTerritories = [...new Set([territory, ...territories, ...matches.map((row) => row.assignment?.location), invoiceTerritory]
     .filter((name): name is string => Boolean(name)))];
-  const [range, setRange] = useState(trailingInvoiceWeek);
+  const [range, setRange] = useState(() => { const { to } = trailingInvoiceWeek(); return { from: to, to }; });
   const dragged = useRef<string | null>(null);
   const [dropTarget, setDropTarget] = useState("");
   const storageKey = `eva:route-book:v1:${companyId}:${user}`;
@@ -330,297 +291,79 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   const [googleHeader, setGoogleHeader] = useState({ ...initialHeader, territory: "" });
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
-  async function consult(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!query.trim() && rangeOpen && (!range.from || !range.to || range.from > range.to)) {
-      setError("Selecciona un rango de fechas válido.");
-      return;
-    }
-    const selected = customers.find(({ id }) => id === activeCustomer);
-    await search(selected, advancedSearch ? period : "today");
-  }
-
-  function refreshToday() {
-    setAdvancedSearch(false);
-    setQuery(""); setCustomers([]); setActiveCustomer(""); setPeriod("today");
-    void search(undefined, "today", "");
-  }
-
-  const loadRecent = useEffectEvent(refreshToday);
-  const loadedOnEntry = useRef(false);
-  useEffect(() => {
-    if (!active) {
-      loadedOnEntry.current = false;
-    } else if (!busy && !loadedOnEntry.current) {
-      loadedOnEntry.current = true;
-      loadRecent();
-    }
-  }, [active, busy]);
-
-  const reloadCurrentSearch = useEffectEvent(() => {
-    const previous = lastSearch.current;
-    if (active && !busy && previous) void search(previous.selected, previous.period, previous.input, previous.dates);
-  });
+  const today = trailingInvoiceWeek().to;
+  const from = period === "range" ? range.from : today;
+  const to = period === "range" ? range.to : period === "today" ? today
+    : new Date(Date.parse(today) + 86_400_000).toISOString().slice(0, 10);
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
-    function onSync(event: Event) {
-      if ((event as CustomEvent<string>).detail === companyId) reloadCurrentSearch();
+    function reloadDocuments(event: Event) {
+      if ((event as CustomEvent<string>).detail === companyId) setRevision((value) => value + 1);
     }
-    window.addEventListener("eva-sync-complete", onSync);
-    return () => window.removeEventListener("eva-sync-complete", onSync);
+    window.addEventListener("eva-sync-complete", reloadDocuments);
+    return () => window.removeEventListener("eva-sync-complete", reloadDocuments);
   }, [companyId]);
 
-  async function search(selected?: Choice, searchPeriod = period, input = query, previousDates?: DateRange) {
-    const recent = trailingInvoiceWeek();
-    const searchRange = previousDates ?? (searchPeriod === "today" ? { from: recent.to, to: recent.to }
-      : searchPeriod === "week" ? recent : searchPeriod === "current-week" ? currentInvoiceWeek() : range);
-    lastSearch.current = { selected, period: searchPeriod, input, dates: searchRange };
-    setBusy(true); setError(""); setTerritoryError(""); setDidList(false); setNotice(""); setMatches([]); setOutsideRange(false);
-    if (selected) setActiveCustomer(selected.id);
-    if (input.trim() || selected) {
-      setResultFrom(""); setResultTo(""); setRouteFilter(""); setSellerFilter("");
-      setInvoiceTerritory(""); setDocumentType("all");
-    }
-    try {
-      const { invoice, customer } = billingQuery(input);
-      const term = key(customer);
-      const rawReference = input.trim().split("/")[0].trim();
-      const creditOnly = invoice?.startsWith("CM");
-      const bareNumber = Boolean(invoice && /^\d+$/.test(rawReference));
-      const matchesReference = (reference: string, credit?: boolean, filter = invoice) =>
-        !filter || (credit ? (creditOnly || bareNumber) && creditNumber(reference) === filter.replace(/^INV/, "CM")
-          : !creditOnly && invoiceNumber(reference) === filter);
-      const listing = !selected && !invoice && !customer;
-      const limited = listing && searchPeriod !== "all";
-      const monthStart = new Date(recent.to + "T00:00:00Z");
-      const currentDay = monthStart.getUTCDate();
-      monthStart.setUTCDate(1);
-      monthStart.setUTCMonth(monthStart.getUTCMonth() - 1);
-      const lastDay = new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() + 1, 0)).getUTCDate();
-      monthStart.setUTCDate(Math.min(currentDay, lastDay));
-      const recentMonth = { from: monthStart.toISOString().slice(0, 10), to: recent.to };
-      const history = { from: "2000-01-01", to: "2099-12-31" };
-      const next = new Map<string, RouteRow>();
-      let incomplete = false;
-      let excludedByDate = 0;
-      let reportPages = 0;
-
-      function collect(record: Document, customer: string, assignment?: RouteRow["assignment"]) {
-        const balance = amount(record.remaining);
-        const unreadable = !Number.isFinite(balance);
-        const noBalance = !unreadable && (record.credit ? balance === 0 : balance <= 0);
-        const date = invoiceDate(record.date);
-        if (limited && (!date || date < searchRange.from || date > searchRange.to)) {
-          excludedByDate++;
-          return;
-        }
-        const document = record.credit ? creditNumber(record.document) : invoiceNumber(record.document);
-        const rowKey = `${key(customer)}:${record.credit}:${document.toUpperCase()}`;
-        next.set(rowKey, {
-          key: rowKey, customer, date, assignment, document,
-          invoiceId: record.invoiceId || next.get(rowKey)?.invoiceId, kind: record.credit ? "CREDIT" : "INVOICE",
-          amount: unreadable ? 0 : record.credit ? -Math.abs(balance) : balance,
-          unavailable: unreadable ? "Saldo no disponible" : noBalance ? "Sin saldo" : undefined, payment: "", check: "", received: "", comments: record.comments?.trim().slice(0, 240) || next.get(rowKey)?.comments || "",
-        });
-      }
-
-      async function readReport(dates: DateRange, customerId?: string, reference?: string, creditsOnly = false, locationId?: string) {
-        const request = { type: "eva-read-cad-invoices-range", ...dates, customerId, ...(!listing && { locationId: locationId ?? "@ALL@" }) };
-        const attempts = await Promise.allSettled([
-          ...(!creditsOnly && !creditOnly ? [readNetSuite({ ...request, documentNumber: reference })] : []),
-          ...(creditsOnly || !reference || creditOnly || bareNumber ? [
-            readNetSuite({ ...request, credit: true, documentNumber: reference?.replace(/^INV/, "CM") }),
-          ] : []),
-        ]);
-        const successful = attempts.flatMap((attempt) => attempt.status === "fulfilled" && "invoices" in attempt.value
-          ? [attempt.value] : []);
-        if (!successful.length) {
-          const failed = attempts.find((attempt) => attempt.status === "rejected");
-          throw failed?.reason ?? new Error("NetSuite no devolvió el reporte 2474.");
-        }
-        if (successful.length < attempts.length || successful.some((result) => result.complete === false)) incomplete = true;
-        reportPages += successful.reduce((total, result) => total + (result.pages || 1), 0);
-        return successful.flatMap((result) => result.invoices);
-      }
-
-      async function searchCustomer(choice: Choice, reference?: string) {
-        for (const dates of [recentMonth, history]) {
-          try {
-            const results = await readReport(dates, choice.id, reference);
-            for (const record of results) {
-              if (choice.aliases.includes(key(record.customer)) && matchesReference(record.document, record.credit)) {
-                collect({ ...record, credit: record.credit === true }, choice.name, choice.assignment);
-              }
-            }
-            if (reference && [...next.values()].some((row) => row.customer === choice.name && row.unavailable !== "Saldo no disponible")) return;
-          } catch {
-            incomplete = true;
-          }
-        }
-        if (!reference || ![...next.values()].some((row) => row.customer === choice.name && row.unavailable !== "Saldo no disponible")) {
-          try { await applicable(choice, reference); } catch { incomplete = true; }
-        }
-      }
-
-      async function applicable(customer: Choice, invoiceFilter?: string) {
-        const dates = limited ? searchRange : { from: "2000-01-01", to: "2099-12-31" };
-        const records = await readReport(dates, customer.id, invoiceFilter);
-        for (const record of records) {
-          if (customer.aliases.includes(key(record.customer)) && matchesReference(record.document, record.credit)) {
-            collect({ ...record, credit: record.credit === true }, customer.name, customer.assignment);
-          }
-        }
-      }
-
-      if (listing) {
-        if (!limited) throw new Error("Selecciona un rango de fechas o escribe un cliente o número de factura.");
-        const documents = await readReport(searchRange);
-        const names = [...new Set(documents.map(({ customer }) => customer))];
-        const assignments = new Map<string, Assignment>();
-        if (names.length) {
-          const result = await supabase!.rpc("invoice_customer_assignments", {
-            target_company: companyId, customer_names: names,
-          });
-          if (result.error) setTerritoryError(
-            result.error.code === "PGRST202" || result.error.code === "42883"
-              ? "Falta instalar la función de territorios en Supabase. Aplica la migración 20261201060000."
-              : "No se pudo verificar el territorio de los documentos recibidos.",
-          );
-          else for (const item of result.data as CustomerAssignment[]) {
-            assignments.set(item.customer_name, {
-              location: item.customer_location || "", route: item.route || "", seller: item.seller || "",
-            });
-          }
-        }
-        for (const record of documents) collect({ ...record, credit: record.credit === true }, record.customer, assignments.get(record.customer));
-      } else if (selected) {
-        await searchCustomer(selected, invoice || undefined);
-      } else if (invoice && !customer) {
-        let searchFailure: unknown;
-        const knownCustomer = invoiceCustomers.current.get(invoice);
-        type ReportRows = Awaited<ReturnType<typeof readReport>>;
-        async function addExact(records: ReportRows) {
-          for (const record of records) {
-            const hit = await supabase!.rpc("shared_customer_catalog", {
-              target_company: companyId, query_text: record.customer, page_number: 0,
-            });
-            const matches = ((hit.data ?? []) as Customer[]).filter(({ fields }) =>
-              [fields["Name"], fields["Company Name"]].some((name) => key(name || "") === key(record.customer)));
-            const fields = matches.length === 1 ? matches[0].fields : undefined;
-            const assignment = fields ? {
-              route: fields["CAD Territory"] || "", seller: fields["Sales Rep"] || "", location: fields["Customer Location"] || "",
-            } : undefined;
-            if (!record.credit && !Number.isFinite(amount(record.remaining)) && matches.length === 1 && assignment) {
-              try {
-                await applicable({ id: matches[0].internal_id, name: record.customer,
-                  aliases: [key(record.customer)], assignment }, invoice ?? undefined);
-                if ([...next.values()].some((row) => row.customer === record.customer && row.document === invoice &&
-                    row.unavailable !== "Saldo no disponible")) continue;
-              } catch {
-                incomplete = true;
-              }
-            }
-            collect({ ...record, credit: record.credit === true }, record.customer, assignment);
-          }
-        }
-        const openHistory = { from: "1900-01-01", to: "" };
-        const strategies = [
-          { dates: openHistory, location: "31" },
-          { dates: openHistory, location: "@ALL@" },
-        ];
-        for (const { dates, location } of strategies) {
-          try {
-            const results = await readReport(dates, undefined, invoice, creditOnly, location);
-            await addExact(results.filter((record) => matchesReference(record.document, record.credit)));
-            searchFailure = undefined;
-            if ([...next.values()].some((row) => row.unavailable !== "Saldo no disponible")) break;
-          } catch (reason) {
-            incomplete = true;
-            searchFailure ??= reason;
-          }
-        }
-        if (!next.size && knownCustomer) await searchCustomer(knownCustomer, invoice);
-        if (!next.size && !excludedByDate) {
-          const fallback = await Promise.allSettled(
-            [...recentCustomers.current.values()].filter(({ id }) => id !== knownCustomer?.id)
-              .map((customer) => applicable(customer, invoice)),
-          );
-          incomplete ||= fallback.some((attempt) => attempt.status === "rejected");
-        }
-        if (!next.size && searchFailure && !recentCustomers.current.size && !excludedByDate) throw searchFailure;
-      } else {
-        const lookup = await supabase!.rpc("shared_customer_catalog", {
-          target_company: companyId, query_text: customer, page_number: 0,
-        });
-        if (lookup.error) throw new Error(lookup.error.code === "57014"
-          ? "El catálogo de clientes excedió el tiempo de espera." : lookup.error.message);
-        const candidates: Choice[] = ((lookup.data ?? []) as Customer[])
-          .filter(({ internal_id }) => /^\d{1,18}$/.test(internal_id))
-          .map(({ internal_id, fields }) => ({
-            id: internal_id, name: fields["Company Name"] || fields.Name || internal_id,
-            assignment: { route: fields["CAD Territory"] || "", seller: fields["Sales Rep"] || "", location: fields["Customer Location"] || "" },
-            aliases: [fields["Company Name"], fields.Name].map((value) => key(value || "")),
-          }));
-        const customerTerm = term;
-        const exact = candidates.filter(({ aliases }) => aliases.includes(customerTerm));
-        const partial = candidates.filter(({ aliases }) => aliases.some((alias) => alias.includes(customerTerm)));
-        const options = exact.length ? exact : partial.length ? partial : candidates;
-        setCustomers(options);
-        if (!options.length) {
-          setNotice("Sin coincidencias en el catálogo.");
-          return;
-        }
-        if (options.length > 1) {
-          setNotice("");
-          return;
-        }
-        setActiveCustomer(options[0].id);
-        await searchCustomer(options[0], invoice || undefined);
-        remember(options[0]);
-      }
-      if (selected) remember(selected);
-      for (const row of next.values()) {
-        const related = [...recentCustomers.current.values()].filter((item) => item.aliases.includes(key(row.customer)));
-        if (related.length === 1 && row.document) invoiceCustomers.current.set(row.document, related[0]);
-      }
-      while (invoiceCustomers.current.size > 500) {
-        const oldest = invoiceCustomers.current.keys().next().value;
-        if (oldest === undefined) break;
-        invoiceCustomers.current.delete(oldest);
-      }
-      setDidList(true);
-      setMatches([...next.values()].sort((a, b) => b.date.localeCompare(a.date)));
-      setOutsideRange(!listing && excludedByDate > 0);
-      if (listing) {
-        const dates = searchRange.from === searchRange.to ? displayRouteDate(searchRange.to)
-          : `${displayRouteDate(searchRange.from)} a ${displayRouteDate(searchRange.to)}`;
-        const pageSummary = reportPages ? ` ${reportPages} páginas de NetSuite procesadas.` : "";
-        setNotice(`${dates}.${pageSummary}${incomplete ? " Una de las consultas de NetSuite falló; los resultados son parciales." : ""}`);
-      } else if (invoice && !next.size && !excludedByDate) {
-        setNotice("NetSuite no devolvió esa referencia con el filtro Document Number/ID.");
-      } else {
-        setNotice(`${excludedByDate ? ` ${excludedByDate} quedaron fuera del rango o no tienen fecha legible.` : ""}${incomplete ? " Algunas filas o consultas no se pudieron leer." : ""}`);
-      }
-    } catch (reason) {
-      setNotice("");
-      setError(message(reason));
-    } finally {
+  useEffect(() => {
+    if (!active) return;
+    if (!from || !to || from > to) {
+      setMatches([]);
+      setError("Selecciona un rango de fechas válido.");
       setBusy(false);
+      return;
     }
-  }
-
-  function remember(customer: Choice) {
-    const recent = recentCustomers.current;
-    recent.delete(customer.id);
-    recent.set(customer.id, customer);
-    if (recent.size > 3) {
-      const oldest = recent.keys().next().value;
-      if (oldest) recent.delete(oldest);
+    const controller = new AbortController();
+    async function loadDocuments() {
+      setBusy(true);
+      setError("");
+      setMatches([]);
+      try {
+        const results: { id: string; document: Transaction }[] = [];
+        const pageSize = 250;
+        for (let offset = 0; !controller.signal.aborted; offset += pageSize) {
+          const page = await supabase!.rpc("read_eva_billing_documents", {
+            target_company: companyId, first_day: from, last_day: to,
+          }).range(offset, offset + pageSize - 1).abortSignal(controller.signal);
+          if (page.error) throw new Error(page.error.message);
+          results.push(...page.data);
+          if (page.data.length < pageSize) break;
+        }
+        const names = [...new Set(results.map(({ document }) => document.customer).filter(Boolean))];
+        const assignments = new Map<string, CustomerAssignment>();
+        for (let i = 0; i < names.length && !controller.signal.aborted; i += 250) {
+          const result = await supabase!.rpc("invoice_customer_assignments", {
+            target_company: companyId, customer_names: names.slice(i, i + 250),
+          }).abortSignal(controller.signal);
+          if (result.error) throw new Error(result.error.message);
+          for (const row of result.data as CustomerAssignment[]) assignments.set(row.customer_name, row);
+        }
+        if (controller.signal.aborted) return;
+        setMatches(results.flatMap(({ id, document }) => {
+          const saved = assignments.get(document.customer);
+          const assignment = { route: saved?.route || document.territory || "",
+            seller: saved?.seller || document.seller || "", location: saved?.customer_location || document.location || "" };
+          const credit = document.kind === "credit";
+          if (!credit && key(assignment.route) === "empleado") return [];
+          return [{
+            key: document.kind + ":" + id, customer: document.customer, date: document.date, assignment,
+            document: document.number, invoiceId: document.id || id, kind: credit ? "CREDIT" : "INVOICE",
+            amount: (credit ? -1 : 1) * Math.abs(document.balance ?? 0) / 100,
+            unavailable: document.balance == null ? "Saldo no disponible" : document.balance === 0 ? "Sin saldo" : undefined,
+            payment: "", check: "", received: "", comments: "",
+          }];
+        }));
+      } catch (reason) {
+        if (!controller.signal.aborted) setError(message(reason));
+      } finally {
+        if (!controller.signal.aborted) setBusy(false);
+      }
     }
-  }
+    void loadDocuments();
+    return () => controller.abort();
+  }, [active, companyId, from, to, revision]);
 
   function addToRoute(row: RouteRow) {
     if (row.unavailable === "Saldo no disponible" || !readyToPersist || exporting) return;
@@ -739,51 +482,20 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   return <div className="billing-split billing-workbench">
     <h2 id="billing-heading"><Icon name="invoice" /> {t("Facturación", "Billing")}</h2>
     <h2 id="route-heading"><Icon name="calendar" /> {t("Hojas de ruta", "Route sheets")}</h2>
-    <section className="billing-pane billing-results billing-compact" aria-label="Buscar documentos">
-    <form className="row billing-search" onSubmit={(event) => void consult(event)}>
-      <label className="billing-query"><input aria-label="Cliente o factura" maxLength={160} value={query} placeholder={t("Nombre, factura o nota de crédito", "Customer, invoice or credit memo")}
-        onChange={(event) => { setQuery(event.target.value); setCustomers([]); setActiveCustomer(""); }} disabled={busy} /></label>
-      <button type="button" className="secondary" disabled={busy} onClick={refreshToday}>{t("Hoy", "Today")}</button>
-      <button type="button" className="secondary" aria-expanded={advancedSearch} disabled={busy} onClick={() => {
-        setAdvancedSearch(!advancedSearch);
-        if (!advancedSearch && period === "today") setPeriod("week");
-      }}>{t("Búsqueda avanzada", "Advanced search")}</button>
-      {advancedSearch && <select aria-label="Periodo de búsqueda" value={period === "today" ? "week" : period} disabled={busy}
-        onChange={(event) => setPeriod(event.target.value as Period)}>
-        <option value="week">Últimos siete días</option>
-        <option value="current-week">Semana actual</option><option value="range">Por rango</option>
-        {period === "all" && <option value="all">Todas las pendientes</option>}
-      </select>}
-      <button disabled={busy} aria-label={t("Buscar", "Search")} title={t("Buscar", "Search")}><Icon name="search" /></button>
-      <button type="button" className="secondary icon-button" aria-label="Recargar última búsqueda" title="Recargar última búsqueda"
-        disabled={busy || !lastSearch.current} onClick={() => {
-          const previous = lastSearch.current;
-          if (!previous) return;
-          setQuery(previous.input); setPeriod(previous.period);
-          if (previous.period !== "today") setAdvancedSearch(true);
-          if (query !== previous.input) setCustomers([]);
-          if (!previous.selected) setActiveCustomer("");
-          if (previous.period === "range") setRange(previous.dates);
-          void search(previous.selected, previous.period, previous.input, previous.dates);
-        }}><Icon name="refresh" /></button>
-      <div id="billing-range" className={rangeOpen ? "row billing-range" : "billing-range"} hidden={!rangeOpen}>
-        <label>{t("Desde", "From")}<input type="date" value={range.from} max={range.to}
-          onChange={(event) => setRange({ ...range, from: event.target.value })} disabled={busy || !rangeOpen} /></label>
-        <label>{t("Hasta", "To")}<input type="date" value={range.to} min={range.from}
-          onChange={(event) => setRange({ ...range, to: event.target.value })} disabled={busy || !rangeOpen} /></label>
+    <section className="billing-pane billing-results billing-compact" aria-label="Documentos de facturación">
+    <div className="billing-search">
+      <div className="row billing-periods" role="group" aria-label={t("Período", "Period")}>
+        <button type="button" className="secondary" aria-pressed={period === "today"} onClick={() => setPeriod("today")}>{t("Hoy", "Today")}</button>
+        <button type="button" className="secondary" aria-pressed={period === "tomorrow"} onClick={() => setPeriod("tomorrow")}>{t("Hoy y mañana", "Today and tomorrow")}</button>
+        <button type="button" className="secondary" aria-pressed={period === "range"} onClick={() => setPeriod("range")}>{t("Rango", "Date range")}</button>
       </div>
-    {customers.length > 1 && <label className="billing-customer-select">Cliente
-      <select value={activeCustomer} disabled={busy} onChange={(event) => {
-        const customer = customers.find(({ id }) => id === event.target.value);
-        if (customer) void search(customer);
-      }}>
-        <option value="" disabled>Seleccionar cliente</option>
-        {customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
-      </select>
-    </label>}
-    </form>
+      {period === "range" && <div className="row billing-range">
+        <label>{t("Desde", "From")}<input type="date" value={range.from} onChange={(event) => setRange({ ...range, from: event.target.value })} /></label>
+        <label>{t("Hasta", "To")}<input type="date" value={range.to} onChange={(event) => setRange({ ...range, to: event.target.value })} /></label>
+      </div>}
+    </div>
     <div className="table-scroll">
-      <table aria-label="Coincidencias de NetSuite">
+      <table aria-label="Documentos abiertos en EVA">
         <thead><tr><th colSpan={8}><div className="billing-head-filters">
       <label>{t("Tipo", "Type")}<select value={documentType} onChange={(event) => setDocumentType(event.target.value)}>
         <option value="all">{t("Facturas y créditos", "Invoices and credits")}</option><option value="INVOICE">{t("Facturas", "Invoices")}</option><option value="CREDIT">{t("Créditos", "Credits")}</option>
@@ -794,10 +506,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
           <option key={name} value={name}>{name}</option>)}
       </select></label>
         </div></th></tr><tr><th>{t("Acción", "Action")}</th><th>{t("Cliente", "Customer")}</th><th>{t("Documento", "Document")}</th>
-          <th>{t("Fecha", "Date")}<details><summary aria-label={t("Filtrar fecha", "Filter date")}>{t("Filtrar", "Filter")}</summary>
-            <input aria-label={t("Desde", "From")} type="date" value={resultFrom} max={resultTo || undefined} onChange={(event) => setResultFrom(event.target.value)} />
-            <input aria-label={t("Hasta", "To")} type="date" value={resultTo} min={resultFrom || undefined} onChange={(event) => setResultTo(event.target.value)} />
-          </details></th><th>{t("Saldo", "Balance")}</th>
+          <th>{t("Fecha", "Date")}</th><th>{t("Saldo", "Balance")}</th>
           <th>{t("Ruta", "Route")}<select aria-label={t("Filtrar ruta", "Filter route")} value={routeFilter} onChange={(event) => setRouteFilter(event.target.value)}>
             <option value="">{t("Todas", "All")}</option>{resultRoutes.map((name) => <option key={name}>{name}</option>)}
           </select></th>
@@ -826,26 +535,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
         </tbody>
       </table>
     </div>
-    {busy && <p role="status">Consultando NetSuite…</p>}
-    {!busy && (didList || notice) && <p role="status">
-      {didList && !(invoiceTerritory && territoryError) && <>{filteredMatches.length} {filteredMatches.length === 1 ? "documento" : "documentos"}{invoiceTerritory && " en el territorio seleccionado"}. </>}
-      {notice}
-      {didList && invoiceTerritory && unclassified > 0 && !territoryError &&
-        ` ${unclassified} sin territorio confirmado. Disponibles en Todos los territorios.`}
-    </p>}
-    {invoiceTerritory && territoryError && <div role="alert" className="row">
-      <span>{territoryError}</span>
-      <button type="button" className="secondary" onClick={() => setInvoiceTerritory("")}>Ver todos los territorios</button>
-    </div>}
     {error && <p role="alert">{error}</p>}
-    {error && activeCustomer && <p><a target="_blank" rel="noopener noreferrer"
-      href={`https://5616726.app.netsuite.com/app/accounting/transactions/custpymt.nl?entity=${encodeURIComponent(activeCustomer)}`}>
-      Ver facturas aplicables del cliente en NetSuite
-    </a></p>}
-    {outsideRange && <button type="button" className="secondary" disabled={busy} onClick={() => {
-      setPeriod("all");
-      void search(customers.find(({ id }) => id === activeCustomer), "all");
-    }}>Ver todas las pendientes</button>}
     </section>
     <section id="billing-route-day" className="billing-pane billing-compact" aria-labelledby="route-heading">
     <div className="route-workbench-heading">
@@ -968,7 +658,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
     </>}
     {!rows.length && <div className="table-scroll"><table aria-label="Hoja de ruta vacía">
       <thead><tr><th>{t("Cliente", "Customer")}</th><th>{t("Documento", "Document")}</th><th>{t("Monto", "Amount")}</th></tr></thead>
-      <tbody><tr><td colSpan={3}>{t("Agrega documentos desde la búsqueda.", "Add documents from the search results.")}</td></tr></tbody>
+      <tbody><tr><td colSpan={3}>{t("Agrega documentos desde la tabla de facturación.", "Add documents from the billing table.")}</td></tr></tbody>
     </table></div>}
       <div className="route-book-tabs" role="group" aria-label="Hojas del día">
         {day.drafts.map((item) => <div className="route-tab" key={item.id}>
@@ -998,7 +688,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
             setSheetName(defaultSheetTitle(header.date, routeHeader.route.split(",").map((value) => value.trim()).filter(Boolean))); setPreviewError(""); preview.current?.showModal();
           }} disabled={busy || exporting || sorting || !routeHeader.territory || !header.date}><Icon name="view" />Previsualizar Google Sheets</button>
           <button type="button" className="secondary" onClick={() => saveSheet("Guardada")} disabled={exporting}>Guardar en historial</button>
-          <button type="button" className="secondary" onClick={() => { setRows([]); setNotice(""); }} disabled={busy || exporting}>Vaciar hoja</button>
+          <button type="button" className="secondary" onClick={() => { setRows([]); }} disabled={busy || exporting}>Vaciar hoja</button>
         </div>
       </div>
 

@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.95.0",
+    "@zxing/browser": "^0.2.1",
     "lucide-react": "0.468.0",
     "next": "16.4.6",
     "react": "19.2.7",

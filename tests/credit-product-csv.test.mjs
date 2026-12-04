@@ -29,3 +29,16 @@ test("conserva filas parciales y distingue un precio vacío de cero", () => {
   assert.equal(products[1].base_price, "0");
   assert.equal(products[2].base_price, null);
 });
+
+test("importa UPC como texto, incluidos códigos con punto y notación científica", () => {
+  const header = "Name,Description,Base Price,Primary Sale Unit,Last Modified,UPC Code\n";
+  assert.equal(parseCreditProducts(header + '12-0291,Prueba,3.25,PCS,,"001234567890"')[0].upc_code, "001234567890");
+  assert.equal(parseCreditProducts(header + "12-0291,Prueba,3,PCS,,")[0].upc_code, null);
+  for (const empty of ['""', "   ", "\u200B", "N/A", "NULL", "—", "0", "0.00", "000000000000"]) {
+    assert.equal(parseCreditProducts(header + "12-0291,Prueba,3,PCS,," + empty)[0].upc_code, null);
+  }
+  assert.equal(parseCreditProducts(header + "12-0291,Prueba,3,PCS,")[0].upc_code, null);
+  assert.equal(parseCreditProducts(header + "12-0291,Prueba,3,PCS,,ab-001XZ")[0].upc_code, "AB-001XZ");
+  assert.equal(parseCreditProducts(header + "12-0291,Prueba,3,PCS,,7.80746E+11")[0].upc_code, "7.80746E+11");
+  assert.equal(parseCreditProducts(header + "12-0291,Prueba,3,PCS,,AB.001")[0].upc_code, "AB.001");
+});

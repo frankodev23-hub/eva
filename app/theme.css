@@ -233,7 +233,11 @@ html[data-theme="dark"] .billing-results tbody tr[data-route-added]:hover { back
   .portal-navigation { order: 2; }
   .eva-global-search input, .eva-global-search button { min-height: 44px; }
 }
-.eva-master-sync { display: flex; gap: .25rem; position: relative; }
+.eva-master-sync { position: relative; }
+.eva-master-sync > button { display: inline-flex; align-items: center; gap: .4rem; padding-block: .15rem; }
+.eva-master-sync-label { display: grid; text-align: start; line-height: 1; white-space: nowrap; }
+.eva-netsuite-sync-time { width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; margin-top: .15rem; font-size: .65rem; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; }
+.billing-periods button[aria-pressed="true"] { background: var(--action); color: var(--surface); }
 .eva-master-sync .eva-sync-results { left: auto; right: 0; width: min(19rem, 86vw); }
 .eva-account { position: relative; }
 .eva-account-options { inset-inline: auto 0; width: min(16rem, 84vw); display: grid; gap: .5rem; }
@@ -260,3 +264,23 @@ dialog.eva-chat-window[open] { position: fixed; inset: auto 1rem 4.65rem auto; m
 .eva-profile-avatar { width: 3.4rem; height: 3.4rem; }
 .eva-account-options input[type="file"] { max-width: 100%; }
 .eva-chat-user { margin-inline-start: auto; width: fit-content; max-width: 90%; padding: .55rem .75rem; background: var(--soft); border: 1px solid var(--border); border-radius: .7rem .7rem .2rem .7rem; overflow-wrap: anywhere; }
+
+.eva-portal-menu { display: contents; }
+.portal-header .eva-menu-toggle { display: none; }
+@media (max-width: 760px) {
+  .portal-header { position: sticky; top: 0; z-index: 10; justify-content: space-between; flex-wrap: nowrap; gap: .5rem; }
+  .portal-header .eva-menu-toggle { display: inline-flex; min-height: 44px; min-width: 44px; justify-content: center; margin-inline-start: auto; }
+  .eva-portal-menu { display: none; }
+  .eva-portal-menu[data-session="false"] { display: contents; }
+  .eva-portal-menu[data-open="true"] {
+    display: grid; position: absolute; inset: calc(100% + .35rem) .65rem auto auto; width: min(24rem, calc(100vw - 1.3rem));
+    box-sizing: border-box; padding: .75rem; gap: .65rem; border: 1px solid var(--border); border-radius: .85rem;
+    background: var(--surface); box-shadow: var(--shadow); max-height: calc(100dvh - 5rem); overflow-y: auto;
+  }
+  .eva-portal-menu .eva-search-slot { width: 100%; min-width: 0; order: 0; }
+  .eva-portal-menu .portal-navigation { order: 1; }
+  .eva-portal-menu .portal-navigation .business-navigation { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem; }
+  .eva-portal-menu .portal-navigation button { white-space: normal; text-align: start; justify-content: flex-start; }
+  .eva-portal-menu .session { order: 2; }
+  .eva-portal-menu .eva-search-results, .eva-portal-menu .eva-account-popover { position: static; width: 100%; }
+}

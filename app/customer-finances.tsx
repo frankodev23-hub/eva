@@ -49,11 +49,6 @@ export function CustomerFinances({ companyId, customerId, compact = false }: { c
     return () => { current = false; };
   }, [companyId, customerId, revision]);
 
-  function refresh() {
-    setErrors({});
-    window.dispatchEvent(new CustomEvent("eva-sync-request", { detail: companyId }));
-  }
-
   const hasBalance = kinds.every((kind) => cached.some((snapshot) => snapshot.kind === kind));
   const balance = hasBalance ? money.format(cached.reduce((total, snapshot) =>
     total + snapshot.documents.reduce((sum, document) => sum + document.cents, 0), 0) / 100) : "—";
@@ -93,9 +88,6 @@ export function CustomerFinances({ companyId, customerId, compact = false }: { c
       {!compact && cached.map((snapshot) => <small key={snapshot.kind}>{labels[snapshot.kind]} · <time dateTime={snapshot.queried_at}>
         {new Date(snapshot.queried_at).toLocaleString("es-US", { timeZone: "America/New_York" })}
       </time></small>)}
-      {authorized && <button type="button" className="secondary" disabled={authorized === undefined} aria-busy={authorized === undefined} onClick={() => void refresh()}>
-        <Icon name="refresh" />{authorized === undefined ? t("Consultando…", "Loading…") : cached.length ? t("Actualizar saldos", "Refresh balances") : t("Consultar saldos", "Fetch balances")}
-      </button>}
     </div>
   </div>;
 }
