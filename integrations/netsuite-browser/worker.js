@@ -258,7 +258,7 @@ chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
     void readGeneralDocuments("1900-01-01", "2099-12-31", undefined, undefined, false).then(respond).catch((error) => respond({ error: error.message }));
     return true;
   }
-  if (path === "/business" && request?.type === "eva-read-general-transactions-2474") {
+  if (["/business", "/employee"].includes(path) && request?.type === "eva-read-general-transactions-2474") {
     const credit = request.kind === "credit" ? true : request.kind === "invoice" ? false : undefined;
     const reference = request.reference;
     if (reference && (credit === undefined || !/^(?:INV|CM)[0-9]{1,18}$/.test(reference))) {
@@ -292,7 +292,7 @@ chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
     return true;
   }
   if (request?.type === "eva-read-cad-customers") {
-    if (path !== "/business") return false;
+    if (!["/business", "/employee"].includes(path)) return false;
     void consultCustomers().then(respond).catch(() =>
       respond({ error: "No se pudo descargar el reporte 2865. Verifica la sesión y el permiso de exportación en NetSuite." }));
     return true;

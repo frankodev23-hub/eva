@@ -820,6 +820,27 @@ test("empresa, invitaciones, roles y revocación con RLS", async () => {
     assert.ok(recheck.some(({ number }) => number === "CM235703"));
     assert.ok(!recheck.some(({ number }) => number === "CM235702"));
     await login(employee);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261203024000_member_netsuite_sync.sql", import.meta.url), "utf8"));
+    const syncCatalog = "select sync_eva_customer_catalog($1,$2::jsonb,false) as result";
+    await login(other);
+    await assert.rejects(query(beginSelected,[company,"invoice",null]), /Sin acceso/);
+    await assert.rejects(query(syncCatalog,[company,"[]"]), /Sin acceso/);
+    await login(employee);
+    await assert.rejects(query(beginArchive,[company,true]), /Sin acceso/);
+    await assert.rejects(query("select import_customers($1,'manual.xlsx','[]'::jsonb,true)",[company]));
+    const [{ result: catalog }] = await query(syncCatalog,[company,JSON.stringify([
+      { internal_id: "989898", fields: { "Name": "Prueba de catálogo sincronizado" } },
+    ])]);
+    assert.equal(catalog.created, 1);
+    const [{ batch: employeeSync }] = await query(beginSelected,[company,"credit","CM235703"]);
+    for (const kind of ["invoice","credit","other"]) {
+      await query(stageArchive,[company,employeeSync.id,kind,employeeSync.from,employeeSync.to,
+        JSON.stringify(kind==="credit" ? [{ ...openCredit, status: "Fully Applied", balance: 0 }] : [])]);
+    }
+    assert.equal(Number((await query(finishArchive,[company,employeeSync.id]))[0].finish_eva_transaction_archive), 1);
+    const employeeCredits = (await query(summarize,[company])).find(({ kind }) => kind === "credits").documents;
+    assert.ok(!employeeCredits.some(({ number }) => number === "CM235703"));
     const stock = JSON.stringify([{ code: "12-0291", display_name: "Producto de prueba", sale_unit: "CASE", pieces: 24 }]);
     assert.equal((await query("select import_credit_products($1,$2::jsonb) as imported", [company, stock]))[0].imported, 1);
     await query("select import_credit_products($1,$2::jsonb)", [company, JSON.stringify([{ code: "12-0291", display_name: "Nombre actualizado" }])]);

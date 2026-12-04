@@ -310,8 +310,8 @@ function Team({ company, session, navigation, syncSlot }: {
   const assignmentLabel = mode === "sales" ? "Sales Rep" : "Customer Location";
   const isAdmin = access === "owner" || access === "admin";
   const master = syncSlot && current?.active && createPortal(<>
-    {company.netsuite_account === "5616726" && <MasterSync revision={syncRevision} companyId={id} token={session.access_token}
-      admin={isAdmin} reload={() => setSyncRevision((version) => version + 1)} />}
+    {company.netsuite_account === "5616726" && <MasterSync companyId={id} token={session.access_token}
+      reload={() => setSyncRevision((version) => version + 1)} />}
     <NotificationBell company={id} onOpen={() => isAdmin ? setPanel("notifications") : setEmployeePanel("notifications")} />
   </>, syncSlot);
   if (access !== "owner" && access !== "admin") {

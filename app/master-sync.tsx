@@ -15,8 +15,8 @@ const options: Option[] = ["invoice", "credit", "other", "catalog"];
 const icons = { invoice: "invoice", credit: "wallet", other: "folder", catalog: "people" } as const;
 
 
-export function MasterSync({ companyId, token, admin, reload }: {
-  companyId: string; token: string; admin: boolean; reload: () => void; revision: number;
+export function MasterSync({ companyId, token, reload }: {
+  companyId: string; token: string; reload: () => void;
 }) {
   const t = usePortalText();
   const [busy, setBusy] = useState(false);
@@ -37,10 +37,6 @@ export function MasterSync({ companyId, token, admin, reload }: {
   }
 
   function openSync() {
-    if (!admin) {
-      refreshViews();
-      return;
-    }
     const panel = dialog.current;
     if (panel && !panel.open) panel.showModal();
     setOpen(true);
@@ -57,7 +53,7 @@ export function MasterSync({ companyId, token, admin, reload }: {
 
   async function sync(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!admin || running.current || !selected.length) return;
+    if (running.current || !selected.length) return;
     const queue = options.filter((option) => selected.includes(option)).map((option) => ({
       option,
       number: option === "invoice" || option === "credit" ? references[option].trim().toUpperCase().replace(/\s+/g, "") : "",
@@ -114,10 +110,10 @@ export function MasterSync({ companyId, token, admin, reload }: {
   }
 
   return <div className="eva-master-sync">
-    <button type="button" className="secondary" onClick={openSync} aria-haspopup={admin ? "dialog" : undefined} aria-expanded={admin ? open : undefined}>
-      <Icon name="refresh" />{admin ? t("Actualizar datos", "Sync data") : t("Recargar datos", "Reload data")}
+    <button type="button" className="secondary" onClick={openSync} aria-haspopup="dialog" aria-expanded={open}>
+      <Icon name="refresh" />{t("Actualizar datos", "Sync data")}
     </button>
-    {admin && <dialog ref={dialog} aria-labelledby={titleId} onClose={() => setOpen(false)} className={styles.panel}>
+    <dialog ref={dialog} aria-labelledby={titleId} onClose={() => setOpen(false)} className={styles.panel}>
       <header className={styles.header}>
         <span className={styles.headerIcon}><Icon name="refresh" /></span>
         <strong id={titleId}>{t("Actualizar datos", "Sync data")}</strong>
@@ -166,6 +162,6 @@ export function MasterSync({ companyId, token, admin, reload }: {
           {warning && <small className={styles.error}>{warning}</small>}
         </div>)}
       </div>}
-    </dialog>}
+    </dialog>
   </div>;
 }
