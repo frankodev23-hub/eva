@@ -6,6 +6,7 @@ import { usePortalText } from "./account-menu";
 import { DashboardMetrics, Loading } from "./dashboard-ui";
 import { Phone, ExternalLink, Store, Pencil } from "lucide-react";
 import styles from "./customer-catalog.module.css";
+import { transactionLink } from "./document-links";
 import { CustomerFinances } from "./customer-finances";
 import { Icon } from "./eva-icon";
 
@@ -13,7 +14,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type R
 import { action, message, supabase } from "./client";
 import { FollowupCalendar, FollowupDialog } from "./followup";
 
-export type Customer = { internal_id: string; fields: Record<string, string | number | boolean | null> };
+export type Customer = { internal_id: string; overdue_count?: number; overdue_cents?: number; oldest_due?: string; fields: Record<string, string | number | boolean | null> };
 type Totals = { created: number; updated: number; unchanged: number };
 type History = { id: string; file_name: string; imported_at: string; created_count: number; updated_count: number; unchanged_count: number };
 const PAGE_SIZE = 25;
@@ -44,6 +45,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
   const [options, setOptions] = useState<FilterOptions>();
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
+  const [overdueDays, setOverdueDays] = useState(0);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [history, setHistory] = useState<History[]>([]);
   const [detail, setDetail] = useState<Customer>();
@@ -55,15 +57,19 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
   const [metrics, setMetrics] = useState<{ customers: number; locations: number; routes: number; withoutSeller: number }>();
 
   const loadCustomers = useCallback(async (signal: AbortSignal) => {
-    const result = await supabase!.rpc("filtered_customer_catalog", {
+    setError("");
+    const result = await (mode === "sales" ? supabase!.rpc("seller_customer_catalog", {
+      target_company: id, query_text: search, page_number: page, filter_route: filters.route,
+      filter_terms: filters.terms, overdue_days: overdueDays,
+    }) : supabase!.rpc("filtered_customer_catalog", {
       target_company: id, query_text: search, page_number: page, shared_catalog: shared,
       filter_location: filters.location, filter_route: filters.route, filter_seller: filters.seller, filter_terms: filters.terms,
-    }).abortSignal(signal);
+    })).abortSignal(signal);
     if (signal.aborted) return;
     if (result.error) throw new Error(result.error.message);
     setCustomers(result.data);
     setLoaded(true);
-  }, [id, search, page, shared, filters]);
+  }, [id, search, page, shared, filters, mode, overdueDays]);
 
   const loadHistory = useCallback(async () => {
     const result = await supabase!.from("customer_imports")
@@ -74,13 +80,14 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
   }, [id]);
 
   useEffect(() => {
+    if (view === "agenda") return;
     const controller = new AbortController();
     setPaging(true);
     void loadCustomers(controller.signal).catch((reason) => {
       if (!controller.signal.aborted) setError(message(reason));
     }).finally(() => { if (!controller.signal.aborted) setPaging(false); });
     return () => controller.abort();
-  }, [loadCustomers, catalogRevision]);
+  }, [loadCustomers, catalogRevision, view]);
 
   useEffect(() => {
     if (mode === "business") void loadHistory().catch((reason) => setError(message(reason)));
@@ -143,9 +150,9 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
   {view !== "agenda" && <div className="customer-dashboard-main">
   <DashboardMetrics items={[
     { label: "Clientes", icon: "people", value: metrics?.customers.toLocaleString("es") ?? "—" },
-    { label: "Locaciones", icon: "mapPin", value: metrics?.locations.toLocaleString("es") ?? "—" },
+    ...(mode !== "sales" ? [{ label: "Locaciones", icon: "mapPin" as const, value: metrics?.locations.toLocaleString("es") ?? "—" }] : []),
     { label: "Rutas", icon: "route", value: metrics?.routes.toLocaleString("es") ?? "—" },
-    { label: "Sin vendedor", icon: "sales", value: metrics?.withoutSeller.toLocaleString("es") ?? "—" },
+    ...(mode !== "sales" ? [{ label: "Sin vendedor", icon: "sales" as const, value: metrics?.withoutSeller.toLocaleString("es") ?? "—" }] : []),
   ]} />
   <section className="card" aria-labelledby="customer-heading">
     <div className="row followup-heading"><h2 id="customer-heading">{mode === "business" ? t("Catálogo de clientes", "Customer catalog") : shared ? t("Clientes de la empresa", "Company customers") : mode === "sales" ? t("Mis clientes", "My customers") : t("Clientes de mi ubicación", "Customers in my location")}</h2>
@@ -156,16 +163,16 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
     <form className="row catalog-block catalog-toolbar" onSubmit={(event) => {
       event.preventDefault(); setDetail(undefined); setSearch(query.trim()); setPage(0);
     }}>
-      {(mode === "sales" || mode === "employee") && <label>Alcance<select value={shared ? "company" : "assigned"} onChange={(event) => {
+      {mode === "employee" && <label>Alcance<select value={shared ? "company" : "assigned"} onChange={(event) => {
         setShared(event.target.value === "company"); setFilters(emptyFilters); setPage(0); setCustomers([]);
-      }}><option value="assigned">{mode === "sales" ? t("Mis clientes", "My customers") : "Mi ubicación"}</option>
+      }}><option value="assigned">Mi ubicación</option>
         <option value="company">Toda la empresa</option></select></label>}
       <label>Buscar<input type="search" value={query} maxLength={120} onChange={(event) => setQuery(event.target.value)}
         placeholder="Nombre, ruta o teléfono" /></label>
       <button className="secondary" disabled={busy} aria-label="Buscar cliente" title="Buscar cliente"><Icon name="search" /></button>
     </form>
     <div className={styles.filters}>
-      {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).map((key) => <label key={key}>{(key === "location" ? t("Locación", "Location") : key === "route" ? t("Ruta", "Route") : key === "seller" ? t("Vendedor", "Sales rep") : t("Términos de pago", "Payment terms"))}
+      {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).filter((key) => mode !== "sales" || key === "route" || key === "terms").map((key) => <label key={key}>{(key === "location" ? t("Locación", "Location") : key === "route" ? t("Ruta", "Route") : key === "seller" ? t("Vendedor", "Sales rep") : t("Términos de pago", "Payment terms"))}
         <select value={filters[key]} disabled={!options} onChange={(event) => {
           setFilters({ ...filters, [key]: event.target.value }); setPage(0);
         }}>
@@ -173,20 +180,28 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
           {[...new Set([...(options?.[key] ?? []), ...(filters[key] ? [filters[key]] : [])])].map((value) => <option key={value}>{value}</option>)}
         </select>
       </label>)}
-      {(search || query || Object.values(filters).some(Boolean)) && <button type="button" className="secondary" onClick={() => {
-        setQuery(""); setSearch(""); setFilters(emptyFilters); setPage(0);
+      {mode === "sales" && <label>Facturas vencidas<select value={overdueDays} onChange={(event) => {
+        setOverdueDays(Number(event.target.value)); setPage(0);
+      }}>{[[0,"Todos los clientes"],[1,"Con saldo vencido"],[8,"Más de 7 días"],[31,"Más de 30 días"],[61,"Más de 60 días"],[91,"Más de 90 días"]].map(([value,label]) =>
+        <option key={value} value={value}>{label}</option>)}</select></label>}
+      {(search || query || overdueDays > 0 || Object.values(filters).some(Boolean)) && <button type="button" className="secondary" onClick={() => {
+        setQuery(""); setSearch(""); setFilters(emptyFilters); setOverdueDays(0); setPage(0);
       }}><Icon name="close" /> Limpiar filtros</button>}
     </div>
     {paging && <Loading>Cargando clientes…</Loading>}
     <div className="table-scroll" aria-busy={paging}>
       <table>
-        <thead><tr><th>Cliente</th><th>Ruta</th><th>Locación</th><th>Teléfono</th><th>Términos</th>{mode === "business" && <th>Sales Rep</th>}<th>Acciones</th>{mode !== "business" && <th>Seguimiento</th>}</tr></thead>
+        <thead><tr><th>Cliente</th><th>Ruta</th>{mode !== "sales" && <th>Locación</th>}<th>Teléfono</th><th>Términos</th>{mode === "sales" && <th>Saldo vencido</th>}{mode === "business" && <th>Sales Rep</th>}<th>Acciones</th>{mode !== "business" && <th>Seguimiento</th>}</tr></thead>
         <tbody key={customers.map(({ internal_id }) => internal_id).join(",")} className="eva-page-enter">{customers.slice(0, PAGE_SIZE).map((customer) => <tr key={customer.internal_id}>
           <td>{customerName(customer)}</td>
           <td>{fieldValue(customer, "CAD Territory")}</td>
-          <td>{fieldValue(customer, "Customer Location")}</td>
+          {mode !== "sales" && <td>{fieldValue(customer, "Customer Location")}</td>}
           <td>{fieldValue(customer, "Phone")}</td>
           <td>{fieldValue(customer, "Terms")}</td>
+          {mode === "sales" && <td>{customer.overdue_count ? <>
+            {new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(Number(customer.overdue_cents) / 100)}
+            <br /><small>{customer.overdue_count} · Desde {customer.oldest_due}</small>
+          </> : "—"}</td>}
           {mode === "business" && <td>{fieldValue(customer, "Sales Rep")}</td>}
           <td><button className="link icon-button" aria-label="Ver ficha" title="Ver ficha" onClick={() => setDetail(customer)}><Icon name="view" /></button> {netSuiteLink(customer)}</td>
           {mode !== "business" && <td><button className="secondary" onClick={() => setFollowup({
@@ -202,7 +217,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
       <span>Página {page + 1}</span>
       <button className="secondary" disabled={customers.length <= PAGE_SIZE || busy || paging} onClick={() => setPage(page + 1)}><Icon name="right" />Siguiente</button>
     </div>}
-    {detail && <CustomerDialog key={detail.internal_id} customer={detail} companyId={id} account={savedAccount} onClose={() => setDetail(undefined)} />}
+    {detail && <CustomerDialog key={detail.internal_id} customer={detail} companyId={id} account={savedAccount} showHistory={mode === "sales"} onClose={() => setDetail(undefined)} />}
     {mode === "business" && <div className="catalog-settings catalog-block">
       <form className="stack" onSubmit={saveAccount}>
         <label>ID de cuenta de NetSuite
@@ -250,8 +265,8 @@ export function customerRecordLink(account: string | null, id: string) {
     ? `https://${account}.app.netsuite.com/app/common/entity/custjob.nl?id=${encodeURIComponent(id)}` : undefined;
 }
 
-export function CustomerDialog({ customer, companyId, account, onClose }: {
-  customer: Customer; companyId: string; account: string | null; onClose: () => void;
+export function CustomerDialog({ customer, companyId, account, onClose, readOnly = false, showHistory = false }: {
+  customer: Customer; companyId: string; account: string | null; onClose: () => void; readOnly?: boolean; showHistory?: boolean;
 }) {
   const t = usePortalText();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -303,8 +318,9 @@ export function CustomerDialog({ customer, companyId, account, onClose }: {
       </div></div>}
       {account === "5616726" && <CustomerFinances key={customer.internal_id} companyId={companyId} customerId={customer.internal_id} />}
     </div>
-    <CustomerEvaDetails companyId={companyId} customerId={customer.internal_id} />
-    {account === "5616726" && <CustomerProductSales companyId={companyId} customerId={customer.internal_id} />}
+    {!readOnly && <CustomerEvaDetails companyId={companyId} customerId={customer.internal_id} />}
+    {account === "5616726" && showHistory && <CustomerDocumentHistory companyId={companyId} customerId={customer.internal_id} />}
+    {account === "5616726" && !readOnly && <CustomerProductSales companyId={companyId} customerId={customer.internal_id} />}
     <dl className={styles.details}>{info.filter(({ value }) => typeof value !== "string" || (value !== "—" && value.trim())).map((field) => { const { label, icon, value } = field; return <div key={label} className={"wide" in field ? styles.fullWidth : undefined}>
       <dt>{icon ? <Icon name={icon} /> : <Phone size={16} aria-hidden="true" />}{label}</dt><dd>{value}</dd>
     </div>; })}</dl>
@@ -312,6 +328,49 @@ export function CustomerDialog({ customer, companyId, account, onClose }: {
       <h3><Icon name="message" />Comentarios</h3><p>{comments}</p>
     </section>}
   </dialog>;
+}
+
+function CustomerDocumentHistory({ companyId, customerId }: { companyId: string; customerId: string }) {
+  type Document = { id: string; document: { number: string; date: string; status?: string; amount?: number } };
+  const [open, setOpen] = useState(false);
+  const [kind, setKind] = useState<"invoice" | "credit">("invoice");
+  const [page, setPage] = useState(0);
+  const [result, setResult] = useState<{ key: string; rows: Document[]; error?: string }>();
+  const key = `${kind}:${page}`;
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    void supabase!.rpc("read_eva_customer_documents", {
+      target_company: companyId, target_customer: customerId, document_kind: kind, page_number: page,
+    }).abortSignal(controller.signal).then(({ data, error }) => {
+      if (!controller.signal.aborted) setResult({ key, rows: data ?? [], error: error?.message });
+    });
+    return () => controller.abort();
+  }, [companyId, customerId, kind, key, open, page]);
+  const current = result?.key === key ? result : undefined;
+  const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+  return <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary>Historial de facturas y créditos</summary>
+    <div className="row">
+      <button type="button" className="secondary" aria-pressed={kind === "invoice"} onClick={() => { setKind("invoice"); setPage(0); }}>Facturas</button>
+      <button type="button" className="secondary" aria-pressed={kind === "credit"} onClick={() => { setKind("credit"); setPage(0); }}>Créditos</button>
+    </div>
+    {!current ? <Loading>Cargando documentos…</Loading> : current.error ? <p role="alert">{current.error}</p>
+      : !current.rows.length ? <p>Sin documentos guardados en EVA.</p> : <div className="table-scroll">
+        <table><thead><tr><th>Documento</th><th>Fecha</th><th>Estado</th><th>Importe</th></tr></thead>
+          <tbody>{current.rows.slice(0, PAGE_SIZE).map(({ id, document }) => <tr key={id}>
+            <td><a href={transactionLink(document.number, id)} target="_blank" rel="noreferrer">{document.number}</a></td>
+            <td>{document.date}</td><td>{document.status || "—"}</td>
+            <td>{document.amount == null ? "—" : money.format(document.amount / 100)}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>}
+    {(page > 0 || (current?.rows.length ?? 0) > PAGE_SIZE) && <div className="row">
+      <button type="button" className="secondary" disabled={!page} onClick={() => setPage(page - 1)}>Anterior</button>
+      <span>Página {page + 1}</span>
+      <button type="button" className="secondary" disabled={(current?.rows.length ?? 0) <= PAGE_SIZE} onClick={() => setPage(page + 1)}>Siguiente</button>
+    </div>}
+  </details>;
 }
 
 function CustomerEvaDetails({ companyId, customerId }: { companyId: string; customerId: string }) {

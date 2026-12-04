@@ -14,7 +14,7 @@ import { invoiceQuery } from "./invoice-number";
 import { requestNetSuite } from "./netsuite-bridge";
 
 type Match = { label: string; detail?: string; href?: string; customer?: Customer };
-export function GlobalSearch({ company }: { company: { id: string; netsuite_account: string | null } }) {
+export function GlobalSearch({ company, sellerOnly = false }: { company: { id: string; netsuite_account: string | null }; sellerOnly?: boolean }) {
   const t = usePortalText();
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<Match[]>();
@@ -31,7 +31,16 @@ export function GlobalSearch({ company }: { company: { id: string; netsuite_acco
     try {
       const account = company.netsuite_account;
       const number = invoiceQuery(term);
-      if (account === "5616726" && number) {
+      if (sellerOnly && number) {
+        const result = await supabase!.rpc("read_eva_transaction_archive", {
+          target_company: company.id, document_kind: number.startsWith("CM") ? "credit" : "invoice", search_term: number,
+        });
+        if (result.error) throw new Error(result.error.message);
+        const records = result.data as { id: string; document: { number: string; customer: string } }[];
+        setMatches(records.filter(({ document }) => document.number.toUpperCase() === number).map(({ id, document }) => ({
+          label: document.number, detail: document.customer, href: transactionLink(document.number,id),
+        })));
+      } else if (account === "5616726" && number) {
         const fallback = { label: number, detail: "Buscar número exacto en NetSuite", href: transactionLink(number) };
         setMatches([fallback]);
         if (!number.startsWith("CM")) {
@@ -53,7 +62,10 @@ export function GlobalSearch({ company }: { company: { id: string; netsuite_acco
           })) : [fallback]);
         } catch { /* The exact search link remains usable without the extension. */ }
       } else {
-        const result = await supabase!.rpc("search_customers", { target_company: company.id, query_text: term, page_number: 0 });
+        const result = await (sellerOnly ? supabase!.rpc("filtered_customer_catalog", {
+          target_company: company.id, query_text: term, page_number: 0, shared_catalog: false,
+          filter_location: null, filter_route: null, filter_seller: null, filter_terms: null,
+        }) : supabase!.rpc("search_customers", { target_company: company.id, query_text: term, page_number: 0 }));
         if (result.error) throw new Error(result.error.message);
         setMatches((result.data as Customer[]).slice(0, 10).map((row) => ({
           label: customerName(row), detail: String(row.fields["Customer Location"] ?? ""),

@@ -8,6 +8,7 @@ import { DashboardMetrics, Loading } from "./dashboard-ui";
 import { transactionLink } from "./document-links";
 import { Icon } from "./eva-icon";
 import { type SalesInvoice as Invoice } from "./netsuite-sync";
+import { SellerDeliveries } from "./driver-workspace";
 import { SalesVisitBoard } from "./sales-visit-board";
 
 type Month = { month: string; updated_at: string; invoices: Invoice[] };
@@ -16,10 +17,11 @@ const today = () => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZ
 const monthLabel = new Intl.DateTimeFormat("es", { month: "short", year: "numeric", timeZone: "UTC" });
 const pageSize = 25;
 
-export function SalesDashboard({ companyId, cad, revision = 0 }: { companyId: string; cad: boolean; revision?: number }) {
+export function SalesDashboard({ companyId, cad, revision = 0, personal = false, account = null, canEditVisits = true }: { companyId: string; cad: boolean; revision?: number; personal?: boolean; account?: string | null; canEditVisits?: boolean }) {
   const t = usePortalText();
   const [period, setPeriod] = useState(() => today().slice(0, 7));
   const [viewEnd, setViewEnd] = useState(period);
+  const [range, setRange] = useState("month");
   const [cache, setCache] = useState<Month[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -28,11 +30,14 @@ export function SalesDashboard({ companyId, cad, revision = 0 }: { companyId: st
   const [location, setLocation] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
-  const firstMonth = period + "-01";
+  const businessDay = today();
+  const rolling = new Date(businessDay + "T00:00:00Z");
+  rolling.setUTCDate(rolling.getUTCDate() - (range === "week" ? 6 : 29));
+  const firstMonth = range === "custom" ? period + "-01" : range === "month" ? businessDay.slice(0,7) + "-01" : rolling.toISOString().slice(0,10);
   const [year, month] = viewEnd.split("-").map(Number);
   const endOfMonth = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
-  const lastDate = endOfMonth > today() ? today() : endOfMonth;
-  const selectedMonths = cache.filter(({ month }) => month >= firstMonth && month <= lastDate);
+  const lastDate = range !== "custom" || endOfMonth > businessDay ? businessDay : endOfMonth;
+  const selectedMonths = cache.filter(({ month }) => month.slice(0,7) >= firstMonth.slice(0,7) && month <= lastDate);
 
 
   useEffect(() => {
@@ -48,7 +53,7 @@ export function SalesDashboard({ companyId, cad, revision = 0 }: { companyId: st
     return () => { active = false; };
   }, [companyId, firstMonth, lastDate, cad, revision]);
 
-  const invoices = selectedMonths.flatMap(({ invoices }) => invoices).sort((a, b) => b.date.localeCompare(a.date) || a.number.localeCompare(b.number));
+  const invoices = selectedMonths.flatMap(({ invoices }) => invoices).filter(({ date }) => date >= firstMonth && date <= lastDate).sort((a, b) => b.date.localeCompare(a.date) || a.number.localeCompare(b.number));
   const options = (field: "seller" | "location") => [...new Set(invoices.map((row) => row[field]).filter(Boolean))].sort();
   const visible = invoices.filter((row) => (!seller || row.seller === seller) && (!location || row.location === location) &&
     `${row.customer} ${row.number}`.toLowerCase().includes(query.trim().toLowerCase()));
@@ -62,12 +67,14 @@ export function SalesDashboard({ companyId, cad, revision = 0 }: { companyId: st
   const currentPage = Math.max(0, Math.min(page, Math.ceil(visible.length / pageSize) - 1));
 
   return <section className="eva-dashboard">
-    <div className="eva-dashboard-heading"><h1>{t("Ventas", "Sales")}</h1></div>
+    <div className="eva-dashboard-heading"><h1>{personal ? t("Mis ventas", "My sales") : t("Ventas General", "Company sales")}</h1></div>
+    {tab === "sales" && <div className="row"><label>{t("Buscar cliente o factura", "Find a customer or invoice")}<input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} /></label></div>}
+    {personal && tab === "sales" && <SellerDeliveries companyId={companyId} />}
     {cad && <nav className="row" aria-label="Ventas">
       <button className="secondary" aria-pressed={tab === "sales"} onClick={() => setTab("sales")}><Icon name="sales" />{t("Facturación", "Invoicing")}</button>
-      <button className="secondary" aria-pressed={tab === "visits"} onClick={() => setTab("visits")}><Icon name="route" />{t("Visitas", "Visits")}</button>
+      <button className="secondary" aria-pressed={tab === "visits"} onClick={() => setTab("visits")}><Icon name="route" />{personal ? t("Mi rutero", "My route planner") : t("Visitas", "Visits")}</button>
     </nav>}
-    {tab === "visits" ? <SalesVisitBoard companyId={companyId} canEdit showSummary /> : <>
+    {tab === "visits" ? <SalesVisitBoard companyId={companyId} account={account} canEdit={canEditVisits} personal={personal} showSummary /> : <>
       {loading && <Loading>Recuperando ventas guardadas…</Loading>}
       {error && <p role="alert">{error}</p>}
       {!loading && !selectedMonths.length && <p className="muted" role="status">{t("Mes sin sincronizar.", "Month not synced.")}</p>}
@@ -78,21 +85,24 @@ export function SalesDashboard({ companyId, cad, revision = 0 }: { companyId: st
         { label: "Factura promedio", icon: "wallet", value: visible.length ? money.format(total / visible.length / 100) : "—" },
       ]} />
       <div className="row">
-        <fieldset className="row"><legend>{t("Rango de resultados", "Results range")}</legend>
+        <label>Período<select value={range} onChange={(event) => { setRange(event.target.value); setPage(0); }}>
+          <option value="month">Este mes</option><option value="week">Últimos 7 días</option>
+          <option value="rolling">Últimos 30 días</option><option value="custom">Elegir meses</option>
+        </select></label>
+        {range === "custom" && <fieldset className="row"><legend>{t("Rango de resultados", "Results range")}</legend>
           <div className="row"><small>{t("Desde", "From")}</small><DashboardPeriod value={period} onChange={(value) => {
             setPeriod(value); if (value > viewEnd) setViewEnd(value); setPage(0); setSeller(""); setLocation("");
           }} /></div>
           <div className="row"><small>{t("Hasta", "To")}</small><DashboardPeriod value={viewEnd} onChange={(value) => {
             setViewEnd(value); if (value < period) setPeriod(value); setPage(0); setSeller(""); setLocation("");
           }} /></div>
-        </fieldset>
-        <label>{t("Vendedor", "Sales rep")}<select value={seller} onChange={(event) => { setSeller(event.target.value); setPage(0); }}>
+        </fieldset>}
+        {!personal && <label>{t("Vendedor", "Sales rep")}<select value={seller} onChange={(event) => { setSeller(event.target.value); setPage(0); }}>
           <option value="">{t("Todos", "All")}</option>{options("seller").map((name) => <option key={name}>{name}</option>)}
-        </select></label>
-        <label>{t("Locación", "Location")}<select value={location} onChange={(event) => { setLocation(event.target.value); setPage(0); }}>
+        </select></label>}
+        {!personal && <label>{t("Locación", "Location")}<select value={location} onChange={(event) => { setLocation(event.target.value); setPage(0); }}>
           <option value="">{t("Todas", "All")}</option>{options("location").map((name) => <option key={name}>{name}</option>)}
-        </select></label>
-        <label>{t("Buscar cliente o factura", "Find a customer or invoice")}<input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} /></label>
+        </select></label>}
       </div>
       {selectedMonths.length > 0 && <section className="card eva-dashboard-chart"><h2>{t("Facturación por mes", "Monthly invoicing")}</h2>
         {[...monthTotals].sort(([a], [b]) => a.localeCompare(b)).map(([month, value]) => <div className="eva-chart-row" key={month}>
@@ -103,18 +113,18 @@ export function SalesDashboard({ companyId, cad, revision = 0 }: { companyId: st
       <section className="card"><h2>{t("Facturas", "Invoices")}</h2>
         {visible.length ? <>
           <div className="table-scroll"><table>
-            <thead><tr><th>{t("Factura", "Invoice")}</th><th>{t("Fecha", "Date")}</th><th>{t("Cliente", "Customer")}</th><th>{t("Vendedor", "Sales rep")}</th><th>{t("Locación", "Location")}</th><th>Importe</th></tr></thead>
+            <thead><tr><th>{t("Factura", "Invoice")}</th><th>{t("Fecha", "Date")}</th><th>{t("Cliente", "Customer")}</th>{!personal && <><th>{t("Vendedor", "Sales rep")}</th><th>{t("Locación", "Location")}</th></>}<th>Importe</th></tr></thead>
             <tbody key={currentPage} className="eva-page-enter">{visible.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map((row) =>
               <tr key={JSON.stringify([row.number, row.date, row.customer])}>
                 <td><a href={transactionLink(row.number, row.id)} target="_blank" rel="noreferrer">{row.number}</a></td>
-                <td>{row.date}</td><td>{row.customer}</td><td>{row.seller || "—"}</td><td>{row.location || "—"}</td><td>{money.format(row.amount / 100)}</td>
+                <td>{row.date}</td><td>{row.customer}</td>{!personal && <><td>{row.seller || "—"}</td><td>{row.location || "—"}</td></>}<td>{money.format(row.amount / 100)}</td>
               </tr>)}</tbody>
           </table></div>
           <div className="row"><button className="secondary" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}><Icon name="left" />{t("Anterior", "Previous")}</button>
             <span>Página {currentPage + 1}</span>
             <button className="secondary" disabled={(currentPage + 1) * pageSize >= visible.length} onClick={() => setPage(currentPage + 1)}>{t("Siguiente", "Next")}<Icon name="right" /></button>
           </div>
-        </> : !loading && <p>{selectedMonths.length ? "Sin facturas para estos filtros." : "Actualiza el período para guardar las facturas en EVA."}</p>}
+        </> : !loading && <p>{selectedMonths.length ? "Sin facturas para estos filtros." : "No hay facturas guardadas en EVA para este período."}</p>}
       </section>
     </>}
   </section>;

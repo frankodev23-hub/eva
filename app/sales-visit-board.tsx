@@ -3,6 +3,7 @@
 import { usePortalText } from "./account-menu";
 import { useEffect, useState, type FormEvent } from "react";
 import { message, supabase } from "./client";
+import { CustomerDialog, type Customer } from "./customer-catalog";
 import { Loading } from "./dashboard-ui";
 import { Icon } from "./eva-icon";
 import styles from "./sales-visit-board.module.css";
@@ -24,7 +25,7 @@ function monday(day: string) {
   return offsetDate(day, -((new Date(day + "T00:00:00Z").getUTCDay() + 6) % 7));
 }
 
-export function SalesVisitBoard({ companyId, canEdit, showSummary = false }: { companyId: string; canEdit: boolean; showSummary?: boolean }) {
+export function SalesVisitBoard({ companyId, canEdit, showSummary = false, personal = false, account = null }: { companyId: string; canEdit: boolean; showSummary?: boolean; personal?: boolean; account?: string | null }) {
   const t = usePortalText();
   const [anchor, setAnchor] = useState(dateInNY);
   const [period, setPeriod] = useState<"day" | "week" | "month">("week");
@@ -46,6 +47,8 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false }: { c
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [customer, setCustomer] = useState<Customer>();
+  const [dragged, setDragged] = useState<Visit>();
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
@@ -58,7 +61,7 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false }: { c
       for (let offset = 0; active; offset += pageSize) {
         const result = await supabase!.from("sales_route_visits").select("*").eq("company_id", companyId)
           .gte("visit_date", start).lte("visit_date", end)
-          .order("visit_date").order("seller").order("customer_name").order("id")
+          .order("visit_date").order("seller").order("visit_order").order("customer_name").order("id")
           .range(offset, offset + pageSize - 1);
         if (!active) return;
         if (result.error) { setError(result.error.message); setLoading(false); return; }
@@ -97,6 +100,32 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false }: { c
     finally { setBusy(false); }
   }
 
+  async function openCustomer(id: string) {
+    setError("");
+    const result = await supabase!.from("customers").select("internal_id,fields")
+      .eq("company_id", companyId).eq("internal_id", id).maybeSingle();
+    if (result.error || !result.data) setError(result.error?.message || "El cliente ya no está disponible en tu cartera.");
+    else setCustomer(result.data as Customer);
+  }
+
+  async function moveVisit(visit: Visit, target: Visit) {
+    if (!personal || busy || visit.id === target.id || visit.visit_date !== target.visit_date) return;
+    const ids = visits.filter(({ visit_date }) => visit_date === visit.visit_date).map(({ id }) => id);
+    const index = ids.indexOf(target.id);
+    ids.splice(ids.indexOf(visit.id), 1);
+    ids.splice(index, 0, visit.id);
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const { error } = await supabase!.rpc("reorder_sales_visits", {
+        target_company: companyId, target_day: visit.visit_date, ordered_ids: ids,
+      });
+      if (error) throw new Error(error.message);
+      setRevision((value) => value + 1);
+      setNotice("Orden de visitas guardado.");
+    } catch (reason) { setError(message(reason)); }
+    finally { setBusy(false); }
+  }
+
   const sellers = [...new Set(visits.map((visit) => visit.seller))].sort();
   const visible = visits.filter((visit) => (!seller || visit.seller === seller) && (!onlyFollowups || visit.needs_followup));
   const rangeLabel = [start, ...(start === end ? [] : [end])].map((day) => dateFormat.format(new Date(day + "T00:00Z"))).join(" – ");
@@ -104,7 +133,7 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false }: { c
 
   return <section className={styles.board} aria-label="Rutas y visitas">
     <div className={styles.toolbar}>
-      <h2>{showSummary ? "Ventas · actividad de campo" : "Rutas y visitas"}</h2>
+      <h2>{personal ? "Mi rutero" : showSummary ? "Ventas · actividad de campo" : "Rutas y visitas"}</h2>
       <label>Vista<select value={period} onChange={(event) => {
         setPeriod(event.target.value as typeof period); setPicked(undefined); setEditing(undefined);
       }}><option value="day">Día</option><option value="week">Semana</option><option value="month">Mes</option></select></label>
@@ -112,9 +141,9 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false }: { c
       <strong>{rangeLabel}</strong>
       <button type="button" className="secondary" aria-label="Período siguiente" onClick={() => shift(1)}><Icon name="right" /></button>
       <button type="button" className="secondary" onClick={() => { setAnchor(dateInNY()); setPicked(undefined); setEditing(undefined); }}>Hoy</button>
-      <label>{t("Vendedor", "Sales rep")}<select value={seller} onChange={(event) => setSeller(event.target.value)}>
+      {!personal && <label>{t("Vendedor", "Sales rep")}<select value={seller} onChange={(event) => setSeller(event.target.value)}>
         <option value="">{t("Todos", "All")}</option>{sellers.map((name) => <option key={name}>{name}</option>)}
-      </select></label>
+      </select></label>}
       <label className={styles.check}><input type="checkbox" checked={onlyFollowups} onChange={(event) => setOnlyFollowups(event.target.checked)} /> Por atender</label>
     </div>
     {showSummary && <div className={styles.summary}>
@@ -124,7 +153,7 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false }: { c
         visible.reduce((total, visit) => total + Number(visit.amount ?? 0), 0))}</strong></div>
     </div>}
     {canEdit && <form className={styles.toolbar} onSubmit={find}>
-      <label>Buscar cliente o ruta<input type="search" required minLength={2} maxLength={100} value={query}
+      <label>Buscar cliente o ruta<input id="route-customer-search" type="search" required minLength={2} maxLength={100} value={query}
         onChange={(event) => { setQuery(event.target.value); setChoices([]); }} /></label>
       <button disabled={busy} aria-busy={busy}><Icon name={busy ? "refresh" : "search"} />{t("Buscar", "Search")}</button>
     </form>}
@@ -154,7 +183,32 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false }: { c
         return <section className={styles.day} key={day}>
           <h3><Icon name="calendar" /> {dateFormat.format(new Date(day + "T00:00Z"))}</h3>
           {!todayVisits.length && <small>Sin visitas</small>}
-          {todayVisits.map((visit) => <article className={styles.visit} key={visit.id}>
+          {canEdit && <button type="button" className="secondary" onClick={() => {
+            setAnchor(day); setPicked(undefined); setEditing(undefined);
+            document.getElementById("route-customer-search")?.focus();
+          }}><Icon name="plus" /> Agregar cliente</button>}
+          {todayVisits.map((visit, index) => <article className={styles.visit} key={visit.id}
+            onDragOver={(event) => { if (dragged?.visit_date === day) event.preventDefault(); }}
+            onDrop={(event) => {
+              event.preventDefault();
+              if (dragged) void moveVisit(dragged, visit);
+              setDragged(undefined);
+            }}>
+            {personal && <div className={styles.visitActions}>
+              <span draggable={!busy && !onlyFollowups} className={styles.dragHandle} aria-hidden="true"
+                onDragStart={(event) => {
+                  event.dataTransfer.setData("text/plain", visit.id);
+                  event.dataTransfer.effectAllowed = "move";
+                  setDragged(visit);
+                }} onDragEnd={() => setDragged(undefined)}><Icon name="menu" /> {index + 1}</span>
+              <button type="button" className="secondary" disabled={busy || !index || onlyFollowups}
+                aria-label="Subir visita" onClick={() => void moveVisit(visit, todayVisits[index - 1])}>↑</button>
+              <button type="button" className="secondary" disabled={busy || index === todayVisits.length - 1 || onlyFollowups}
+                aria-label="Bajar visita" onClick={() => void moveVisit(visit, todayVisits[index + 1])}>↓</button>
+              <button type="button" className="secondary" onClick={() => void openCustomer(visit.customer_id)}>
+                <Icon name="view" /> Ficha
+              </button>
+            </div>}
             <strong>{visit.route} · {visit.seller}</strong><span>{visit.customer_name}</span>
             <small>{outcomes[visit.outcome as keyof typeof outcomes]} · {payments[visit.payment as keyof typeof payments]}
               {visit.amount != null ? ` · $${Number(visit.amount).toFixed(2)}` : ""}</small>
@@ -165,6 +219,7 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false }: { c
         </section>;
       })}
     </div>}
+    {customer && <CustomerDialog customer={customer} companyId={companyId} account={account} showHistory={personal} onClose={() => setCustomer(undefined)} />}
     {editing && canEdit && <VisitEditor key={editing.id} visit={editing} busy={busy} cancel={() => setEditing(undefined)} save={save} />}
   </section>;
 }
