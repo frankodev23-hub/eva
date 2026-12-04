@@ -14,3 +14,23 @@ export function routeZoneKey(address: string | null): string | null {
   const numbered = street.match(/^(\d+)\s+(.+)$/);
   return [state, parts[3], city, numbered?.[2] ?? street, numbered?.[1] ?? ""].join(" | ");
 }
+
+export function compareRouteZones(
+  left: string, right: string, leftLocation: string, rightLocation: string,
+  location: string, zip: string, descending: boolean, collator = new Intl.Collator("es", { numeric: true }),
+) {
+  const direction = descending ? -1 : 1;
+  if (location) {
+    const preferred = Number(rightLocation === location) - Number(leftLocation === location);
+    if (preferred) return preferred;
+  }
+  const [leftState, leftZip] = left.split(" | ");
+  const [rightState, rightZip] = right.split(" | ");
+  const stateOrder = collator.compare(leftState, rightState);
+  if (stateOrder) return direction * stateOrder;
+  if (/^\d{5}$/.test(zip)) {
+    const postalOrder = Math.abs(Number(leftZip) - Number(zip)) - Math.abs(Number(rightZip) - Number(zip));
+    if (postalOrder) return direction * postalOrder;
+  }
+  return direction * collator.compare(left, right);
+}

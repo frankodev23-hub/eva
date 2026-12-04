@@ -1,5 +1,5 @@
 // All helpers are inside this function so chrome.scripting can serialize it as-is.
-export async function readInvoices(searchUrl, renderOnly = false, diagnostic = false) {
+export async function readInvoices(searchUrl, renderOnly = false, diagnostic = false, renderedPage) {
   const origin = "https://5616726.app.netsuite.com";
   const searchPath = "/app/common/search/searchresults.nl";
   const current = new URL(location.href);
@@ -22,10 +22,14 @@ export async function readInvoices(searchUrl, renderOnly = false, diagnostic = f
   const withDiagnostics = (result) => diagnostic ? { ...result, diagnostics: events } : result;
   const labels = {
     date: ["date", "fecha", "transaction date"],
+    createdDate: ["date created", "created date", "fecha de creacion"],
+    dueDate: ["due date", "fecha de vencimiento", "vencimiento"],
     document: ["document number", "invoice number", "numero de documento", "numero de factura"],
     customer: ["name", "customer", "entity", "nombre", "cliente"],
     status: ["status", "invoice status", "estado"],
-    amount: ["amount", "importe", "monto"],
+    amount: ["amount", "total amount", "importe", "monto"],
+    seller: ["sales rep", "sales representative", "vendedor"],
+    location: ["location", "customer location", "locacion"],
     remaining: ["amount remaining", "amount due", "balance remaining", "importe pendiente", "saldo pendiente"],
     type: ["type", "tipo"],
     comments: ["memo", "memo main", "memo main line", "memo mainline", "transaction memo", "comments", "comment", "comentarios", "nota"],
@@ -69,6 +73,9 @@ export async function readInvoices(searchUrl, renderOnly = false, diagnostic = f
     const columnHasText = (cell) => Boolean(text(cell));
     const creditSearch = request.searchParams.get("Transaction_TYPE") === "CustCred";
     const requestedNumber = request.searchParams.get("Transaction_NUMBERTEXT")?.replace(/^(INV|CM)/i, "");
+    const totals = new Set(Array.from((doc.body?.textContent || "").matchAll(/(?<![a-z])TOTAL\s*:\s*(\d[\d,]*)(?![\d,.])/gi),
+      (match) => Number(match[1].replaceAll(",", ""))));
+    const expectedTotal = totals.size === 1 ? [...totals][0] : undefined;
     const tables = doc.querySelectorAll("table");
     const filter = doc.querySelector?.('[name="Transaction_NUMBERTEXT"], [id="Transaction_NUMBERTEXT"]');
     report({ phase: "html", tables: tables.length, documentFilterPresent: Boolean(filter),
@@ -126,20 +133,29 @@ export async function readInvoices(searchUrl, renderOnly = false, diagnostic = f
             }).filter(Boolean)));
           const internalId = text(cells[columns.internalId]);
           if (/^[1-9]\d{0,17}$/.test(internalId)) linkedIds.add(internalId);
+          const entityIds = new Set(Array.from(cells[columns.customer]?.querySelectorAll?.("a[href]") || [], (link) => {
+            const entity = URL.parse(link.getAttribute("href"), origin);
+            const ids = entity?.searchParams.getAll("id") || [];
+            return entity?.origin === origin && entity.pathname === "/app/common/entity/custjob.nl"
+              && ids.length === 1 && /^[1-9]\d{0,17}$/.test(ids[0]) ? ids[0] : "";
+          }).filter(Boolean));
+          const customerId = entityIds.size === 1 ? [...entityIds][0] : undefined;
           const invoiceId = linkedIds.size === 1 ? [...linkedIds][0] : undefined;
           invoices.push({ ...Object.fromEntries(Object.entries(columns)
-            .filter(([field]) => field !== "type" && field !== "internalId" && (field !== "comments" || columnHasText(cells[columns.comments])))
-            .map(([field, column]) => [field, text(cells[column]).slice(0, 250)])), document: key.slice(-250), ...(credit ? { credit: true } : {}), ...(invoiceId ? { invoiceId } : {}) });
+            .filter(([field, column]) => field !== "type" && field !== "internalId" && (!["comments", "createdDate", "dueDate", "seller", "location"].includes(field) || columnHasText(cells[column])))
+            .map(([field, column]) => [field, text(cells[column]).slice(0, 250)])), document: key.slice(-250), ...(credit ? { credit: true } : {}), ...(invoiceId ? { invoiceId } : {}), ...(customerId ? { customerId } : {}) });
         }
         report({ phase: "rows", recognizedRows, missingFields, otherTypes, otherNumbers, matched: invoices.length,
           matchedWithoutBalance: invoices.filter((invoice) => !invoice.remaining).length });
-        const result = { invoices, hasStatus: columns.status >= 0, hasRemaining: columns.remaining >= 0,
+        const result = { invoices, expectedTotal, hasStatus: columns.status >= 0, hasRemaining: columns.remaining >= 0,
           nextPage: nextPageUrl(doc, pageUrl) };
         if (invoices.length) return result;
+        if (expectedTotal === 0) return result;
         if (requestedNumber && recognizedRows) emptyResult = result;
-        if (/no records|no results|no se encontraron|sin resultados/i.test(text(table))) {
-          emptyResult = result;
-        }
+        const emptyRow = rows.slice(index + 1).some((row) => row.cells?.length === 1 &&
+          /^(?:no (?:records|results)(?: to (?:show|display)| found)?|no se encontraron(?: resultados| registros)?|sin resultados)[.!]?$/i.test(text(row.cells[0])));
+        if (emptyRow) emptyResult = { ...result, expectedTotal: expectedTotal ?? 0 };
+
       }
     }
     return emptyResult;
@@ -168,6 +184,7 @@ export async function readInvoices(searchUrl, renderOnly = false, diagnostic = f
     let hasStatus = false;
     let hasRemaining = false;
     const visited = new Set();
+    let expectedTotal;
     while (doc) {
       if (visited.has(pageUrl.href)) throw new Error("NetSuite repitió una página de resultados; se detuvo la consulta para evitar duplicados.");
       visited.add(pageUrl.href);
@@ -176,6 +193,13 @@ export async function readInvoices(searchUrl, renderOnly = false, diagnostic = f
       if (!parsed) {
         if (pages === 1) return null;
         throw new Error(`No se pudo interpretar la página ${pages} del reporte de NetSuite.`);
+      }
+      if (pages === 1 && parsed.nextPage && parsed.expectedTotal > 100 * parsed.invoices.length && parsed.invoices.length === 50) {
+        throw new Error("La búsqueda supera 100 páginas. Acota el rango de fechas antes de continuar.");
+      }
+      if (parsed.expectedTotal !== undefined) {
+        if (expectedTotal !== undefined && expectedTotal !== parsed.expectedTotal) throw new Error("El total de la búsqueda cambió durante la consulta.");
+        expectedTotal = parsed.expectedTotal;
       }
       hasStatus ||= parsed.hasStatus;
       hasRemaining ||= parsed.hasRemaining;
@@ -197,8 +221,37 @@ export async function readInvoices(searchUrl, renderOnly = false, diagnostic = f
         throw new Error(`Se recuperaron ${all.size} registros, pero falló la página ${pages + 1}. No se mostrarán resultados parciales. ${error?.message || ""}`.trim());
       }
     }
+    if (!request.searchParams.has("Transaction_NUMBERTEXT") && expectedTotal !== undefined && all.size !== expectedTotal) {
+      throw new Error(`NetSuite anunció ${expectedTotal} resultados y EVA verificó ${all.size}. Revisa la paginación y las filas del reporte.`);
+    }
     return withDiagnostics({ invoices: [...all.values()], hasStatus, hasRemaining,
-      source, pages, complete: true, readAt: new Date().toISOString() });
+      source, pages, verifiedTotal: expectedTotal, complete: true, readAt: new Date().toISOString() });
+  }
+
+  if (renderedPage) {
+    const parsed = parse(document, current);
+    if (!parsed || parsed.expectedTotal === undefined) return { pending: "Falta el contador TOTAL de la búsqueda 2866." };
+    if (!renderedPage.count && parsed.invoices.length === 50 && parsed.expectedTotal > 5000) {
+      return { error: "La búsqueda supera 100 páginas. Acota el rango de fechas antes de continuar." };
+    }
+    const signature = JSON.stringify(parsed.invoices);
+    if (signature === renderedPage.previous) return { pending: "NetSuite todavía muestra la página anterior." };
+    const consumed = renderedPage.count + parsed.invoices.length;
+    if (consumed > parsed.expectedTotal) return { error: "Cambió el total de la búsqueda 2866." };
+    const done = consumed === parsed.expectedTotal;
+    if (!done) {
+      if (!parsed.invoices.length) return { error: "NetSuite mostró una página vacía antes de completar la consulta." };
+      const next = Array.from(document.querySelectorAll("a, button, input[type=button], [role=button], [id*=next i]")).find((control) => {
+        if (control.disabled || control.getAttribute("aria-disabled") === "true") return false;
+        const labels = [text(control), control.title, control.getAttribute("aria-label"), control.getAttribute("rel"),
+          control.querySelector("img")?.alt, control.querySelector("img")?.title, control.value];
+        return labels.some((label) => /^(?:next(?: page)?|siguiente|página siguiente|[>›→])$/i.test(label?.trim() || "")) ||
+          /(?:^|[-_])(?:next|nextpage)(?:$|[-_])|^lstinext$|^nextsegment$/i.test(control.id || "");
+      });
+      if (!next) return { error: "Faltan facturas y no se encontró la página siguiente de NetSuite." };
+      next.click();
+    }
+    return { invoices: parsed.invoices, total: parsed.expectedTotal, hasRemaining: parsed.hasRemaining, signature, done };
   }
 
   if (renderOnly) {

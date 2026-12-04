@@ -1,0 +1,21 @@
+.board, .results, .editor { display: grid; gap: .65rem; min-width: 0; }
+.toolbar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
+.toolbar h2 { margin: 0 auto 0 0; }
+.toolbar strong { align-self: center; }
+.check { display: flex; align-items: center; gap: .35rem; min-height: 2rem; }
+.days { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .6rem; }
+.day, .editor { background: var(--surface); border: 1px solid var(--border); border-radius: .6rem; padding: .7rem; }
+.day h3, .editor h3 { margin: 0 0 .4rem; font-size: 1rem; }
+.visit { display: grid; gap: .25rem; padding: .5rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.followup { color: var(--accent-ink); font-weight: 700; }
+.results { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+.teamNotes, .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .6rem; }
+.summary > div { display: flex; align-items: center; gap: .45rem; padding: .7rem; background: var(--surface); border: 1px solid var(--border); border-radius: .6rem; }
+.summary strong { margin-inline-start: auto; }
+@media (max-width: 640px) {
+  .board button, .editor button, .day button { min-height: 44px; }
+  .toolbar h2 { flex-basis: 100%; }
+  .toolbar label, .editor label { min-width: 0; }
+  .toolbar input, .toolbar select, .editor input, .editor select, .editor textarea { max-width: 100%; font-size: 1rem; }
+  .days { grid-template-columns: 1fr; }
+}

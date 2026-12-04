@@ -73,7 +73,7 @@ test("consulta 2866 desde una página de NetSuite diferente", async (context) =>
 test("el puente acepta Business, consulta desde el inicio de NetSuite y cierra su pestaña temporal", async () => {
   let listener;
   const closed = [];
-  const searchUrl = search;
+  let searchUrl;
   globalThis.chrome = {
     runtime: { onMessageExternal: { addListener(callback) { listener = callback; } } },
     tabs: {
@@ -84,7 +84,8 @@ test("el puente acepta Business, consulta desde el inicio de NetSuite y cierra s
       async create(options) {
         assert.equal(options.active, false);
         assert.equal(options.windowId, 2);
-        assert.equal(new URL(options.url).searchParams.get("searchid"), "2866");
+        searchUrl = options.url;
+        assert.equal(new URL(searchUrl).searchParams.get("searchid"), "2474");
         return { id: 13 };
       },
       async get(id) { assert.equal(id, 13); return { id, active: false, status: "complete", url: searchUrl }; },
@@ -92,8 +93,12 @@ test("el puente acepta Business, consulta desde el inicio de NetSuite y cierra s
     },
     scripting: {
       async executeScript({ target, args }) {
-        assert.deepEqual(args, [search, target.tabId === 13]);
-        return [{ result: target.tabId === 12 ? { needsSearchPage: true } : { invoices: [], source: "visible" } }];
+        assert.equal(target.tabId, 13);
+        assert.deepEqual(args, ["", 0, null, true]);
+        return [{ result: { total: 1, done: true, rows: [{
+          type: "Invoice", name: "Cliente", "document number": "INV123", "document id": "42",
+          "date created": "12/01/2026", "amount remaining": "10",
+        }] } }];
       },
     },
   };
@@ -104,7 +109,8 @@ test("el puente acepta Business, consulta desde el inicio de NetSuite y cierra s
     const result = await new Promise((resolve) => {
       assert.equal(listener(request, { url: "http://localhost:3000/business", frameId: 0 }, resolve), true);
     });
-    assert.equal(result.source, "background");
+    assert.equal(result.complete, true);
+    assert.equal(result.invoices[0].invoiceId, "42");
     assert.deepEqual(closed, [13]);
   } finally {
     delete globalThis.chrome;
@@ -405,4 +411,56 @@ test("Document Number/ID admite una factura pagada histórica y descarta otros p
   assert.deepEqual(result.invoices.map(({ document, remaining, invoiceId }) => ({ document, remaining, invoiceId })), [
     { document: "INV367588", remaining: "0.00", invoiceId: "17801083" },
   ]);
+});
+
+test("conserva la fecha de vencimiento cuando el resultado de 2866 la incluye", async () => {
+  globalThis.location = { href: search };
+  globalThis.document = fixture(
+    ["Date", "Document Number", "Name", "Amount Remaining", "Due Date"],
+    ["11/30/2026", "INV245", "Cliente demo", "28.00", "12/15/2026"],
+  );
+  const result = await readInvoices(search, true);
+  assert.equal(result.invoices[0].dueDate, "12/15/2026");
+  assert.equal(result.invoices[0].remaining, "28.00");
+});
+
+test("Ventas verifica TOTAL y avanza la búsqueda 2866 con el paginador de NetSuite", async () => {
+  const search = buildInvoiceSearch("2026-11-01", "2026-11-30", undefined, undefined, false, "@ALL@");
+  const header = ["Date", "Document Number", "Name", "Amount", "Sales Rep", "Location"];
+  const page = (reference) => fixture(header, ["11/22/2026", reference, "La Tienda", "45.00", "Ana", "NJ"]);
+  globalThis.location = { href: search.href };
+  let clicks = 0;
+  const next = { textContent: "", title: "Next", id: "lstinext", getAttribute: () => null, querySelector: () => null,
+    click() { clicks++; } };
+  const first = page("INV100");
+  globalThis.document = { body: { textContent: "TOTAL: 2" },
+    querySelectorAll: (selector) => selector === "table" ? first.querySelectorAll(selector) : [next] };
+  const one = await readInvoices(search.href, true, false, { previous: "", count: 0 });
+  assert.equal(clicks, 1);
+  assert.equal(one.done, false);
+  assert.equal(one.invoices[0].seller, "Ana");
+  assert.equal(one.invoices[0].location, "NJ");
+  assert.ok((await readInvoices(search.href, true, false, { previous: one.signature, count: 1 })).pending);
+  const second = page("INV101");
+  globalThis.document = { body: { textContent: "TOTAL: 2" }, querySelectorAll: (selector) => second.querySelectorAll(selector) };
+  const two = await readInvoices(search.href, true, false, { previous: one.signature, count: 1 });
+  assert.equal(two.done, true);
+  assert.equal(two.invoices[0].document, "INV101");
+  assert.equal(clicks, 1);
+});
+
+test("el 2474 conserva los filtros y sirve de fuente para consultas generales, facturas y créditos", async () => {
+  const { GENERAL_TRANSACTION_REPORT, buildGeneralTransactionSearch } = await import("../integrations/netsuite-browser/invoice-search.mjs");
+  assert.equal(GENERAL_TRANSACTION_REPORT, "https://5616726.app.netsuite.com/app/common/search/searchresults.nl?searchid=2474&whence=");
+  const general = buildGeneralTransactionSearch("2026-12-01", "2026-12-07");
+  assert.equal(general.searchParams.get("Transaction_TYPE"), "@ALL@");
+  assert.equal(general.searchParams.has("Transaction_LOCATION"), false);
+  for (const [credit, type] of [[false, "CustInvc"], [true, "CustCred"]]) {
+    const filtered = buildGeneralTransactionSearch("2026-12-01", "2026-12-07", "28204", credit ? "CM123" : "INV123", credit, "31");
+    assert.equal(filtered.searchParams.get("searchid"), "2474");
+    assert.equal(filtered.searchParams.get("Transaction_TYPE"), type);
+    assert.equal(filtered.searchParams.get("Transaction_NAME"), "28204");
+    assert.equal(filtered.searchParams.get("Transaction_LOCATION"), "31");
+    assert.equal(filtered.searchParams.get("Transaction_TRANDATEto"), "12/07/2026");
+  }
 });

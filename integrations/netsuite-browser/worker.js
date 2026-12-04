@@ -1,107 +1,15 @@
+import { readReceivablesPage } from "./read-receivables.mjs";
 import { buildCreditPriceSearch, readCreditPricePage } from "./credit-price-search.mjs";
 import { prefillCreditMemo, readCreditItem } from "./credit-memo.mjs";
 import { readCustomerWorkbook } from "./read-customer-workbook.mjs";
 import { EVA_ORIGIN } from "./eva-origin.mjs";
-import { readApplicable } from "./read-applicable.mjs";
-import { readInvoices } from "./read-invoices.mjs";
 
-import { buildInvoiceSearch, isInvoiceSearch, NETSUITE_ORIGIN } from "./invoice-search.mjs";
+import { buildGeneralTransactionSearch, NETSUITE_ORIGIN } from "./invoice-search.mjs";
 
 const allowedOrigins = new Set(["http://localhost:3000", "http://127.0.0.1:3000", EVA_ORIGIN].filter(Boolean));
 
-async function readFrom(tabId, searchUrl, renderOnly = false, reader = readInvoices, trace) {
-  const start = Date.now();
-  const args = [searchUrl.href, renderOnly];
-  if (trace && reader === readInvoices) args.push(true);
-  const [execution] = await chrome.scripting.executeScript({
-    target: { tabId }, func: reader, args,
-  });
-  const result = execution?.result;
-  if (trace && trace.length < 55) trace.push({
-    phase: "extension-read", mode: renderOnly ? "rendered" : "fetch", elapsedMs: Date.now() - start,
-    reader: reader === readInvoices ? "report-2866" : "applicable",
-    documentFilter: searchUrl.searchParams.get("Transaction_TRANID"),
-    rows: result?.invoices?.length ?? result?.rows?.length ?? null,
-    needsPage: Boolean(result?.needsSearchPage), failed: !result || Boolean(result.error),
-    parser: result?.diagnostics,
-  });
-  return result;
-}
-
 function delay(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
-}
-
-function isPaymentPage(raw, expected) {
-  try {
-    const url = new URL(raw);
-    return url.origin === NETSUITE_ORIGIN && url.pathname === expected.pathname &&
-      url.searchParams.get("entity") === expected.searchParams.get("entity");
-  } catch {
-    return false;
-  }
-}
-
-async function openSearchTemporarily(windowId, searchUrl, reader = readInvoices, matches = isInvoiceSearch, trace) {
-  const { id } = await chrome.tabs.create({ url: searchUrl.href, active: false, windowId });
-  if (id == null) return { error: "No se pudo abrir la búsqueda de facturas en NetSuite." };
-
-  try {
-    // Read only our own temporary tab. Never activate, reload, or navigate the employee's original tab.
-    const expires = Date.now() + 12000;
-    do {
-      const current = await chrome.tabs.get(id);
-      if (current.status === "complete" && matches(current.url, searchUrl)) {
-        const result = await readFrom(id, searchUrl, true, reader, trace);
-        if (result && !result.needsSearchPage) return result.error ? result : { ...result, source: "background" };
-      } else if (current.status === "complete" && !current.pendingUrl) {
-        trace?.push({ phase: "unexpected-navigation" });
-        return { error: "NetSuite no abrió la consulta. Comprueba tu sesión y los permisos de tu rol." };
-      }
-      await delay(250);
-    } while (Date.now() < expires);
-    trace?.push({ phase: "render-timeout" });
-    return { error: "No se pudo leer la tabla de NetSuite. Verifica que tu rol pueda ver los documentos aplicables y que la tabla muestre sus saldos." };
-  } finally {
-    const current = await chrome.tabs.get(id).catch(() => null);
-    if (current && !current.active && matches(current.url || current.pendingUrl, searchUrl)) {
-      await chrome.tabs.remove(id).catch(() => {});
-    }
-  }
-}
-
-async function consultNetSuite(from, to, customerId, documentNumber, trace, credit, locationId) {
-  const searchUrl = buildInvoiceSearch(from, to, customerId, documentNumber, credit, locationId);
-  if (!searchUrl) return { error: "Selecciona un rango válido de fechas." };
-  const tabs = await chrome.tabs.query({ url: `${NETSUITE_ORIGIN}/*` });
-  const [selected] = tabs.filter((tab) => tab.id != null && tab.url && new URL(tab.url).origin === NETSUITE_ORIGIN)
-    .sort((a, b) => Number(isInvoiceSearch(b.url, searchUrl)) - Number(isInvoiceSearch(a.url, searchUrl))
-      || (b.lastAccessed || 0) - (a.lastAccessed || 0));
-  if (!selected) {
-    return { error: "Abre cualquier página de NetSuite CAD e inicia sesión en el mismo perfil de Chrome o Edge que EVA." };
-  }
-  const result = await readFrom(selected.id, searchUrl, false, readInvoices, trace);
-  if (result && !result.needsSearchPage) return result;
-  return openSearchTemporarily(selected.windowId, searchUrl, readInvoices, isInvoiceSearch, trace);
-}
-
-async function consultApplicable(customerId, trace) {
-  if (typeof customerId !== "string" || !/^\d{1,18}$/.test(customerId)) {
-    return { error: "El cliente no tiene un Internal ID válido." };
-  }
-  const url = new URL("/app/accounting/transactions/custpymt.nl", NETSUITE_ORIGIN);
-  url.searchParams.set("entity", customerId);
-  const tabs = await chrome.tabs.query({ url: `${NETSUITE_ORIGIN}/*` });
-  const tab = tabs.find(({ id, url }) => id != null && url && new URL(url).origin === NETSUITE_ORIGIN);
-  if (!tab) return { error: "Inicia sesión en NetSuite CAD en este mismo perfil del navegador." };
-  const ready = tabs.find((candidate) => candidate.id != null && candidate.status === "complete" && isPaymentPage(candidate.url, url));
-  if (ready) {
-    const rendered = await readFrom(ready.id, url, true, readApplicable, trace).catch(() => null);
-    if (rendered && !rendered.needsSearchPage) return rendered;
-  }
-  const result = await readFrom(tab.id, url, false, readApplicable, trace);
-  if (result && !result.needsSearchPage) return result;
-  return openSearchTemporarily(tab.windowId, url, readApplicable, isPaymentPage, trace);
 }
 
 async function consultCustomers() {
@@ -116,6 +24,118 @@ async function creditTab(url, active) {
   const [session] = await chrome.tabs.query({ url: `${NETSUITE_ORIGIN}/*` });
   if (!session) throw new Error("Abre NetSuite e inicia sesión primero.");
   return chrome.tabs.create({ url, active, windowId: session.windowId });
+}
+
+async function readSalesMonth(from, to) {
+  if (typeof from !== "string" || typeof to !== "string" || from.slice(0, 7) !== to.slice(0, 7)) {
+    throw new Error("Elige un mes válido.");
+  }
+  return readGeneralDocuments(from, to, undefined, undefined, false);
+}
+
+async function readCustomerFinances(customerId, credit) {
+  if (typeof customerId !== "string" || !/^[1-9]\d{0,17}$/.test(customerId)) throw new Error("Cliente inválido.");
+  return readGeneralDocuments("1900-01-01", "2099-12-31", customerId, undefined, credit);
+}
+
+async function readGeneralDocuments(from, to, customerId, reference, credit, locationId) {
+  const url = buildGeneralTransactionSearch(from, to, customerId, reference, credit, locationId);
+  if (!url) throw new Error("Selecciona un rango válido de fechas.");
+  const report = await readReceivables(url);
+  const invoices = new Map();
+  for (const row of report.rows) {
+    const kind = row.type?.trim();
+    if (credit ? !/^(credit memo|nota de cr[eé]dito)$/i.test(kind) : !/^(invoice|factura)$/i.test(kind)) continue;
+    if (customerId && row["customer id"] && row["customer id"] !== customerId) continue;
+    const document = row["document number"];
+    if (reference && !document.replace(/^(INV|CM)\s*/i, "").startsWith(reference.replace(/^(INV|CM)/i, ""))) continue;
+    const customer = row.name;
+    const invoiceId = /^[1-9]\d{0,17}$/.test(row["document id"]) ? row["document id"] : undefined;
+    const status = row.status?.trim().replace(/\s+/g, " ") || "";
+    const open = /(?:^|:\s*)(?:open|abiert[oa])$/i.test(status);
+    const settled = /(?:^|:\s*)(?:paid in full|fully applied|voided|pagad[oa] en su totalidad|aplicado en su totalidad)$/i.test(status);
+    const remaining = settled || (credit && !open) ? "0" : row["amount remaining"];
+    const key = invoiceId || JSON.stringify([customer, document]);
+    if (invoices.has(key)) continue;
+    invoices.set(key, { document, customer, invoiceId, credit: credit === true,
+      date: row.date || row["transaction date"] || row["date created"], createdDate: row["date created"],
+      amount: row.amount, original: row.amount, remaining,
+      dueDate: row["due date receive by"] || row["due date"], daysOpen: row["days open"],
+      status, seller: row["sales rep"], territory: row["cad territory transaction"],
+      location: row["customer location"] || row.location, comments: row.comments || row.memo });
+  }
+  return { invoices: [...invoices.values()], complete: true, verifiedTotal: invoices.size,
+    hasRemaining: true, hasStatus: true, pages: report.pages, readAt: new Date().toISOString() };
+}
+
+async function readReceivables(searchUrl) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await readReceivablesOnce(searchUrl); }
+    catch (error) {
+      if (attempt >= 2 || !/cambió el total|total del reporte 2474 cambió/i.test(error.message)) throw error;
+      await delay(500 * (attempt + 1));
+    }
+  }
+}
+
+async function readReceivablesOnce(searchUrl) {
+  const url = searchUrl;
+  const tab = await creditTab(url.href, false);
+  const invoices = [];
+  const visited = new Set();
+  let previous = "";
+  let total;
+  let pending = "NetSuite no terminó de cargar la pestaña.";
+  try {
+    let expires = Date.now() + 45_000;
+    do {
+      const state = await chrome.tabs.get(tab.id);
+      if (state.status === "complete" && state.url) {
+        const current = new URL(state.url);
+        if (current.origin !== url.origin || current.pathname !== url.pathname ||
+            !["searchid", "scrollid"].some((key) => current.searchParams.get(key) === "2474")) {
+          throw new Error("NetSuite no abrió el reporte 2474. Revisa la sesión y el permiso del reporte.");
+        }
+        if (total === undefined && ["Transaction_TRANDATEfrom", "Transaction_TRANDATEto"].some((key) =>
+            (current.searchParams.get(key) || "").replace(/\b0(?=\d)/g, "") !==
+            searchUrl.searchParams.get(key).replace(/\b0(?=\d)/g, ""))) {
+          throw new Error("NetSuite no conservó el período solicitado para el reporte 2474.");
+        }
+        if (total === undefined && ["Transaction_NAME", "Transaction_LOCATION"].some((key) =>
+            url.searchParams.get(key) && current.searchParams.get(key) !== url.searchParams.get(key))) {
+          throw new Error("NetSuite no conservó el filtro de cliente o ubicación del reporte 2474.");
+        }
+        if (total === undefined && url.searchParams.get("Transaction_NUMBERTEXTtype") === "IS" &&
+            ["Transaction_NUMBERTEXT", "Transaction_NUMBERTEXTtype"].some((key) =>
+              current.searchParams.get(key) !== url.searchParams.get(key))) {
+          throw new Error("NetSuite no conservó el filtro por número de documento.");
+        }
+        const [execution] = await chrome.scripting.executeScript({
+          target: { tabId: tab.id }, func: readReceivablesPage, args: [previous, invoices.length, null, true],
+        });
+        const page = execution?.result;
+        if (page?.error) throw new Error(page.error);
+        if (page?.pending) pending = page.pending;
+        if (page && !page.pending) {
+          if ((total !== undefined && total !== page.total) || visited.has(page.signature)) {
+            throw new Error("NetSuite repitió una página o cambió el total del reporte 2474.");
+          }
+          total = page.total;
+          invoices.push(...page.rows);
+          if (page.done) return { rows: invoices, complete: true, pages: visited.size + 1 };
+          previous = page.signature;
+          visited.add(previous);
+          expires = Date.now() + 15_000;
+          if (visited.size >= 100) throw new Error("El reporte 2474 supera las 100 páginas.");
+        }
+      }
+      await delay(250);
+    } while (Date.now() < expires);
+    throw new Error(`Reporte 2474: ${pending} Filas leídas: ${invoices.length}${total === undefined ? "" : ` de ${total}`}.`);
+  } finally {
+    const state = await chrome.tabs.get(tab.id).catch(() => null);
+    if (state && !state.active) await chrome.tabs.remove(tab.id).catch(() => {});
+  }
 }
 
 async function readCreditHistory(customer, code) {
@@ -234,6 +254,43 @@ chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
     void operation.then(respond).catch((error) => respond({ error: error.message }));
     return true;
   }
+  if (["/business", "/employee"].includes(path) && request?.type === "eva-read-receivables-2474") {
+    void readGeneralDocuments("1900-01-01", "2099-12-31", undefined, undefined, false).then(respond).catch((error) => respond({ error: error.message }));
+    return true;
+  }
+  if (path === "/business" && request?.type === "eva-read-general-transactions-2474") {
+    const credit = request.kind === "credit" ? true : request.kind === "invoice" ? false : undefined;
+    const reference = request.reference;
+    if (reference && (credit === undefined || !/^(?:INV|CM)[0-9]{1,18}$/.test(reference))) {
+      respond({ error: "Número de documento inválido." }); return false;
+    }
+    const url = buildGeneralTransactionSearch(reference ? "1900-01-01" : request.from,
+      reference ? "2099-12-31" : request.to, undefined, reference, credit);
+    if (!url) { respond({ error: "Período inválido." }); return false; }
+    if (reference) url.searchParams.set("Transaction_NUMBERTEXTtype", "IS");
+    void readReceivables(url).then(respond).catch((error) => respond({ error: error.message }));
+    return true;
+  }
+  if (path === "/business" && request?.type === "eva-read-transaction-archive-range") {
+    if (!["invoice", "credit"].includes(request.kind)) { respond({ error: "Tipo de documento inválido." }); return false; }
+    void readGeneralDocuments(request.from, request.to, undefined, undefined, request.kind === "credit")
+      .then(respond).catch((error) => respond({ error: error.message }));
+    return true;
+  }
+  if (path === "/business" && ["eva-read-company-credits", "eva-read-company-credits-range"].includes(request?.type)) {
+    const range = request.type === "eva-read-company-credits-range";
+    void readGeneralDocuments(range ? request.from : "1900-01-01", range ? request.to : "2099-12-31", undefined, undefined, true)
+      .then(respond).catch((error) => respond({ error: error.message }));
+    return true;
+  }
+  if (["/business", "/employee"].includes(path) && request?.type === "eva-read-customer-finances") {
+    void readCustomerFinances(request.customerId, request.credit === true).then(respond).catch((error) => respond({ error: error.message }));
+    return true;
+  }
+  if (path === "/business" && request?.type === "eva-read-sales-month") {
+    void readSalesMonth(request.from, request.to).then(respond).catch((error) => respond({ error: error.message }));
+    return true;
+  }
   if (request?.type === "eva-read-cad-customers") {
     if (path !== "/business") return false;
     void consultCustomers().then(respond).catch(() =>
@@ -244,16 +301,18 @@ chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
 
   const trace = request.diagnostic === true ? [] : undefined;
   const consultation = request.type === "eva-read-applicable"
-    ? consultApplicable(request.customerId, trace)
-    : consultNetSuite(request.from, request.to, request.customerId, request.documentNumber, trace, request.credit === true, request.locationId).then((first) => {
+    ? readCustomerFinances(request.customerId, false).then(({ invoices }) => ({
+        rows: invoices, incomplete: false,
+      }))
+    : readGeneralDocuments(request.from, request.to, request.customerId, request.documentNumber, request.credit === true, request.locationId).then((first) => {
       if (first.invoices?.length === 0 && typeof request.documentNumber === "string" &&
           /^(INV|CM)\d{1,18}$/.test(request.documentNumber)) {
-        return consultNetSuite(request.from, request.to, request.customerId, request.documentNumber.replace(/^(INV|CM)/, ""), trace, request.credit === true, request.locationId);
+        return readGeneralDocuments(request.from, request.to, request.customerId, request.documentNumber.replace(/^(INV|CM)/, ""), request.credit === true, request.locationId);
       }
       return first;
     });
-  void consultation.then((result) => respond(trace ? { ...result, trace } : result)).catch(() => {
-    respond({ error: "La extensión no pudo consultar NetSuite. Revisa su permiso para la cuenta CAD y la sesión del navegador.", trace });
+  void consultation.then((result) => respond(trace ? { ...result, trace } : result)).catch((error) => {
+    respond({ error: error.message, trace });
   });
   return true;
 });

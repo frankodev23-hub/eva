@@ -1,0 +1,101 @@
+"use client";
+
+import { usePortalText } from "./account-menu";
+import { useEffect, useState } from "react";
+import { supabase } from "./client";
+import { transactionLink } from "./document-links";
+import { Icon } from "./eva-icon";
+import styles from "./customer-catalog.module.css";
+
+type Kind = "invoices" | "credits";
+type Document = { number: string; cents: number; id?: string };
+type Snapshot = { kind: Kind; documents: Document[]; queried_at: string };
+const kinds: Kind[] = ["invoices", "credits"];
+
+const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+export function CustomerFinances({ companyId, customerId, compact = false }: { companyId: string; customerId: string; compact?: boolean }) {
+  const t = usePortalText();
+  const labels = { invoices: t("Facturas abiertas", "Open invoices"), credits: t("Créditos disponibles", "Available credits") };
+  const [cached, setCached] = useState<Snapshot[]>([]);
+  const [authorized, setAuthorized] = useState<boolean>();
+  const [revision, setRevision] = useState(0);
+  const [errors, setErrors] = useState<Partial<Record<Kind | "general", string>>>({});
+
+  useEffect(() => {
+    const listener = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === companyId) setRevision((value) => value + 1);
+    };
+    window.addEventListener("eva-sync-complete", listener);
+    return () => window.removeEventListener("eva-sync-complete", listener);
+  }, [companyId]);
+  useEffect(() => {
+    let current = true;
+    void Promise.all([
+      supabase!.rpc("can_read_customer_finances", { target_company: companyId, target_customer: customerId }),
+      supabase!.rpc("load_customer_financial_summary", { target_company: companyId, target_customer: customerId }),
+    ]).then(([access, result]) => {
+      if (!current) return;
+      if (access.error || result.error) {
+        const failure = access.error ?? result.error;
+        setErrors({ general: `Supabase · ${failure?.code || "sin código"} · ${failure?.message}` });
+      }
+      setAuthorized(access.data === true);
+      if (result.data) {
+        setCached(result.data as Snapshot[]);
+        if (!access.error) setErrors({});
+      }
+    });
+    return () => { current = false; };
+  }, [companyId, customerId, revision]);
+
+  function refresh() {
+    setErrors({});
+    window.dispatchEvent(new CustomEvent("eva-sync-request", { detail: companyId }));
+  }
+
+  const hasBalance = kinds.every((kind) => cached.some((snapshot) => snapshot.kind === kind));
+  const balance = hasBalance ? money.format(cached.reduce((total, snapshot) =>
+    total + snapshot.documents.reduce((sum, document) => sum + document.cents, 0), 0) / 100) : "—";
+
+  if (compact) return <div className={styles.financeIcons}>
+    <div className={`${styles.searchAmount} ${styles.searchBalance}`}><small>{t("Balance", "Balance")}</small><b>{balance}</b></div>
+    {kinds.map((kind) => {
+      const snapshot = cached.find((row) => row.kind === kind);
+      const docs = snapshot?.documents ?? [];
+      return <div className={`${styles.searchAmount} ${kind === "credits" ? styles.searchCredit : styles.searchInvoice}`} key={kind}>
+        <small>{kind === "invoices" ? t("Facturas", "Invoices") : t("Créditos", "Credits")}</small>
+        <b>{snapshot ? money.format(docs.reduce((sum, item) => sum + item.cents, 0) / 100) : "—"}</b>
+      </div>;
+    })}
+  </div>;
+  if (authorized === false && !errors.general) return <small>{t("Saldos fuera de tu asignación.", "Balances outside your assignment.")}</small>;
+  return <div className={compact ? styles.compactFinances : styles.finances} aria-busy={authorized === undefined}>
+    <div className={styles.balance}><Icon name="wallet" /><div>{t("Balance general", "Net balance")}
+      <strong>{balance}</strong></div></div>
+    {kinds.map((kind) => {
+      const snapshot = cached.find((row) => row.kind === kind);
+      const docs = snapshot?.documents ?? [];
+      const total = docs.reduce((sum, document) => sum + document.cents, 0);
+      return <section className={kind === "credits" ? styles.creditCard : styles.invoiceCard} key={kind}>
+        <span><Icon name={kind === "credits" ? "wallet" : "invoice"} /> {labels[kind]}{snapshot && ` · ${docs.length}`}</span>
+        <strong>{snapshot ? money.format(total / 100) : "—"}</strong>
+        {docs.length > 0 && <ul>{docs.map((document) => <li className={styles.documentRow} key={document.number}>
+          <a href={transactionLink(document.number, document.id)} target="_blank" rel="noreferrer">{document.number}</a>
+          {!compact && <span>{money.format(document.cents / 100)}</span>}
+        </li>)}</ul>}
+        {errors[kind] && <small role="alert">{errors[kind]}</small>}
+      </section>;
+    })}
+    <div className={styles.financeTools}>
+      {errors.general && <small role="alert">{errors.general}</small>}
+      {!cached.length && authorized && <small>{t("Sin consulta guardada.", "No saved report.")}</small>}
+      {!compact && cached.map((snapshot) => <small key={snapshot.kind}>{labels[snapshot.kind]} · <time dateTime={snapshot.queried_at}>
+        {new Date(snapshot.queried_at).toLocaleString("es-US", { timeZone: "America/New_York" })}
+      </time></small>)}
+      {authorized && <button type="button" className="secondary" disabled={authorized === undefined} aria-busy={authorized === undefined} onClick={() => void refresh()}>
+        <Icon name="refresh" />{authorized === undefined ? t("Consultando…", "Loading…") : cached.length ? t("Actualizar saldos", "Refresh balances") : t("Consultar saldos", "Fetch balances")}
+      </button>}
+    </div>
+  </div>;
+}

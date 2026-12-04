@@ -24,7 +24,7 @@ export function billingQuery(value: string) {
 
 export function invoiceDate(value: string) {
   const iso = value.match(/(\d{4}-\d{2}-\d{2})\s*$/);
-  const us = value.match(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})(?:\s+\d{1,2}:\d{2}(?:\s*[AP]M)?)?\s*$/i);
+  const us = value.match(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})(?:\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?)?\s*$/i);
   const year = us && (us[3].length === 2 ? `20${us[3]}` : us[3]);
   const result = iso?.[1] || (us ? `${year}-${us[1].padStart(2, "0")}-${us[2].padStart(2, "0")}` : "");
   const parsed = new Date(`${result}T00:00:00Z`);

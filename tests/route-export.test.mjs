@@ -30,6 +30,8 @@ test("la hoja de ruta exige los seis campos y permite omitir gastos", async () =
 test("la fecha de ruta empieza el próximo día hábil en Nueva York", async () => {
   const { nextRouteDate } = await import("../app/route-export.ts");
   assert.equal(nextRouteDate(new Date("2026-12-01T15:00:00Z")), "2026-12-02");
+  assert.equal(nextRouteDate(new Date("2026-12-02T15:00:00Z")), "2026-12-03");
+  assert.equal(nextRouteDate(new Date("2026-12-31T15:00:00Z")), "2027-01-01");
   assert.equal(nextRouteDate(new Date("2026-12-04T15:00:00Z")), "2026-12-07");
   assert.equal(nextRouteDate(new Date("2026-12-06T15:00:00Z")), "2026-12-07");
 });
@@ -54,4 +56,21 @@ test("la hoja deriva las asignaciones de las facturas agregadas", async () => {
     locations: ["NC"], routes: ["Belmar"], sellers: ["Luis"],
   });
   assert.deepEqual(routeAssignments([]), { locations: [], routes: [], sellers: [] });
+});
+
+test("agrupa direcciones por estado y ZIP a partir de los campos de NetSuite", async () => {
+  const { routeZoneKey } = await import("../app/route-zone.ts");
+  assert.equal(routeZoneKey("Cliente\n12 Main St\nPaterson, NJ 07501-1234\nUnited States"),
+    "NJ | 07501 | Paterson | Main St | 12");
+  assert.equal(routeZoneKey("25 Oak Ave Hartford CT 06103 USA"),
+    "CT | 06103 |  | Oak Ave Hartford | 25");
+  assert.equal(routeZoneKey("Paterson, NJ"), null);
+  assert.equal(routeZoneKey("25 Oak Ave, Hartford XX 06103"), null);
+});
+
+test("orden por locación respeta el ZIP de referencia en ambas direcciones", async () => {
+  const { compareRouteZones } = await import("../app/route-zone.ts");
+  assert(compareRouteZones("NJ | 07010", "NJ | 08101", "nj", "nj", "nj", "07011", false) < 0);
+  assert(compareRouteZones("NJ | 07010", "NJ | 08101", "nj", "nj", "nj", "07011", true) > 0);
+  assert(compareRouteZones("NJ | 07010", "MD | 20740", "nj", "md", "nj", "07011", true) < 0);
 });

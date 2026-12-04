@@ -1,5 +1,6 @@
 "use client";
 
+import { usePortalText } from "./account-menu";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Icon } from "./eva-icon";
 import { message, supabase } from "./client";
@@ -24,9 +25,10 @@ export function useRouteCatalog(companyId: string) {
   return { entries, error, reload };
 }
 
-export function CatalogEditor({ companyId, reload, territories = [], initialTerritory = "" }: { companyId: string; reload: () => Promise<void>; territories?: string[]; initialTerritory?: string }) {
+export function CatalogEditor({ companyId, reload, territories = [], initialTerritory = "", fleetOnly = false }: { companyId: string; reload: () => Promise<void>; territories?: string[]; initialTerritory?: string; fleetOnly?: boolean }) {
+  const t = usePortalText();
   const [territory, setTerritory] = useState(initialTerritory);
-  const [kind, setKind] = useState<EditableKind>("route");
+  const [kind, setKind] = useState<EditableKind>(fleetOnly ? "driver" : "route");
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -51,11 +53,11 @@ export function CatalogEditor({ companyId, reload, territories = [], initialTerr
   }
   return <>
     <form className="row" onSubmit={(event) => void add(event)}>
-      <label>Tipo<select value={kind} onChange={(event) => setKind(event.target.value as EditableKind)} disabled={busy}>
-        {Object.entries(labels).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+      <label>{t("Tipo", "Type")}<select value={kind} onChange={(event) => setKind(event.target.value as EditableKind)} disabled={busy}>
+        {Object.entries(labels).filter(([value]) => !fleetOnly || value !== "route").map(([value, name]) => <option key={value} value={value}>{name}</option>)}
       </select></label>
-      <label>Nombre<input required maxLength={120} value={label} onChange={(event) => setLabel(event.target.value)} disabled={busy} /></label>
-      <label>Territorio<input list="catalog-territories" value={territory} maxLength={120} required={kind !== "route"}
+      <label>{t("Nombre", "Name")}<input required maxLength={120} value={label} onChange={(event) => setLabel(event.target.value)} disabled={busy} /></label>
+      <label>{t("Territorio", "Territory")}<input list="catalog-territories" value={territory} maxLength={120} required={kind !== "route"}
         onChange={(event) => setTerritory(event.target.value)} disabled={busy} /></label>
       <datalist id="catalog-territories">{territories.map((name) => <option key={name} value={name} />)}</datalist>
       <button disabled={busy || !label.trim()}><Icon name="plus" />{busy ? "Guardando…" : "Agregar al catálogo"}</button>
@@ -66,6 +68,7 @@ export function CatalogEditor({ companyId, reload, territories = [], initialTerr
 }
 
 export function CatalogAddDialog(props: Parameters<typeof CatalogEditor>[0]) {
+  const t = usePortalText();
   const dialog = useRef<HTMLDialogElement>(null);
   return <>
     <button type="button" className="secondary icon-button" aria-label="Agregar ruta, chofer o vehículo"
@@ -73,7 +76,7 @@ export function CatalogAddDialog(props: Parameters<typeof CatalogEditor>[0]) {
     <dialog ref={dialog} className="customer-dialog" aria-label="Agregar ruta, chofer o vehículo">
       <div className="dialog-title">
         <h2>Agregar ruta, chofer o vehículo</h2>
-        <button type="button" className="secondary icon-button" aria-label="Cerrar" title="Cerrar"
+        <button type="button" className="secondary icon-button" aria-label={t("Cerrar", "Close")} title={t("Cerrar", "Close")}
           onClick={() => dialog.current?.close()}><Icon name="close" /></button>
       </div>
       <CatalogEditor {...props} />
@@ -81,9 +84,10 @@ export function CatalogAddDialog(props: Parameters<typeof CatalogEditor>[0]) {
   </>;
 }
 
-export function RouteCatalogAdmin({ companyId }: { companyId: string }) {
+export function RouteCatalogAdmin({ companyId, fleetOnly = false }: { companyId: string; fleetOnly?: boolean }) {
+  const t = usePortalText();
   const { entries, reload, error } = useRouteCatalog(companyId);
-  const [filterKind, setFilterKind] = useState<CatalogEntry["kind"]>("route");
+  const [filterKind, setFilterKind] = useState<CatalogEntry["kind"]>(fleetOnly ? "driver" : "route");
   const [filterTerritory, setFilterTerritory] = useState("");
   const [filterText, setFilterText] = useState("");
   const types = { ...labels, seller: "Vendedor" };
@@ -92,26 +96,26 @@ export function RouteCatalogAdmin({ companyId }: { companyId: string }) {
     entry.label.toLowerCase().includes(filterText.trim().toLowerCase()));
   return <section className="card">
     <div className="billing-route-heading">
-      <h2><Icon name="route" /> Catálogo de rutas</h2>
-      <CatalogAddDialog companyId={companyId} reload={reload} territories={catalogTerritories(entries)} />
+      <h2><Icon name={fleetOnly ? "truck" : "route"} /> {fleetOnly ? t("Choferes y vehículos", "Drivers and vehicles") : t("Catálogo de rutas", "Route catalog")}</h2>
+      <CatalogAddDialog companyId={companyId} reload={reload} territories={catalogTerritories(entries)} fleetOnly={fleetOnly} />
     </div>
     {error && <p role="alert">{error}</p>}
     <div className="row catalog-filters">
-      <label>Tipo<select value={filterKind} onChange={(event) => setFilterKind(event.target.value as CatalogEntry["kind"])}>
-        {Object.entries(types).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+      <label>{t("Tipo", "Type")}<select value={filterKind} onChange={(event) => setFilterKind(event.target.value as CatalogEntry["kind"])}>
+        {Object.entries(types).filter(([kind]) => !fleetOnly || kind === "driver" || kind === "vehicle").map(([value, label]) => <option value={value} key={value}>{label}</option>)}
       </select></label>
-      <label>Territorio<select value={filterTerritory} onChange={(event) => setFilterTerritory(event.target.value)}>
-        <option value="">Todos los territorios</option>
+      <label>{t("Territorio", "Territory")}<select value={filterTerritory} onChange={(event) => setFilterTerritory(event.target.value)}>
+        <option value="">{t("Todos los territorios", "All territories")}</option>
         {catalogTerritories(entries).map((name) => <option key={name}>{name}</option>)}
       </select></label>
-      <label>Buscar<input value={filterText} onChange={(event) => setFilterText(event.target.value)} /></label>
+      <label>{t("Buscar", "Search")}<input value={filterText} onChange={(event) => setFilterText(event.target.value)} /></label>
     </div>
-    <div className="table-scroll"><table aria-label="Catálogo de rutas">
-      <thead><tr><th scope="col">Nombre</th><th scope="col">Territorio</th></tr></thead>
+    <div className="table-scroll"><table aria-label={t("Catálogo de rutas", "Route catalog")}>
+      <thead><tr><th scope="col">{t("Nombre", "Name")}</th><th scope="col">{t("Territorio", "Territory")}</th></tr></thead>
       <tbody>{visible.map((entry) => <tr key={JSON.stringify([entry.kind, entry.label, entry.territory])}>
         <td>{entry.label}</td><td>{entry.territory || "Sin asignar"}</td>
       </tr>)}
-      {!visible.length && <tr><td colSpan={2}>Sin registros.</td></tr>}</tbody>
+      {!visible.length && <tr><td colSpan={2}>{t("Sin registros.", "No records.")}</td></tr>}</tbody>
     </table></div>
   </section>;
 }

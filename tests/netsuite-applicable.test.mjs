@@ -15,8 +15,8 @@ function table(headers, records) {
 
 test("lee facturas y créditos del cliente sin enviar un pago", async (context) => {
   const fixtures = [
-    table(["Apply", "Date", "Type", "Ref No.", "Orig. Amt.", "Amt. Due", "Payment"], [
-      ["", "11/27/2026", "Invoice", "INV369059", "4,000.00", "3,128.75", ""],
+    table(["Apply", "Date", "Type", "Ref No.", "Orig. Amt.", "Amt. Due", "Payment", "Comments"], [
+      ["", "11/27/2026", "Invoice", "INV369059", "4,000.00", "3,128.75", "", "Entregar por atrás"],
       ["", "11/27/2026", "Payment", "12345", "100.00", "100.00", ""],
     ]),
     table(["Date", "Type", "Ref No.", "Amount Remaining"], [
@@ -39,6 +39,7 @@ test("lee facturas y créditos del cliente sin enviar un pago", async (context) 
     { document: "INV369059", credit: false, remaining: "3,128.75" },
     { document: "235588", credit: true, remaining: "(32.27)" },
   ]);
+  assert.equal(result.rows[0].comments, "Entregar por atrás");
   assert.equal(result.incomplete, true);
 });
 

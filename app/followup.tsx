@@ -1,5 +1,6 @@
 "use client";
 
+import { usePortalText } from "./account-menu";
 import { Icon } from "./eva-icon";
 
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
@@ -50,10 +51,11 @@ function formatDate(date: string | null) {
   return date ? new Date(date).toLocaleString("es", { dateStyle: "medium", timeStyle: "short" }) : "";
 }
 
-export function FollowupDialog({ company, customer, token, user, canManage, initialDue, onClose, onChange }: {
+export function FollowupDialog({ company, customer, token, user, canManage, initialDue, onClose, onChange, chat = false }: {
   company: string; customer?: Customer; token: string; user: string; canManage: boolean;
-  initialDue?: string; onClose: () => void; onChange: (date?: string) => void;
+  initialDue?: string; chat?: boolean; onClose: () => void; onChange: (date?: string) => void;
 }) {
+  const t = usePortalText();
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   const recorder = useRef<MediaRecorder | null>(null);
@@ -61,6 +63,7 @@ export function FollowupDialog({ company, customer, token, user, canManage, init
   const recordingTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const alive = useRef(false);
   const uploaded = useRef<{ file: File; path: string } | undefined>(undefined);
+  const [sentMessage, setSentMessage] = useState("");
   const [share, setShare] = useState(false);
   const [body, setBody] = useState("");
   const [due, setDue] = useState(initialDue || "");
@@ -100,14 +103,14 @@ export function FollowupDialog({ company, customer, token, user, canManage, init
   useEffect(() => {
     alive.current = true;
     const element = dialog.current;
-    if (element && !element.open) element.showModal();
+    if (element && !element.open) { if (chat) element.show(); else element.showModal(); }
     return () => {
       alive.current = false;
       clearTimeout(recordingTimer.current);
       if (recorder.current && recorder.current.state !== "inactive") recorder.current.stop();
       microphone.current?.getTracks().forEach((track) => track.stop());
     };
-  }, []);
+  }, [chat]);
 
   useEffect(() => {
     if (!pendingAudio) { setAudioUrl(""); return; }
@@ -180,6 +183,7 @@ export function FollowupDialog({ company, customer, token, user, canManage, init
     if (share) window.dispatchEvent(new Event("eva-notification-change"));
     form?.reset();
     uploaded.current = undefined;
+    if (chat) setSentMessage(note);
     setBody(""); setDue(initialDue || ""); setCalendarCustomer(""); setAssignee(user); setFile(undefined); setChoices([]); setChosen("");
     setStatus(delivered !== null ? `Aviso enviado a ${delivered} personas. Cada destinatario tiene su propia tarea.` : date ? `Agendado · ${target.name} · ${formatDate(date.toISOString())}${target.phone ? ` · ${target.phone}` : ""}.` : "Seguimiento guardado.");
     onChange(date?.toISOString());
@@ -278,7 +282,7 @@ export function FollowupDialog({ company, customer, token, user, canManage, init
   }
 
   const person = (id: string | null) => team.find((item) => item.user_id === id)?.email || "Empleado";
-  return <dialog ref={dialog} className="customer-dialog followup-dialog" aria-labelledby={title} onClose={onClose}>
+  return <dialog ref={dialog} className={`customer-dialog followup-dialog${chat ? " eva-chat-window" : ""}`} onKeyDown={(event) => { if (chat && event.key === "Escape") dialog.current?.close(); }} aria-labelledby={title} onClose={onClose}>
     <div className="dialog-title">
       <div><h2 id={title}>Hablar con EVA</h2>
         {customer && <p className="muted">{customer.name} · {internalId}
@@ -287,8 +291,10 @@ export function FollowupDialog({ company, customer, token, user, canManage, init
       </div>
       <button className="secondary" onClick={() => dialog.current?.close()}><Icon name="close" />Cerrar</button>
     </div>
+    {chat && <p className="eva-chat-bubble">{t("Hola, soy EVA. ¿Qué quieres registrar o programar?", "Hi, I’m EVA. What would you like to record or schedule?")}</p>}
     {error && <p role="alert">{error}</p>}
-    {status && <p role="status">{status}</p>}
+    {chat && sentMessage && <p className="eva-chat-user">{sentMessage}</p>}
+    {status && <p className={chat ? "eva-chat-bubble" : undefined} role="status">{status}</p>}
     <form className="stack" onSubmit={save}>
       {customer && <label className="inline-check"><input type="checkbox" checked={share} disabled={busy || recording}
         onChange={(event) => setShare(event.target.checked)} /> Notificación compartida</label>}

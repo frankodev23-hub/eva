@@ -1,5 +1,7 @@
 "use client";
 
+import { AccountMenu, PortalLanguage, usePortalText } from "./account-menu";
+import { FollowupDialog } from "./followup";
 import { ThemeButton } from "./theme-button";
 import { Icon } from "./eva-icon";
 
@@ -9,10 +11,21 @@ import { createPortal } from "react-dom";
 import { action, message, supabase } from "./client";
 import { CustomerCatalog } from "./customer-catalog";
 import { Billing } from "./billing";
+import { LocationSettings } from "./location-settings";
+import { DeliveryResults, DriverWorkspace, DriverAssignments } from "./driver-workspace";
+import { MasterSync } from "./master-sync";
+import { TransactionImport } from "./transaction-import";
+import { TransactionLookup } from "./transaction-lookup";
+import { GlobalSearch } from "./global-search";
+import { Loading } from "./dashboard-ui";
+import { SalesDashboard } from "./sales-dashboard";
+import { SalesVisitBoard } from "./sales-visit-board";
+import { ReceivablesDashboard } from "./receivables-dashboard";
+import receivablesStyles from "./receivables-dashboard.module.css";
 import { CreditWorkspace } from "./credit-workspace";
 import teamStyles from "./team-editor.module.css";
 import { RouteCatalogAdmin } from "./route-catalog";
-import { Notifications } from "./notifications";
+import { NotificationBell, Notifications } from "./notifications";
 import { Fragment, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 type Company = { id: string; name: string; netsuite_account: string | null };
@@ -22,9 +35,9 @@ type CustomerLocation = { location: string };
 type SalesRep = { sales_rep: string };
 const operationalLabels = { billing: "Facturación", credits_returns: "Créditos y Retornos", collections: "Cuentas por Cobrar" };
 type OperationalRole = keyof typeof operationalLabels;
-type Member = { operational_roles: OperationalRole[]; additional_role_ids: string[]; user_id: string; email: string; role_id: string; department_id: string | null; customer_location: string | null; sales_rep: string | null; active: boolean };
-type Invitation = { operational_roles: OperationalRole[]; additional_role_ids: string[]; email: string; role_id: string; expires_at: string; customer_location: string | null; sales_rep: string | null };
-type BusinessPanel = "dashboard" | "customers" | "team" | "route-catalog";
+type Member = { operational_roles: OperationalRole[]; additional_role_ids: string[]; additional_locations: string[]; user_id: string; email: string; role_id: string; department_id: string | null; customer_location: string | null; sales_rep: string | null; active: boolean };
+type Invitation = { operational_roles: OperationalRole[]; additional_role_ids: string[]; additional_locations: string[]; email: string; role_id: string; expires_at: string; customer_location: string | null; sales_rep: string | null };
+type BusinessPanel = "drivers" | "sellers" | "billing" | "credits" | "notifications" | "sales" | "receivables" | "dashboard" | "customers" | "team" | "route-catalog" | "config";
 type BusinessStats = {
   customers: number; employees: number; sales: number; drivers: number; sales_unassigned: number;
   inactive: number; pending: number; last_import: { name: string; date: string } | null;
@@ -36,10 +49,13 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 export function Portal({ mode }: { mode: PortalMode }) {
+  const [language, setLanguage] = useState<"es" | "en">("es");
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
   const [branding, setBranding] = useState<HTMLSpanElement | null>(null);
   const [navigation, setNavigation] = useState<HTMLDivElement | null>(null);
+  const [syncSlot, setSyncSlot] = useState<HTMLDivElement | null>(null);
+  const [searchSlot, setSearchSlot] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!supabase) return;
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, current) => {
@@ -48,21 +64,21 @@ export function Portal({ mode }: { mode: PortalMode }) {
     });
     return () => subscription.unsubscribe();
   }, []);
-  return <>
-    <header className="portal-header">
+  return <PortalLanguage.Provider value={language}>
+    <header className={`portal-header ${receivablesStyles.portalHeader}`}>
       <div className="portal-brand"><Link href="/" className="brand"><span className="brand-mark"><Icon name="spark" /></span>EVA</Link><span ref={setBranding} /></div>
+      <div className="eva-search-slot" ref={setSearchSlot} />
       <div className="portal-navigation" ref={setNavigation} />
-      <div className="session"><ThemeButton />
-      {session && <><span>{session.user.email}</span>
-      <button className="secondary" onClick={() => void supabase?.auth.signOut()}><Icon name="logout" />Cerrar sesión</button>
-    </>}</div></header>
+      <div className="session"><div className="eva-header-actions" ref={setSyncSlot} />
+        {session ? <AccountMenu key={session.user.id} userId={session.user.id} email={session.user.email ?? ""} profile={session.user.user_metadata} setLanguage={setLanguage} /> : <ThemeButton />}
+      </div></header>
     <main>
       {!supabase ? <p role="alert">Configura las variables públicas de Supabase para iniciar EVA.</p>
-        : !ready ? <p role="status">Cargando sesión…</p>
-        : session ? <Workspace key={session.user.id} session={session} mode={mode} branding={branding} navigation={navigation} />
+        : !ready ? <Loading>Cargando sesión…</Loading>
+        : session ? <Workspace key={session.user.id} session={session} mode={mode} branding={branding} navigation={navigation} searchSlot={searchSlot} syncSlot={syncSlot} />
         : <Login mode={mode} />}
     </main>
-  </>;
+  </PortalLanguage.Provider>;
 }
 
 function Login({ mode }: { mode: PortalMode }) {
@@ -115,12 +131,11 @@ function Login({ mode }: { mode: PortalMode }) {
   </div>;
 }
 
-function Workspace({ session, mode, branding, navigation }: {
-  session: Session; mode: PortalMode; branding: HTMLSpanElement | null; navigation: HTMLDivElement | null;
+function Workspace({ session, mode, branding, navigation, searchSlot, syncSlot }: {
+  session: Session; mode: PortalMode; branding: HTMLSpanElement | null; navigation: HTMLDivElement | null; searchSlot: HTMLDivElement | null; syncSlot: HTMLDivElement | null;
 }) {
   const [loaded, setLoaded] = useState(false);
   const [hasMembership, setHasMembership] = useState(false);
-  const [employeeCompanies, setEmployeeCompanies] = useState<string[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [selected, setSelected] = useState("");
@@ -138,8 +153,6 @@ function Workspace({ session, mode, branding, navigation }: {
     if (result.error || memberships.error) throw new Error((result.error || memberships.error)!.message);
     const visible = result.data.filter((company) =>
       memberships.data.some((membership) => membership.company_id === company.id));
-    setEmployeeCompanies(memberships.data.filter(({ company_roles }) => company_roles.access_level === "employee")
-      .map(({ company_id }) => company_id));
     setCompanies(visible);
     setHasMembership(memberships.data.length > 0);
     setPending(invitations);
@@ -188,6 +201,7 @@ function Workspace({ session, mode, branding, navigation }: {
   </div>;
 
   return <>
+    {searchSlot && company && createPortal(<GlobalSearch key={company.id} company={company} />, searchSlot)}
     {branding && company && createPortal(<>
       <span className="portal-divider" aria-hidden="true"> | </span>
       {mode === "business" && companies.length > 1
@@ -211,23 +225,20 @@ function Workspace({ session, mode, branding, navigation }: {
         ? <Link href="/business/register">Registrar mi primera empresa</Link>
         : <p>Esta cuenta aún no tiene acceso activo a una empresa.</p>}
     </Section>}
-    {company && employeeCompanies.includes(company.id) && <div className="employee-workspace" key={company.id}>
-      <div className="employee-workspace-main"><Team company={company} session={session} navigation={navigation} /></div>
-      <aside className="employee-workspace-notifications" aria-label="Bandeja de notificaciones">
-        <Notifications company={company.id} />
-      </aside>
-    </div>}
-    {company && !employeeCompanies.includes(company.id) && <Team key={company.id} company={company} session={session} navigation={navigation} />}
+    {company && <Team key={company.id} company={company} session={session} navigation={navigation} syncSlot={syncSlot} />}
   </>;
 }
 
-function Team({ company, session, navigation }: {
-  company: Company; session: Session; navigation: HTMLDivElement | null;
+function Team({ company, session, navigation, syncSlot }: {
+  company: Company; session: Session; navigation: HTMLDivElement | null; syncSlot: HTMLDivElement | null;
 }) {
+  const t = usePortalText();
+  const [chat, setChat] = useState(false);
+  const [syncRevision, setSyncRevision] = useState(0);
   const [panel, setPanel] = useState<BusinessPanel>("dashboard");
   const [invitationRevision, setInvitationRevision] = useState(0);
   const [editingMember, setEditingMember] = useState<string>();
-  const [employeePanel, setEmployeePanel] = useState<"billing" | "credits" | "customers">("billing");
+  const [employeePanel, setEmployeePanel] = useState<"billing" | "credits" | "customers" | "receivables" | "agenda" | "notifications" | "visits" | "deliveries">();
   const [data, setData] = useState<{ roles: Role[]; locations: CustomerLocation[]; salesReps: SalesRep[]; members: Member[]; invitations: Invitation[]; departments: { id: string; name: string }[] }>();
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -239,8 +250,8 @@ function Team({ company, session, navigation }: {
       supabase!.from("company_roles").select("id,name,access_level").eq("company_id", id).order("name"),
       supabase!.rpc("company_customer_locations", { target_company: id }),
       supabase!.rpc("company_sales_reps", { target_company: id }),
-      supabase!.from("company_members").select("user_id,email,role_id,department_id,customer_location,sales_rep,active,operational_roles,additional_role_ids").eq("company_id", id).order("email"),
-      supabase!.from("company_invitations").select("email,role_id,expires_at,customer_location,sales_rep,operational_roles,additional_role_ids").eq("company_id", id).order("email"),
+      supabase!.from("company_members").select("user_id,email,role_id,department_id,customer_location,sales_rep,active,operational_roles,additional_role_ids,additional_locations").eq("company_id", id).order("email"),
+      supabase!.from("company_invitations").select("email,role_id,expires_at,customer_location,sales_rep,operational_roles,additional_role_ids,additional_locations").eq("company_id", id).order("email"),
       supabase!.from("departments").select("id,name").eq("company_id", id),
     ]);
     const failure = roles.error || locations.error || salesReps.error || members.error || invitations.error || departments.error;
@@ -289,8 +300,20 @@ function Team({ company, session, navigation }: {
   const currentRole = findRole(current?.role_id);
   const access = currentRole?.access_level;
   const mode = assignmentType(currentRole?.name);
+  const assignedRoles = [currentRole, ...(current?.additional_role_ids ?? []).map(findRole)];
+  const salesRole = assignedRoles.some((role) => assignmentType(role?.name) === "sales");
+  const driverRole = assignedRoles.some((role) => assignmentType(role?.name) === "driver");
+  const chatEntry = <><button type="button" className="eva-floating-chat" onClick={() => setChat(true)}><Icon name="message" />{t("Hablar con EVA", "Talk to EVA")}</button>
+    {chat && <FollowupDialog chat company={id} token={session.access_token} user={session.user.id}
+      canManage={access === "owner" || access === "admin"} onClose={() => setChat(false)} onChange={() => setSyncRevision((value) => value + 1)} />}</>;
   const assigned = mode === "sales" ? current?.sales_rep : current?.customer_location;
   const assignmentLabel = mode === "sales" ? "Sales Rep" : "Customer Location";
+  const isAdmin = access === "owner" || access === "admin";
+  const master = syncSlot && current?.active && createPortal(<>
+    {company.netsuite_account === "5616726" && <MasterSync revision={syncRevision} companyId={id} token={session.access_token}
+      admin={isAdmin} reload={() => setSyncRevision((version) => version + 1)} />}
+    <NotificationBell company={id} onOpen={() => isAdmin ? setPanel("notifications") : setEmployeePanel("notifications")} />
+  </>, syncSlot);
   if (access !== "owner" && access !== "admin") {
     if (access !== "employee" || !current?.active) return <p>Sin acceso activo.</p>;
     const department = data.departments.find(({ id }) => id === current?.department_id);
@@ -299,22 +322,46 @@ function Team({ company, session, navigation }: {
       return label === "facturacion" || label === "billing";
     });
     const creditRole = current.operational_roles.includes("credits_returns") && company.netsuite_account === "5616726";
-    const activePanel = employeePanel === "credits" && creditRole ? "credits"
-      : employeePanel === "billing" && billingRole ? "billing" : "customers";
+    const collectionRole = company.netsuite_account === "5616726" && (current.operational_roles.includes("collections") ||
+      displayRoleName(currentRole?.name) === "Cuentas por Cobrar");
+    const initialPanel = collectionRole ? "receivables" : billingRole ? "billing" : salesRole ? "visits" : driverRole ? "deliveries" : "customers";
+    const requestedPanel = employeePanel ?? initialPanel;
+    const activePanel = requestedPanel === "credits" && creditRole ? "credits"
+      : requestedPanel === "billing" && billingRole ? "billing"
+      : requestedPanel === "receivables" && collectionRole ? "receivables"
+      : requestedPanel === "deliveries" && driverRole ? "deliveries"
+      : requestedPanel === "visits" && salesRole ? "visits"
+      : requestedPanel === "agenda" || requestedPanel === "notifications" ? requestedPanel : "customers";
     return <>
+      {master}
+      {chatEntry}
       {navigation && createPortal(<nav className="business-navigation" aria-label="Panel del empleado">
         {billingRole && <button className="secondary" aria-current={activePanel === "billing" ? "page" : undefined}
-          onClick={() => setEmployeePanel("billing")}><Icon name="invoice" />Facturación</button>}
+          onClick={() => setEmployeePanel("billing")}><Icon name="invoice" />{t("Facturación", "Billing")}</button>}
         {creditRole && <button className="secondary" aria-current={activePanel === "credits" ? "page" : undefined}
-          onClick={() => setEmployeePanel("credits")}><Icon name="invoice" />Créditos y Retornos</button>}
+          onClick={() => setEmployeePanel("credits")}><Icon name="invoice" />{t("Créditos y Retornos", "Credits and returns")}</button>}
+        {collectionRole && <button className="secondary" aria-current={activePanel === "receivables" ? "page" : undefined}
+          onClick={() => setEmployeePanel("receivables")}><Icon name="invoice" />{t("Cobranzas", "Receivables")}</button>}
+        {driverRole && <button className="secondary" aria-current={activePanel === "deliveries" ? "page" : undefined}
+          onClick={() => setEmployeePanel("deliveries")}><Icon name="truck" />{t("Mis entregas", "My deliveries")}</button>}
+        {salesRole && <button className="secondary" aria-current={activePanel === "visits" ? "page" : undefined}
+          onClick={() => setEmployeePanel("visits")}><Icon name="sales" />{t("Ventas", "Sales")}</button>}
         <button className="secondary" aria-current={activePanel === "customers" ? "page" : undefined}
-          onClick={() => setEmployeePanel("customers")}><Icon name="calendar" />Clientes y agenda</button>
+          onClick={() => setEmployeePanel("customers")}><Icon name="people" />{t("Clientes", "Customers")}</button>
+        <button className="secondary" aria-current={activePanel === "agenda" ? "page" : undefined}
+          onClick={() => setEmployeePanel("agenda")}><Icon name="calendar" />{t("Agenda", "Calendar")}</button>
+        <button className="secondary" aria-current={activePanel === "notifications" ? "page" : undefined}
+          onClick={() => setEmployeePanel("notifications")}><Icon name="bell" />{t("Avisos", "Notifications")}</button>
       </nav>, navigation)}
       {billingRole && <div hidden={activePanel !== "billing"}>
         <Billing company={company} user={session.user.id} token={session.access_token} territory={current?.customer_location} active={activePanel === "billing"} />
       </div>}
       {creditRole && <div hidden={activePanel !== "credits"}><CreditWorkspace companyId={id} /></div>}
-      {activePanel === "customers" && <CustomerCatalog company={company} token={session.access_token} user={session.user.id}
+      {collectionRole && <div hidden={activePanel !== "receivables"}><ReceivablesDashboard key={id} revision={syncRevision} companyId={id} scoped /></div>}
+      {activePanel === "deliveries" && <DriverWorkspace key={id} companyId={id} />}
+      {activePanel === "visits" && <SalesDashboard companyId={id} cad={company.netsuite_account === "5616726"} revision={syncRevision} canSync={false} />}
+      {activePanel === "notifications" && <Notifications company={id} />}
+      {(activePanel === "customers" || activePanel === "agenda") && <CustomerCatalog key={syncRevision} view={activePanel === "agenda" ? "agenda" : "clients"} company={company} token={session.access_token} user={session.user.id}
       mode={mode === "driver" || !assigned ? "shared" : mode === "sales" ? "sales" : "employee"}
       profile={<details className="card employee-profile">
         <summary>Perfil del empleado</summary>
@@ -330,19 +377,48 @@ function Team({ company, session, navigation }: {
     target_role: String(input.get("role")),
     extra_roles: input.getAll("operational_roles").map(String),
     additional_role_ids: input.getAll("additional_role_ids").map(String),
+    additional_locations: input.getAll("additional_locations").map(String),
     target_location: String(input.get("location") || ""),
     target_sales_rep: String(input.get("sales_rep") || ""),
   });
 
   return <>
+    {master}
+      {chatEntry}
     {navigation && createPortal(<nav className="business-navigation" aria-label="Control de empresa">
       <button className="secondary" aria-current={panel === "dashboard" ? "page" : undefined} onClick={() => setPanel("dashboard")}><Icon name="grid" />Dashboard</button>
-      <button className="secondary" aria-current={panel === "customers" ? "page" : undefined} onClick={() => setPanel("customers")}><Icon name="people" />Clientes</button>
-      <button className="secondary" aria-current={panel === "team" ? "page" : undefined} onClick={() => setPanel("team")}><Icon name="people" />Equipo</button>
-      <button className="secondary" aria-current={panel === "route-catalog" ? "page" : undefined} onClick={() => setPanel("route-catalog")}><Icon name="route" />Catálogo de rutas</button>
+      <button className="secondary" aria-current={panel === "customers" ? "page" : undefined} onClick={() => setPanel("customers")}><Icon name="people" />{t("Clientes", "Customers")}</button>
+      {company.netsuite_account === "5616726" && <button className="secondary" aria-current={panel === "receivables" ? "page" : undefined}
+        onClick={() => setPanel("receivables")}><Icon name="invoice" />{t("Cobranzas", "Receivables")}</button>}
+      <button className="secondary" aria-current={panel === "sales" ? "page" : undefined}
+        onClick={() => setPanel("sales")}><Icon name="sales" />{t("Ventas", "Sales")}</button>
+      <button className="secondary" onClick={() => setPanel("drivers")}><Icon name="truck" />{t("Conductores", "Drivers")}</button>
+      <button className="secondary" onClick={() => setPanel("sellers")}><Icon name="people" />{t("Vendedores", "Sales reps")}</button>
+      <button className="secondary" onClick={() => setPanel("billing")}><Icon name="invoice" />{t("Facturación", "Billing")}</button>
+      {company.netsuite_account === "5616726" && <button className="secondary" onClick={() => setPanel("credits")}><Icon name="invoice" />{t("Créditos y Retornos", "Credits and returns")}</button>}
+      <button className="secondary" onClick={() => setPanel("notifications")}><Icon name="bell" />{t("Avisos", "Notifications")}</button>
+      <button className="secondary" aria-current={panel === "team" ? "page" : undefined} onClick={() => setPanel("team")}><Icon name="people" />{t("Equipo", "Team")}</button>
+      <button className="secondary" aria-current={panel === "route-catalog" ? "page" : undefined} onClick={() => setPanel("route-catalog")}><Icon name="route" />{t("Catálogo de rutas", "Routes")}</button>
+      <button className="secondary" aria-current={panel === "config" ? "page" : undefined}
+        onClick={() => setPanel("config")}><Icon name="settings" />{t("Config", "Settings")}</button>
     </nav>, navigation)}
-    {panel === "dashboard" && <BusinessDashboard company={company.id} onNavigate={setPanel} />}
-    {panel === "customers" && <CustomerCatalog company={company} token={session.access_token} user={session.user.id} mode="business" onImport={load} />}
+    {panel === "receivables" && company.netsuite_account === "5616726" && <ReceivablesDashboard key={id} revision={syncRevision} companyId={id} />}
+    {panel === "drivers" && <DeliveryResults companyId={id} />}
+    {panel === "sellers" && <SalesVisitBoard companyId={id} canEdit showSummary />}
+    {panel === "billing" && <Billing company={company} user={session.user.id} token={session.access_token} active />}
+    {panel === "credits" && <CreditWorkspace companyId={id} />}
+    {panel === "notifications" && <Notifications company={id} />}
+    {panel === "sales" && <SalesDashboard key={id} revision={syncRevision} companyId={id} cad={company.netsuite_account === "5616726"} />}
+    {panel === "dashboard" && <BusinessDashboard key={syncRevision} company={company.id} onNavigate={setPanel} />}
+    {panel === "customers" && <CustomerCatalog key={syncRevision} company={company} token={session.access_token} user={session.user.id} mode="business" onImport={load} />}
+    {panel === "config" && <>
+      {company.netsuite_account === "5616726" && <TransactionImport key={id} companyId={id} reload={() => setSyncRevision((version) => version + 1)} />}
+      {company.netsuite_account === "5616726" && <TransactionLookup key={id} companyId={id} kind="other" />}
+      <RouteCatalogAdmin companyId={id} fleetOnly />
+      <LocationSettings companyId={id} locations={locations.map(({ location }) => location)} />
+      <DriverAssignments key={id} companyId={id} drivers={members.filter((member) => member.active &&
+        [member.role_id, ...member.additional_role_ids].some((roleId) => assignmentType(findRole(roleId)?.name) === "driver"))} />
+    </>}
     {panel === "route-catalog" && <RouteCatalogAdmin key={company.id} companyId={company.id} />}
     {panel === "team" && <>
     {error && <p role="alert">{error}</p>}
@@ -394,7 +470,7 @@ function Team({ company, session, navigation }: {
         <span>{item.email} · {[...new Set([displayRoleName(findRole(item.role_id)?.name), ...item.operational_roles.map((key) => operationalLabels[key]), ...item.additional_role_ids.map((roleId) => displayRoleName(findRole(roleId)?.name)).filter(Boolean)])].join(", ")} · {assignmentText(findRole(item.role_id)?.name, item)} · {new Date(item.expires_at) > new Date() ? "Pendiente" : "Vencida"}</span>
         {assignable.some((role) => role.id === item.role_id) && <>
           <button className="secondary" disabled={busy} onClick={() => void change("invite_employee_with_assignment", {
-            employee_email: item.email, target_role: item.role_id, extra_roles: item.operational_roles, additional_role_ids: item.additional_role_ids,
+            employee_email: item.email, target_role: item.role_id, extra_roles: item.operational_roles, additional_role_ids: item.additional_role_ids, additional_locations: item.additional_locations,
             target_location: item.customer_location || "", target_sales_rep: item.sales_rep || "",
           }, "")}>Reenviar correo</button>
           <button className="link" disabled={busy}
@@ -403,7 +479,7 @@ function Team({ company, session, navigation }: {
       </div>)}
     </Section>
     <Section title="Roles">
-        <ul>{roles.map((role) => <li key={role.id}>{role.name}</li>)}</ul>
+        <ul>{roles.map((role) => <li key={role.id}>{displayRoleName(role.name)}</li>)}</ul>
         <form className="row" onSubmit={(event) => formAction(event, "add_company_role", (input) => ({
           role_name: input.get("name"),
         }), "Rol creado.")}>
@@ -432,15 +508,16 @@ function BusinessDashboard({ company, onNavigate }: {
   }, [company]);
 
   if (error) return <p role="alert">{error}</p>;
-  if (!stats) return <p role="status">Cargando indicadores…</p>;
+  if (!stats) return <Loading>Cargando indicadores…</Loading>;
 
   const metrics = [
     { label: "Clientes", icon: "people", value: stats.customers, target: "customers" },
     { label: "Empleados activos", icon: "grid", value: stats.employees, target: "team" },
-    { label: "Vendedores activos", icon: "invoice", value: stats.sales, target: "team" },
-    { label: "Conductores activos", icon: "route", value: stats.drivers, target: "team" },
+    { label: "Vendedores activos", icon: "sales", value: stats.sales, target: "sales" },
+    { label: "Conductores activos", icon: "truck", value: stats.drivers, target: "team" },
   ] as const;
   return <>
+    <div className="eva-dashboard-heading"><h1>Panel principal</h1></div>
     <section aria-label="Indicadores de la empresa" className="business-metrics">
       {metrics.map(({ label, icon, value, target }) => <button className="card business-metric" key={label}
         onClick={() => onNavigate(target)}>
@@ -470,7 +547,7 @@ function displayRoleName(name?: string) {
   const label = name?.trim() || "";
   // Older catalog records can contain UTF-8 for ó interpreted as Latin-1.
   if (/^facturaci(?:Ã³|ó|o)n$/i.test(label)) return "Facturación";
-  if (/^secretar(?:Ã[­í]|í|i)a$/i.test(label)) return "Secretaría";
+  if (/^secretar(?:Ã[­í]?|í|i)a$/i.test(label)) return "Secretaría";
   if (/^cuentas por cobrar$/i.test(label)) return "Cuentas por Cobrar";
   return label;
 }
@@ -482,11 +559,11 @@ function assignmentType(role?: string) {
   return "location";
 }
 
-function assignmentText(role: string | undefined, item: Pick<Invitation, "customer_location" | "sales_rep">) {
+function assignmentText(role: string | undefined, item: Pick<Invitation, "customer_location" | "additional_locations" | "sales_rep">) {
   switch (assignmentType(role)) {
     case "sales": return item.sales_rep || "Sales Rep sin asignar";
     case "driver": return "Sin asignación de clientes";
-    default: return item.customer_location || "Sin ubicación asignada";
+    default: return [item.customer_location, ...item.additional_locations].filter(Boolean).join(" · ") || "Sin ubicación asignada";
   }
 }
 
@@ -498,9 +575,11 @@ function AssignmentFields({ roles, locations, salesReps, member }: {
   const isSales = kind === "sales";
   const value = isSales ? member?.sales_rep : member?.customer_location;
   const options = isSales ? salesReps.map(({ sales_rep }) => sales_rep) : locations.map(({ location }) => location);
-  const label = isSales ? "Sales Rep" : "Customer Location";
+  const label = isSales ? "Vendedor" : "Locación principal";
 
   const [extra, setExtra] = useState<OperationalRole[]>(member?.operational_roles ?? []);
+  const [primaryLocation, setPrimaryLocation] = useState(member?.customer_location ?? "");
+  const [selectedLocations, setSelectedLocations] = useState(member?.additional_locations ?? []);
   const [additional, setAdditional] = useState(member?.additional_role_ids ?? []);
   const mainName = displayRoleName(roles.find((role) => role.id === roleId)?.name);
 
@@ -550,11 +629,34 @@ function AssignmentFields({ roles, locations, salesReps, member }: {
       </fieldset>
     </div>
     {roleId && kind !== "driver" && <label>{label}
-      <select key={kind} name={isSales ? "sales_rep" : "location"} defaultValue={value || ""} required={!member}>
+      <select key={kind} name={isSales ? "sales_rep" : "location"} defaultValue={value || ""} required={!member}
+        onChange={(event) => {
+          if (isSales) return;
+          const next = event.target.value;
+          setPrimaryLocation(next);
+          setSelectedLocations((previous) => previous.filter((location) => location !== next));
+        }}>
         <option value="" disabled>{options.length ? "Seleccionar" : "Importa clientes para cargar opciones"}</option>
         {value && !options.includes(value) && <option value={value}>{value}</option>}
         {options.map((option) => <option key={option} value={option}>{option}</option>)}
       </select>
     </label>}
+    {roleId && !isSales && additional.some((id) => assignmentType(roles.find((role) => role.id === id)?.name) === "sales") &&
+      <label>Vendedor<select name="sales_rep" defaultValue={member?.sales_rep || ""} required>
+        <option value="">Seleccionar</option>{salesReps.map(({ sales_rep }) => <option key={sales_rep}>{sales_rep}</option>)}
+      </select></label>}
+    {roleId && <fieldset className={teamStyles.permissions}>
+      <legend>Locaciones adicionales</legend>
+      <div className={teamStyles.options}>
+        {[...new Set([...locations.map(({ location }) => location), ...selectedLocations])].sort().map((location) =>
+          <label key={location}><input type="checkbox" name="additional_locations" value={location}
+            disabled={kind === "location" && location === primaryLocation}
+            checked={kind === "location" && location === primaryLocation || selectedLocations.includes(location)}
+            onChange={(event) => {
+              const checked = event.target.checked;
+              setSelectedLocations((previous) => checked ? [...previous, location] : previous.filter((item) => item !== location));
+            }} />{location}</label>)}
+      </div>
+    </fieldset>}
   </>;
 }
