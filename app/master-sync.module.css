@@ -1,9 +1,17 @@
-:global(.eva-master-sync) .panel:global(.eva-sync-results) {
-  width: min(23rem, 90vw);
-  max-height: min(78vh, 40rem);
+.panel {
+  inset: 1rem 1rem auto auto;
+  margin: 0;
+  width: min(23rem, calc(100vw - 2rem));
+  max-height: min(88dvh, 40rem);
+  overflow: auto;
   padding: .85rem;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 1rem;
+  box-shadow: 0 1rem 3rem #17173842;
 }
+.panel::backdrop { background: rgb(25 22 47 / 28%); }
 
 .header { display: flex; align-items: center; gap: .65rem; margin-bottom: .8rem; }
 .header strong { flex: 1; font-size: 1.06rem; }
