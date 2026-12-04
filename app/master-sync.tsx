@@ -5,6 +5,7 @@ import { usePortalText } from "./account-menu";
 import { message, supabase } from "./client";
 import { Icon } from "./eva-icon";
 import { requestNetSuite } from "./netsuite-bridge";
+import { syncProductSales } from "./product-sales";
 import { syncCustomerCatalog } from "./netsuite-sync";
 import { syncRecentTransactionArchive } from "./transaction-archive";
 
@@ -73,6 +74,7 @@ export function MasterSync({ companyId, cad, token, reload }: {
       const { from, to } = await syncRecentTransactionArchive(companyId);
       if (isCurrent()) {
         await syncCustomerCatalog(companyId, token, { from, to });
+        await syncProductSales(companyId, to);
         succeeded = true;
       }
     } catch (error) {

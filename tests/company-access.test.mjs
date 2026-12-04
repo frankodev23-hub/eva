@@ -901,7 +901,8 @@ test("empresa, invitaciones, roles y revocación con RLS", async () => {
     await assert.rejects(query("select import_credit_products($1,$2::jsonb)", [company, stock]), /Sin acceso/);
     await db.exec("reset role");
     for (const migration of ["20261203000000_credit_product_master.sql", "20261203001000_credit_product_optional_fields.sql",
-      "20261204003000_mobile_credit_drafts.sql", "20261204004000_alphanumeric_product_upc.sql", "20261204005000_product_upc_dots.sql"]) {
+      "20261204003000_mobile_credit_drafts.sql", "20261204004000_alphanumeric_product_upc.sql", "20261204005000_product_upc_dots.sql",
+      "20261204006000_product_sales_history.sql", "20261204007000_product_sales_optional_fields.sql", "20261204008000_product_sales_mixed_amounts.sql", "20261204009000_product_sales_weekend_sync.sql"]) {
       await db.exec(await readFile(new URL(`../supabase/migrations/${migration}`, import.meta.url), "utf8"));
     }
     await login(employee);
@@ -916,6 +917,29 @@ test("empresa, invitaciones, roles y revocación con RLS", async () => {
     assert.deepEqual(await query("select po from credit_drafts where id=$1", [savedCredit]), [{ po: "PO-2" }]);
     await login(other);
     assert.deepEqual(await query("select id from credit_drafts where id=$1", [savedCredit]), []);
+    const productRows = JSON.stringify([{ date: "2026-12-04", invoice: "INV369224", customer: "Example",
+      customer_id: "1001", code: "12-0291", description: "Producto UPC", quantity: "1", unit_price: "0", total: "0", seller: "" }]);
+    const writeProducts = "select save_eva_product_sales($1,$2::jsonb,null,null) as imported";
+    const readProducts = "select invoice from read_eva_customer_products($1,'1001','INV369224',null,null,0)";
+    const readCreditPrices = "select sales_price from read_eva_credit_product_sales($1,'12-0291',array['1001'],0)";
+    await assert.rejects(query(writeProducts,[company,productRows]), /Sin acceso/);
+    assert.deepEqual(await query(readProducts,[company]), []);
+    assert.deepEqual(await query(readCreditPrices,[company]), []);
+    await login(employee);
+    assert.equal((await query(writeProducts,[company,productRows]))[0].imported, 1);
+    assert.equal((await query(writeProducts,[company,productRows]))[0].imported, 0);
+    const withoutPrice = JSON.stringify([{ ...JSON.parse(productRows)[0], invoice: "", customer: "", quantity: null, unit_price: null, total: null }]);
+    assert.equal((await query(writeProducts,[company,withoutPrice]))[0].imported, 1);
+    assert.deepEqual((await query(readCreditPrices,[company])).map(({ sales_price }) => Number(sales_price)), [0]);
+    await login(owner);
+    const adjustment = JSON.stringify([{ ...JSON.parse(productRows)[0], invoice: "INV-DISCOUNT", quantity: null,
+      unit_price: "-5", total: "-349.84", raw_values: { quantity: "." } }]);
+    assert.equal((await query(writeProducts,[company,adjustment]))[0].imported, 1);
+    const [discount] = await query("select unit_price,raw_values from read_eva_customer_products($1,'1001','INV-DISCOUNT',null,null,0)",[company]);
+    assert.equal(Number(discount.unit_price), -5);
+    assert.deepEqual(discount.raw_values,{ quantity: "." });
+    assert.deepEqual((await query(readCreditPrices,[company])).map(({ sales_price }) => Number(sales_price)), [0]);
+    assert.deepEqual(await query(readProducts,[company]), [{ invoice: "INV369224" }]);
   } finally {
     await db.close();
   }

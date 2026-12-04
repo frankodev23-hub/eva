@@ -83,10 +83,15 @@ export function normalizeTransactions(rows: Record<string, string>[], firstRow =
   return [...seen.values()];
 }
 
-export function parseTransactionCsv(input: string) {
-  const source = input.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n") + "\n";
-  const delimiter = [",", ";", "\t"].find((char) => source.split("\n", 1)[0].split(char).length >= 3);
-  if (!delimiter) throw new Error("No se encontraron los encabezados del CSV.");
+export function readCsvRows(input: string, separator?: string) {
+  const content = input.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").trimStart();
+  const directive = /^sep=([,;\t])[ ]*\n/i.exec(content);
+  const source = (directive ? content.slice(directive[0].length).trimStart() : content) + "\n";
+  const header = source.split("\n", 1)[0].replace(/"(?:[^"]|"")*"/g, "");
+  const delimiter = separator ?? directive?.[1] ?? [",", ";", "\t"]
+    .map((separator) => ({ separator, count: header.split(separator).length - 1 }))
+    .sort((a, b) => b.count - a.count).find(({ count }) => count >= 2)?.separator;
+  if (!delimiter) throw new Error("No se encontraron los encabezados. Exporta la hoja como CSV UTF-8 o texto tabulado.");
   const rows: string[][] = [];
   let row: string[] = [];
   let value = "";
@@ -102,7 +107,11 @@ export function parseTransactionCsv(input: string) {
     } else value += char;
   }
   if (quoted) throw new Error("El CSV contiene comillas sin cerrar.");
-  const [header, ...records] = rows;
+  return rows;
+}
+
+export function parseTransactionCsv(input: string) {
+  const [header, ...records] = readCsvRows(input);
   const columns = (header ?? []).map((cell) => cell.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim());
   if (!["type", "document number", "date created"].every((column) => columns.includes(column))) {
     throw new Error("El CSV debe incluir Type, Document Number y Date Created.");

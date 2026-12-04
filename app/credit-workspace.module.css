@@ -118,3 +118,39 @@
 .scanPhoto label { position: relative; display: inline-flex; align-items: center; min-height: 44px; padding-inline: .55rem; border: 1px solid var(--border); border-radius: .55rem; cursor: pointer; overflow: hidden; }
 .scanPhoto label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .scanPhoto input { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
+
+.shortTab { display: none; }
+.rowText { min-width: 0; display: grid; gap: .15rem; }
+.rowText :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rowActions { display: flex; align-items: center; gap: .3rem; }
+.scanPhoto label { gap: .4rem; }
+@media (max-width: 760px) {
+  .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .24rem; border: 0; }
+  .tabs button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .2rem; min-width: 0; padding: .38rem .1rem; font-size: .68rem; }
+  .fullTab { display: none; }
+  .shortTab { display: inline; }
+  .header { gap: .55rem; padding: .6rem; border-radius: .65rem; }
+  .header .customer { grid-row: 2; }
+  .selected:empty { display: none; }
+  .selected { grid-row: 3; }
+  .fields label { min-width: 0; }
+  .fields label span, .productDialog :is(.scannerControls, .scanPhoto) label { display: flex; align-items: center; gap: .25rem; }
+  .shops { display: grid; }
+  .shops li { justify-content: space-between; }
+  .shops li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .shops button { flex: 0 0 44px; min-height: 44px; }
+  .mobileItems li, .saved li { grid-template-columns: minmax(0, 1fr) auto; align-items: center; justify-items: stretch; padding: .45rem; gap: .35rem; }
+  .rowActions button, .saved li button { justify-content: center; min-width: 44px; padding-inline: .35rem; }
+  .mobileItems > button { width: 100%; justify-content: center; }
+  .productDialog .scanPhoto { display: grid; grid-template-columns: 1fr 1fr; }
+  .productDialog .scanPhoto label { justify-content: center; }
+  .productDialog .productSearch { grid-template-columns: minmax(6.5rem, 1fr) minmax(0, 1.4fr); }
+}
+
+@media (max-width: 760px) {
+  .header .candidates { position: static; max-height: 10rem; }
+  .mobileItems .rowText, .saved .rowText { display: flex; align-items: baseline; gap: .35rem; }
+  .mobileItems .rowText strong, .saved .rowText strong { flex: 1 1 auto; }
+  .mobileItems .rowText small, .saved .rowText small { flex: 0 1 auto; }
+  .productDialog > button { width: 100%; justify-content: center; margin-top: .4rem; }
+}

@@ -1,5 +1,7 @@
 "use client";
 
+import { CustomerProductSales } from "./customer-product-sales";
+
 import { usePortalText } from "./account-menu";
 import { DashboardMetrics, Loading } from "./dashboard-ui";
 import { Phone, ExternalLink, Store, Pencil } from "lucide-react";
@@ -302,6 +304,7 @@ export function CustomerDialog({ customer, companyId, account, onClose }: {
       {account === "5616726" && <CustomerFinances key={customer.internal_id} companyId={companyId} customerId={customer.internal_id} />}
     </div>
     <CustomerEvaDetails companyId={companyId} customerId={customer.internal_id} />
+    {account === "5616726" && <CustomerProductSales companyId={companyId} customerId={customer.internal_id} />}
     <dl className={styles.details}>{info.filter(({ value }) => typeof value !== "string" || (value !== "—" && value.trim())).map((field) => { const { label, icon, value } = field; return <div key={label} className={"wide" in field ? styles.fullWidth : undefined}>
       <dt>{icon ? <Icon name={icon} /> : <Phone size={16} aria-hidden="true" />}{label}</dt><dd>{value}</dd>
     </div>; })}</dl>

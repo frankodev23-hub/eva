@@ -66,6 +66,14 @@ export function Portal({ mode }: { mode: PortalMode }) {
     });
     return () => subscription.unsubscribe();
   }, []);
+  useEffect(() => {
+    if (!navigation) return;
+    function closeAfterSelection(event: MouseEvent) {
+      if (event.target instanceof Element && event.target.closest(".business-navigation button")) setMenuOpen(false);
+    }
+    navigation.addEventListener("click", closeAfterSelection);
+    return () => navigation.removeEventListener("click", closeAfterSelection);
+  }, [navigation]);
   return <PortalLanguage.Provider value={language}>
     <header className={`portal-header ${receivablesStyles.portalHeader}`}>
       <div className="portal-brand"><Link href="/" className="brand"><span className="brand-mark"><Icon name="spark" /></span>EVA</Link><span ref={setBranding} /></div>
@@ -74,8 +82,7 @@ export function Portal({ mode }: { mode: PortalMode }) {
         <Icon name={menuOpen ? "close" : "menu"} />
       </button>}
       <div id="eva-portal-menu" className="eva-portal-menu" data-session={!!session} data-open={menuOpen}
-        onKeyDown={(event) => { if (event.key === "Escape") setMenuOpen(false); }}
-        onClick={(event) => { if ((event.target as HTMLElement).closest?.(".business-navigation button")) setMenuOpen(false); }}>
+        onKeyDown={(event) => { if (event.key === "Escape") setMenuOpen(false); }}>
       <div className="eva-search-slot" ref={setSearchSlot} />
       <div className="portal-navigation" ref={setNavigation} />
       <div className="session"><div className="eva-header-actions" ref={setSyncSlot} />
