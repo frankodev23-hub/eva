@@ -1,7 +1,7 @@
 "use client";
 
 import { usePortalText } from "./account-menu";
-import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
 import { message } from "./client";
 import { Icon } from "./eva-icon";
 import { syncCustomerCatalog } from "./netsuite-sync";
@@ -26,6 +26,8 @@ export function MasterSync({ companyId, token, admin, reload }: {
   const [activeOption, setActiveOption] = useState<Option>();
   const [open, setOpen] = useState(false);
   const running = useRef(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   const labels = { invoice: t("Facturas", "Invoices"), credit: t("Créditos", "Credits"),
     other: t("Otros tipos", "Other types"), catalog: t("Clientes y vendedores", "Customers and sales reps") };
 
@@ -34,10 +36,17 @@ export function MasterSync({ companyId, token, admin, reload }: {
     reload();
   }
 
-  const showSync = useEffectEvent(() => {
-    if (admin) setOpen(true);
-    else refreshViews();
-  });
+  function openSync() {
+    if (!admin) {
+      refreshViews();
+      return;
+    }
+    const panel = dialog.current;
+    if (panel && !panel.open) panel.showModal();
+    setOpen(true);
+  }
+
+  const showSync = useEffectEvent(openSync);
   useEffect(() => {
     const request = (event: Event) => {
       if ((event as CustomEvent<string>).detail === companyId) showSync();
@@ -88,7 +97,11 @@ export function MasterSync({ companyId, token, admin, reload }: {
           succeeded = true;
         } catch (reason) {
           const detail = message(reason);
-          setResults((current) => [...current, { option, error: /sincronización activa/.test(detail) ?
+          const code = typeof reason === "object" && reason !== null && "code" in reason ? reason.code : null;
+          const missingMigration = code === "PGRST202" || code === "42883";
+          setResults((current) => [...current, { option, error: missingMigration ?
+            t("Falta una función de sincronización en Supabase. Revisa las migraciones del proyecto publicado.", "The sync function is missing in Supabase. Check the deployed project's migrations.") :
+            /sincronización activa/.test(detail) ?
             t("Hay otra actualización en curso. Intenta cuando termine.", "Another update is running. Try again when it finishes.") : detail }]);
         }
       }
@@ -101,14 +114,14 @@ export function MasterSync({ companyId, token, admin, reload }: {
   }
 
   return <div className="eva-master-sync">
-    <button type="button" className="secondary" onClick={() => { if (admin) setOpen(true); else refreshViews(); }}>
+    <button type="button" className="secondary" onClick={openSync} aria-haspopup={admin ? "dialog" : undefined} aria-expanded={admin ? open : undefined}>
       <Icon name="refresh" />{admin ? t("Actualizar datos", "Sync data") : t("Recargar datos", "Reload data")}
     </button>
-    {open && <div className={`eva-search-results eva-sync-results eva-page-enter ${styles.panel}`}>
+    {admin && <dialog ref={dialog} aria-labelledby={titleId} onClose={() => setOpen(false)} className={styles.panel}>
       <header className={styles.header}>
         <span className={styles.headerIcon}><Icon name="refresh" /></span>
-        <strong>{t("Actualizar datos", "Sync data")}</strong>
-        <button type="button" className={`secondary ${styles.close}`} aria-label={t("Cerrar", "Close")} onClick={() => setOpen(false)}>
+        <strong id={titleId}>{t("Actualizar datos", "Sync data")}</strong>
+        <button type="button" className={`secondary ${styles.close}`} aria-label={t("Cerrar", "Close")} onClick={() => dialog.current?.close()}>
           <Icon name="close" />
         </button>
       </header>
@@ -153,6 +166,6 @@ export function MasterSync({ companyId, token, admin, reload }: {
           {warning && <small className={styles.error}>{warning}</small>}
         </div>)}
       </div>}
-    </div>}
+    </dialog>}
   </div>;
 }

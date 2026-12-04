@@ -14,7 +14,7 @@ async function withArchiveRun(company: string, history: boolean, stage: (run: Ru
       target_company: company, document_kind: selection.kind, document_number: selection.reference ?? null,
     })
     : await supabase!.rpc("start_eva_transaction_archive", { target_company: company, full_history: history });
-  if (started.error) throw new Error(started.error.message);
+  if (started.error) throw started.error;
   const run = started.data as Run;
   try {
     await stage(run);
