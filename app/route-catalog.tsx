@@ -84,12 +84,31 @@ export function CatalogAddDialog(props: Parameters<typeof CatalogEditor>[0]) {
   </>;
 }
 
-export function RouteCatalogAdmin({ companyId, fleetOnly = false }: { companyId: string; fleetOnly?: boolean }) {
+export function RouteCatalogAdmin({ companyId, fleetOnly = false, initialKind }: { companyId: string; fleetOnly?: boolean; initialKind?: CatalogEntry["kind"] }) {
   const t = usePortalText();
   const { entries, reload, error } = useRouteCatalog(companyId);
-  const [filterKind, setFilterKind] = useState<CatalogEntry["kind"]>(fleetOnly ? "driver" : "route");
+  const [filterKind, setFilterKind] = useState<CatalogEntry["kind"]>(initialKind ?? (fleetOnly ? "driver" : "route"));
   const [filterTerritory, setFilterTerritory] = useState("");
   const [filterText, setFilterText] = useState("");
+  const [editing, setEditing] = useState<CatalogEntry>();
+  const [editError, setEditError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  async function saveVehicle(event: FormEvent<HTMLFormElement>, vehicle: CatalogEntry) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    setSaving(true); setEditError("");
+    try {
+      const { error } = await supabase!.rpc("edit_catalog_vehicle", {
+        target_company: companyId, old_label: vehicle.label, old_territory: vehicle.territory,
+        new_label: fields.get("label"), new_territory: fields.get("territory"),
+      });
+      if (error) throw new Error(error.message);
+      await reload();
+      setEditing(undefined);
+    } catch (reason) { setEditError(message(reason)); }
+    finally { setSaving(false); }
+  }
   const types = { ...labels, seller: "Vendedor" };
   const visible = entries.filter((entry) => entry.kind === filterKind &&
     (!filterTerritory || entry.territory === filterTerritory) &&
@@ -110,12 +129,21 @@ export function RouteCatalogAdmin({ companyId, fleetOnly = false }: { companyId:
       </select></label>
       <label>{t("Buscar", "Search")}<input value={filterText} onChange={(event) => setFilterText(event.target.value)} /></label>
     </div>
+    {editing && <form className="row" key={JSON.stringify(editing)} onSubmit={(event) => void saveVehicle(event,editing)}>
+      <label>Vehículo<input name="label" defaultValue={editing.label} maxLength={120} required /></label>
+      <label>Territorio<input name="territory" defaultValue={editing.territory ?? ""} maxLength={120} required /></label>
+      <button disabled={saving}>Guardar vehículo</button>
+      <button type="button" className="secondary" disabled={saving} onClick={() => { setEditing(undefined); setEditError(""); }}>Cancelar</button>
+      {editError && <p role="alert">{editError}</p>}
+    </form>}
     <div className="table-scroll"><table aria-label={t("Catálogo de rutas", "Route catalog")}>
-      <thead><tr><th scope="col">{t("Nombre", "Name")}</th><th scope="col">{t("Territorio", "Territory")}</th></tr></thead>
+      <thead><tr><th scope="col">{t("Nombre", "Name")}</th><th scope="col">{t("Territorio", "Territory")}</th>{fleetOnly && filterKind === "vehicle" && <th>Acciones</th>}</tr></thead>
       <tbody>{visible.map((entry) => <tr key={JSON.stringify([entry.kind, entry.label, entry.territory])}>
         <td>{entry.label}</td><td>{entry.territory || "Sin asignar"}</td>
+        {fleetOnly && entry.kind === "vehicle" && <td><button type="button" className="secondary" disabled={saving}
+          onClick={() => { setEditing(entry); setEditError(""); }}><Icon name="edit" /> Editar</button></td>}
       </tr>)}
-      {!visible.length && <tr><td colSpan={2}>{t("Sin registros.", "No records.")}</td></tr>}</tbody>
+      {!visible.length && <tr><td colSpan={fleetOnly && filterKind === "vehicle" ? 3 : 2}>{t("Sin registros.", "No records.")}</td></tr>}</tbody>
     </table></div>
   </section>;
 }

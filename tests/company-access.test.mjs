@@ -940,6 +940,113 @@ test("empresa, invitaciones, roles y revocación con RLS", async () => {
     assert.deepEqual(discount.raw_values,{ quantity: "." });
     assert.deepEqual((await query(readCreditPrices,[company])).map(({ sales_price }) => Number(sales_price)), [0]);
     assert.deepEqual(await query(readProducts,[company]), [{ invoice: "INV369224" }]);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261204010000_seller_and_driver_workspaces.sql", import.meta.url), "utf8"));
+    const list = "select internal_id from filtered_customer_catalog($1,'',0,true,null,null,null,null)";
+    const day = "((now() at time zone 'America/New_York')::date - 1)";
+    const routeDay = `select invoice,customer_id from driver_route_day($1,${day})`;
+    await login(owner);
+    const [{ id: managementRole }] = await query("select id from company_roles where company_id=$1 and name='Venta'", [company]);
+    const [{ id: sellerRole }] = await query("select id from company_roles where company_id=$1 and name='Vendedor'", [company]);
+    await query("select update_employee_with_assignment($1,$2,$3,'','Rep Dos',true)", [company, seller, sellerRole]);
+    await query(`insert into billing_route_folders(company_id,name,route_date,sheets) values($1,'Current driver route',${day},$2::jsonb) on conflict(company_id,route_date) where route_date is not null do update set sheets=excluded.sheets`, [
+      company, JSON.stringify([
+        { id: "assigned", header: { route: "Clifton", driver: "Driver Test" }, rows: [
+          { key: "one", customer: "Bravo Supermarket Clifton", document: "INV123", kind: "INVOICE" },
+        ] },
+        { id: "unassigned", header: { route: "Other", driver: "Someone Else" }, rows: [
+          { key: "two", customer: "Bravo Supermarket Clifton", document: "INV999", kind: "INVOICE" },
+        ] },
+      ]),
+    ]);
+    await db.exec("reset role");
+    await query(`insert into public.eva_transaction_archive(company_id,kind,record_id,transaction_date,document)
+      values($1,'credit','9999999901','2026-12-03',$2::jsonb),($1,'credit','9999999902','2026-12-03',$3::jsonb),
+        ($1,'invoice','9999999903','2026-12-03',$4::jsonb)`, [company,
+      JSON.stringify({ number: "CM9999999901", customerId: "1001", date: "2026-12-03", amount: -1000, balance: 1000, status: "Open" }),
+      JSON.stringify({ number: "CM9999999902", customerId: "1002", date: "2026-12-03", amount: -1100, balance: 1100, status: "Open" }),
+      JSON.stringify({ number: "INV9999999903", customerId: "1002", date: "2026-12-03", seller: "Rep Dos", amount: 9000, balance: 9000, status: "Open" }),
+    ]);
+    await login(owner);
+    const fullCatalog = await query(list,[company]);
+    await login(seller);
+    const sellerCatalog = await query(list,[company]);
+    assert.ok(sellerCatalog.some(({ internal_id }) => internal_id === "1001"));
+    assert.ok(sellerCatalog.length < fullCatalog.length);
+    assert.ok((await query("select id from read_eva_customer_documents($1,'1001','credit',0)",[company])).some(({ id }) => id === "9999999901"));
+    assert.deepEqual(await query("select id from read_eva_customer_documents($1,'1002','credit',0)",[company]), []);
+    assert.deepEqual(await query("select id from read_eva_transaction_archive($1,'invoice','INV9999999903')",[company]), []);
+    const [visit] = await query("select id from sales_route_visits where customer_id='1001' and visit_date='2026-12-03'");
+    await query("select reorder_sales_visits($1,'2026-12-03',array[$2]::uuid[])",[company,visit.id]);
+    await assert.rejects(query("select reorder_sales_visits($1,'2026-12-04',array[$2]::uuid[])",[company,visit.id]));
+    assert.deepEqual(await query(routeDay,[company]), []);
+    await login(driver);
+    assert.deepEqual(await query(routeDay,[company]), [{ invoice: "INV123", customer_id: "1001" }]);
+    assert.deepEqual(await query(list,[company]), []);
+    assert.equal((await query("select can_read_customer_finances($1,'1001') as allowed",[company]))[0].allowed,true);
+    assert.equal((await query("select can_read_customer_finances($1,'1002') as allowed",[company]))[0].allowed,false);
+    assert.deepEqual(await query("select invoice from driver_route_day($1,'2100-01-01')",[company]), []);
+    await login(owner);
+    await query("select update_employee_with_assignment($1,$2,$3,'','',true)", [company, employee, managementRole]);
+    const generalCatalog = await query(list,[company]);
+    await login(employee);
+    assert.deepEqual(await query(list,[company]), generalCatalog);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261204011000_sales_general_and_driver_history.sql", import.meta.url), "utf8"));
+    await login(owner);
+    assert.deepEqual((await query("select name from company_roles where company_id=$1 and lower(name) in ('venta','ventas','ventas general') order by name",[company])).map(({ name }) => name),
+      ["Ventas General"]);
+    const newRole = "select r.name from company_members m join company_roles r on r.company_id=m.company_id and r.id=m.role_id where m.company_id=$1 and m.user_id=$2";
+    assert.deepEqual(await query(newRole,[company,employee]),[{ name: "Ventas General" }]);
+    assert.deepEqual(await query(newRole,[company,seller]),[{ name: "Vendedor" }]);
+    const history = `select driver,route,stops from admin_driver_route_history($1,${day},${day},'Driver Test',0)`;
+    assert.deepEqual(await query(history,[company]),[{ driver: "Driver Test", route: "Clifton", stops: 1 }]);
+    await login(employee);
+    assert.deepEqual(await query(list,[company]),generalCatalog);
+    assert.deepEqual(await query(history,[company]),[]);
+    await login(seller);
+    assert.deepEqual(await query(list,[company]),sellerCatalog);
+    assert.deepEqual(await query(history,[company]),[]);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261204012000_seller_catalog_and_delivery_updates.sql", import.meta.url), "utf8"));
+    await login(seller);
+    assert.deepEqual(await query(list,[company]),sellerCatalog);
+    assert.deepEqual((await query("select internal_id from seller_customer_catalog($1,'',0,null,null,0)",[company])).map(({internal_id})=>internal_id).sort(),
+      sellerCatalog.map(({internal_id})=>internal_id).sort());
+    await db.exec("reset role");
+    await query(`insert into eva_transaction_archive(company_id,kind,record_id,transaction_date,document)
+      select $1,'invoice','9999999909',current_date-20,jsonb_build_object('customerId','1001','number','INV9999999909',
+        'due',(now() at time zone 'America/New_York')::date-20,'balance',320,'status','Open')`,[company]);
+    await login(seller);
+    assert.ok((await query("select overdue_cents from seller_customer_catalog($1,'',0,null,null,8) where internal_id='1001'",[company]))
+      .some(({overdue_cents})=>Number(overdue_cents)>=320));
+    const detail = `select invoice from eva_delivery_detail($1,${day},'assigned')`;
+    assert.deepEqual(await query(detail,[company]),[{invoice:"INV123"}]);
+    await login(driver);
+    assert.deepEqual(await query(detail,[company]),[{invoice:"INV123"}]);
+    await assert.rejects(query(`select record_driver_delivery($1,${day},'assigned','one','delivered','unpaid',null,'',false,false,null,null,null)`,[company]),/entregas de hoy/);
+    await login(other);
+    assert.deepEqual(await query(detail,[company]),[]);
+    const currentDay = "((now() at time zone 'America/New_York')::date)";
+    await login(owner);
+    await query(`insert into billing_route_folders(company_id,name,route_date,sheets) values ($1,'Today',${currentDay},$2::jsonb)
+      on conflict(company_id,route_date) do update set sheets=excluded.sheets`,[company,JSON.stringify([
+      {id:"today",header:{route:"Clifton",driver:"Driver Test"},rows:[{key:"one",customer:"Bravo Supermarket Clifton",document:"INV123",kind:"INVOICE"}]},
+    ])]);
+    await query("select add_route_catalog_at_territory($1,'vehicle','Delivery Test Van','Clifton')",[company]);
+    await query("select edit_catalog_vehicle($1,'Delivery Test Van','Clifton','Delivery Test Van 2','Clifton')",[company]);
+    await login(driver);
+    const proof = Buffer.from("%PDF-1.4\n").toString("base64");
+    const record = `select record_driver_delivery($1,${currentDay},'today','one','delivered','check',12.50,'Recibió el pedido',true,true,$2,'application/pdf','recibo.pdf') as sent`;
+    assert.ok(Number((await query(record,[company,proof]))[0].sent)>=1);
+    const receipt = `select name,mime from eva_delivery_receipt($1,${currentDay},'today','one')`;
+    assert.deepEqual(await query(receipt,[company]),[{name:"recibo.pdf",mime:"application/pdf"}]);
+    await login(seller);
+    assert.ok((await query("select body from customer_notifications_inbox($1,false)",[company])).some(({body})=>body.includes("Recibió el pedido")));
+    assert.deepEqual(await query(receipt,[company]),[{name:"recibo.pdf",mime:"application/pdf"}]);
+    await assert.rejects(query("select edit_catalog_vehicle($1,'Delivery Test Van 2','Clifton','Unauthorized','Clifton')",[company]));
+    await login(other);
+    assert.deepEqual(await query(receipt,[company]),[]);
   } finally {
     await db.close();
   }
