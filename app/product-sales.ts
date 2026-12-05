@@ -51,7 +51,9 @@ function productSalesDecoder(data: Uint8Array) {
   }
 }
 
-export async function* readProductSalesBatches(file: Blob): AsyncGenerator<ProductSale[]> {
+export async function* readProductSalesBatches(file: Blob, startRow = 1): AsyncGenerator<ProductSale[]> {
+  if (!Number.isSafeInteger(startRow) || startRow < 1) throw new Error("Indica una fila inicial válida.");
+  let remaining = startRow - 1;
   const chunkSize = 1024 * 1024;
   const firstChunk = new Uint8Array(await file.slice(0, chunkSize).arrayBuffer());
   const decoder = productSalesDecoder(firstChunk);
@@ -95,9 +97,17 @@ export async function* readProductSalesBatches(file: Blob): AsyncGenerator<Produ
         if (record.length > chunkSize) throw new Error(`Revisa las comillas en la fila ${recordLine}.`);
         continue;
       }
+      // Skip completed data records before normalizing them. Blank records must
+      // be counted exactly as in a regular import, including quoted blanks.
+      if (remaining && /[^\s,;"]/u.test(record)) {
+        remaining--;
+        record = "";
+        continue;
+      }
       const [cells] = readCsvRows(record, separator);
       record = "";
       if (!cells?.length) continue;
+      if (remaining) { remaining--; continue; }
       batch.push(normalizeSale(Object.fromEntries(fields.map((field, index) =>
         [field, cells[positions[index]] ?? ""])) as Record<(typeof fields)[number], string>, `la fila ${recordLine}`));
       foundSales = true;
@@ -109,6 +119,7 @@ export async function* readProductSalesBatches(file: Blob): AsyncGenerator<Produ
   }
   if (!separator) throw new Error("No se encontraron las columnas del reporte 2869.");
   if (quoted) throw new Error(`El CSV contiene comillas sin cerrar en la fila ${recordLine}.`);
+  if (!foundSales && startRow > 1) throw new Error(`El CSV termina antes de la fila de datos ${startRow.toLocaleString()}.`);
   if (!foundSales) throw new Error("El CSV no contiene ventas.");
   if (batch.length) yield batch;
 }
@@ -131,11 +142,12 @@ export async function importProductSalesCsv(
   file: Blob,
   onProgress: (processed: number, inserted: number, retry?: number) => void,
   save = importProductSales,
+  startRow = 1,
 ) {
   let batchSize = 1000;
   let processed = 0;
   let inserted = 0;
-  for await (const batch of readProductSalesBatches(file)) {
+  for await (const batch of readProductSalesBatches(file, startRow)) {
     let start = 0;
     let retries = 0;
     while (start < batch.length) {
