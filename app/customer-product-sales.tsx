@@ -29,11 +29,16 @@ export function ProductSalesImport({ companyId }: { companyId: string }) {
       await importProductSalesCsv(companyId, file, (rows, saved, retry) => {
         processed = rows;
         imported = saved;
+        const lastRow = startRow + processed - 1;
+        const position = processed
+          ? `Última fila de datos procesada: ${lastRow.toLocaleString()}`
+          : `Fila inicial de datos: ${startRow.toLocaleString()}`;
+        const counts = `${processed.toLocaleString()} filas en este intento · ${imported.toLocaleString()} compras nuevas`;
         setMessage(retry
-          ? `Supabase tardó demasiado. Reintentando con hasta ${retry.toLocaleString()} filas por lote · ${processed.toLocaleString()} filas procesadas…`
-          : `Procesadas ${processed.toLocaleString()} filas · ${imported.toLocaleString()} compras nuevas…`);
+          ? `${position} · ${counts}. Reintentando con hasta ${retry.toLocaleString()} filas por lote…`
+          : `${position} · ${counts}…`);
       }, undefined, startRow);
-      setMessage(`${imported.toLocaleString()} compras nuevas de ${processed.toLocaleString()} filas revisadas en este intento desde la fila ${startRow.toLocaleString()}.`);
+      setMessage(`Filas de datos ${startRow.toLocaleString()} a ${(startRow + processed - 1).toLocaleString()} completadas · ${imported.toLocaleString()} compras nuevas.`);
       form.reset();
     } catch (error) {
       setFailed(true);
