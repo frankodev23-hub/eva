@@ -36,9 +36,17 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
     };
   }, []);
 
-  function playScanTone(found: boolean) {
+  async function playScanTone(found: boolean) {
     const context = scanAudio.current;
-    if (context?.state !== "running") return;
+    if (!context || context.state === "closed") return;
+    if (context.state !== "running") {
+      try {
+        await context.resume();
+      } catch {
+        return;
+      }
+    }
+    if (scanAudio.current !== context || context.state !== "running") return;
     const start = context.currentTime;
     const end = start + (found ? 0.12 : 0.19);
     const oscillator = context.createOscillator();
@@ -46,7 +54,7 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
     oscillator.frequency.setValueAtTime(found ? 740 : 330, start);
     oscillator.frequency.exponentialRampToValueAtTime(found ? 990 : 190, end);
     volume.gain.setValueAtTime(0.001, start);
-    volume.gain.exponentialRampToValueAtTime(0.12, start + 0.015);
+    volume.gain.exponentialRampToValueAtTime(0.28, start + 0.015);
     volume.gain.exponentialRampToValueAtTime(0.001, end);
     oscillator.connect(volume).connect(context.destination);
     oscillator.onended = () => { oscillator.disconnect(); volume.disconnect(); };
@@ -71,7 +79,11 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
     const response = await matches.order("code").limit(30);
     let data: CreditProduct[] = response.data ?? [];
     if (id !== lookupId.current) return;
-    if (response.error) { setStatus("No se pudo consultar el catálogo. Intenta de nuevo."); return; }
+    if (response.error) {
+      if (scanned) void playScanTone(false);
+      setStatus("No se pudo consultar el catálogo. Intenta de nuevo.");
+      return;
+    }
     if (!data.length) {
       const options = /^0?\d{12}$/.test(value) ? [value, value.length === 12 ? "0" + value : value.slice(1)] : [value];
       const lookup = supabase!.from("credit_midway_products").select("upc,code,description,price").eq("company_id",companyId);
@@ -79,13 +91,17 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
         : kind === "code" ? lookup.eq("code",value.toUpperCase())
         : lookup.ilike("description", `%${value.replace(/[%_\\]/g,"\\$&")}%`)).limit(30);
       if (id !== lookupId.current) return;
-      if (fallback.error) { setStatus(fallback.error.message); return; }
+      if (fallback.error) {
+        if (scanned) void playScanTone(false);
+        setStatus(fallback.error.message);
+        return;
+      }
       data = fallback.data.filter((row) => row.code).map((row) => ({
         code: row.code, upc_code: row.upc, display_name: row.description, base_price: row.price == null ? null : String(row.price),
         sale_unit: "PCS", product_type: null, last_modified: null,
       }));
     }
-    if (scanned) playScanTone(data.length > 0);
+    if (scanned) void playScanTone(data.length > 0);
     if (!data.length) {
       setStatus(kind === "upc" ? "No se encontró ese UPC. Puedes buscar por nombre." : "No se encontró el producto.");
       if (kind === "upc") { setMode("name"); setTerm(""); }
@@ -130,7 +146,15 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
       const Audio = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (Audio) {
         const context = scanAudio.current ??= new Audio();
-        if (context.state !== "running") void context.resume().catch(() => {});
+        if (context.state !== "running") {
+          // Unlock audio in the camera button's gesture, before asking for permission.
+          void context.resume().catch(() => {});
+          const unlock = context.createBufferSource();
+          unlock.buffer = context.createBuffer(1, 1, context.sampleRate);
+          unlock.connect(context.destination);
+          unlock.onended = () => unlock.disconnect();
+          unlock.start();
+        }
       }
     } catch {
       // Camera scanning remains available when audio is unavailable.
