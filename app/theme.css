@@ -480,3 +480,34 @@ main :is(.card, .eva-dashboard) > h2 { margin-block: 0 .7rem; }
 .eva-color-swatch { width: .9rem; height: .9rem; border-radius: 50%; border: 1px solid var(--border); }
 .eva-business-icon { width: 2rem; height: 2rem; object-fit: contain; }
 .eva-business-wordmark { font-size: 1rem; letter-spacing: normal; white-space: nowrap; }
+
+.eva-access { display: grid; place-items: center; min-height: clamp(25rem, 74svh, 50rem); }
+.eva-access-card {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); width: min(100%, 55rem);
+  overflow: hidden; border: 1px solid var(--border); border-radius: 1.2rem;
+  background: var(--surface); box-shadow: var(--shadow);
+}
+.eva-access-intro {
+  padding: clamp(1.4rem, 5vw, 3.3rem); color: #fff;
+  background: linear-gradient(145deg, #073b31, #0c5447);
+}
+.eva-access-intro img { display: block; margin-bottom: .9rem; border-radius: .8rem; }
+.eva-access-intro h1 { margin: 0; font-size: clamp(1.65rem, 4vw, 2.65rem); line-height: 1.12; letter-spacing: -.03em; }
+.eva-access-intro p { margin: .65rem 0 0; color: #d8eee7; }
+.eva-access-options { display: grid; align-content: center; gap: .7rem; padding: clamp(1rem, 4vw, 2rem); }
+.eva-access-options a {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .7rem;
+  padding: .75rem; border: 1px solid var(--border); border-radius: .8rem; color: var(--ink); text-decoration: none;
+}
+.eva-access-options a:hover, .eva-access-options a:focus-visible { border-color: var(--accent); background: var(--soft); }
+.eva-access-options small { display: block; margin-top: .15rem; color: var(--muted); }
+.eva-access-icon { display: grid; place-items: center; width: 2.35rem; height: 2.35rem; border-radius: .55rem; background: var(--accent-soft); color: var(--accent-ink); }
+.eva-signin { max-width: 28rem; padding: clamp(1.1rem, 4vw, 2.2rem); margin-inline: auto; }
+.eva-signin h1 { margin: .65rem 0 1.15rem; }
+.eva-signin form label { display: grid; gap: .3rem; }
+.eva-signin form :is(input, button) { min-height: 44px; width: 100%; box-sizing: border-box; }
+@media (max-width: 640px) {
+  .eva-access { min-height: 0; padding-block: 1.25rem; }
+  .eva-access-card { grid-template-columns: minmax(0, 1fr); }
+  .eva-signin { margin-top: 1.25rem; }
+}
