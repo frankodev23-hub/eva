@@ -36,6 +36,11 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
     };
   }, []);
 
+  function signalScanResult(found: boolean) {
+    navigator.vibrate?.(found ? 35 : 140);
+    void playScanTone(found);
+  }
+
   async function playScanTone(found: boolean) {
     const context = scanAudio.current;
     if (!context || context.state === "closed") return;
@@ -101,7 +106,7 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
         sale_unit: "PCS", product_type: null, last_modified: null,
       }));
     }
-    if (scanned) void playScanTone(data.length > 0);
+    if (scanned) signalScanResult(data.length > 0);
     if (!data.length) {
       setStatus(kind === "upc" ? "No se encontró ese UPC. Puedes buscar por nombre." : "No se encontró el producto.");
       if (kind === "upc") { setMode("name"); setTerm(""); }
