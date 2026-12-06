@@ -11,7 +11,6 @@ import type { CreditProduct } from "./credit-product-csv";
 import { Icon } from "./eva-icon";
 import styles from "./credit-workspace.module.css";
 import { requestNetSuite } from "./netsuite-bridge";
-import { netSuiteReportSources } from "./netsuite-report-sources";
 
 type Customer = { internal_id: string; fields: Record<string, string | undefined> };
 type Sale = { customer: string; customerId?: string; code: string; invoice: string; salesPrice: string; description: string };
@@ -56,8 +55,6 @@ function catalogPresentation(unit?: string | null) {
 }
 const presentations = { piece: "Unitario", "six-pack": "Six pack", dozen: "Docena", case: "Caja" };
 const money = (cents: number) => (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
-const transactionReport = "https://5616726.app.netsuite.com/app/common/search/searchresults.nl?searchid=2474&whence=";
-const report = netSuiteReportSources.purchases;
 
 export function CreditWorkspace({ companyId, token }: { companyId: string; token: string }) {
   const t = usePortalText();
@@ -432,7 +429,7 @@ export function CreditWorkspace({ companyId, token }: { companyId: string; token
             : (index + (event.key === "ArrowRight" ? 1 : last)) % sections.length].id;
           setSection(next);
           document.getElementById(`${tabsId}-${next}`)?.focus();
-        }} aria-label={label}><Icon name={icon} /><span className={styles.fullTab}>{label}</span><span className={styles.shortTab}>{short}</span></button>)}
+        }} aria-label={tab === "draft" && draftId ? "Editar crédito" : label}><Icon name={icon} /><span className={styles.fullTab}>{tab === "draft" && draftId ? "Editar crédito" : label}</span><span className={styles.shortTab}>{tab === "draft" && draftId ? "Editar" : short}</span></button>)}
     </div>
     <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${section}`}>
     {section === "dashboard" || section === "reports" ? <CreditMonthlyReports key={section} companyId={companyId} token={token} dashboard={section === "dashboard"} /> : section === "catalog" ? <CreditProductCatalog key={catalogVersion} companyId={companyId} /> : section === "saved" ? <section className={styles.saved} aria-label="Créditos guardados">
@@ -441,7 +438,7 @@ export function CreditWorkspace({ companyId, token }: { companyId: string; token
       {notice && <p role="status">{notice}</p>}
       {!saved.length ? <p>No hay créditos guardados en esta página.</p> : <ul>{saved.map((item) => <li key={item.id}>
         <div className={styles.savedInformation}>
-          <strong>{item.customer_name}</strong>
+          <strong title={item.customer_name}>{item.customer_name}</strong>
           <div className={styles.savedMeta}><time dateTime={item.credit_date}>{item.credit_date}</time><span>PO {item.po || "—"}</span><span>{item.netsuite_document_number || "CM pendiente"}</span></div>
           <CreditStatus status={item.workflow_status} documentNumber={item.netsuite_document_number} />
         </div>
@@ -457,7 +454,6 @@ export function CreditWorkspace({ companyId, token }: { companyId: string; token
     </section> : <>
     {draftId && <div className={styles.draftSummary}>
       <div className={styles.savedInformation}>
-        <small>Número de crédito en NetSuite</small>
         <strong>{documentNumber || "CM pendiente"}</strong>
         {draftId && <CreditStatus status={draftStatus} documentNumber={documentNumber} />}
       </div>
@@ -467,7 +463,7 @@ export function CreditWorkspace({ companyId, token }: { companyId: string; token
       </div>}
     </div>}
     <fieldset className={styles.draftFields} disabled={draftStatus === "sent"}>
-    <header className={styles.header}>
+    <div className={styles.header}>
       <div className={styles.fields}>
         <label><span><Icon name="calendar" /> {t("Fecha", "Date")}</span><input type="date" value={date} onChange={(event) => setDate(event.target.value)} required disabled={busy} /></label>
         <label><span><Icon name="invoice" /> PO #</span><input value={po} onChange={(event) => setPo(event.target.value)} maxLength={100} disabled={busy} /></label>
@@ -480,7 +476,6 @@ export function CreditWorkspace({ companyId, token }: { companyId: string; token
             setHistory(undefined);
           }}><Icon name="close" /></button>
         </li>)}</ul>}
-        {location && <small>{location}</small>}
       </div>
       <div className={styles.customer}>
         <form className={styles.search} onSubmit={search}>
@@ -488,14 +483,26 @@ export function CreditWorkspace({ companyId, token }: { companyId: string; token
             value={query} onChange={(event) => { setQuery(event.target.value); setCandidates([]); }} maxLength={100} required />
           <button disabled={busy || query.trim().length < 2}><Icon name="search" /> {t("Buscar", "Search")}</button>
         </form>
-        {candidates.length > 0 && <ul className={styles.candidates}>{candidates.map((item) => <li key={item.internal_id}>
+        {candidates.length > 0 && <ul className={styles.candidates}>{candidates.map((item) => {
+          const rawAddress = item.fields["Shipping Address"] || item.fields["Default Shipping Address"] ||
+            [item.fields["Shipping Address 1"] || item.fields["Shipping Address1"] || item.fields["Ship Address 1"] || item.fields["Address"], item.fields["City"]].filter(Boolean).join(", ");
+          const address = [customerName(item), item.fields["Company Name"]]
+            .filter((name): name is string => Boolean(name?.trim()))
+            .sort((a, b) => b.length - a.length)
+            .reduce((value, name) => {
+              const escaped = name.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
+              return value.replace(new RegExp(`^${escaped}(?=$|[\\s,;:–—-])[\\s,;:–—-]*`, "i"), "");
+            }, rawAddress.trim());
+          const seller = item.fields["Sales Rep"] || "";
+          return <li key={item.internal_id}>
           <button className="secondary" type="button" disabled={busy || shops.length >= 10 || shops.some((shop) => shop.internal_id === item.internal_id)}
             onClick={() => { setShops((previous) => [...previous, item]); setHistory(undefined); setCandidates([]); setQuery(""); }}>
-            {customerName(item)}
+            <div className={styles.candidateIdentity}><strong title={customerName(item)}>{customerName(item)}</strong><span>{seller || "Sin vendedor"}</span></div>
+            <small>{address || "Sin dirección"}</small>
           </button>
-        </li>)}</ul>}
+        </li>; })}</ul>}
       </div>
-    </header>
+    </div>
     <div className={styles.columns}>
     <div className={styles.editor}>
     <div className={styles.mobileItems}>
@@ -529,8 +536,13 @@ export function CreditWorkspace({ companyId, token }: { companyId: string; token
       if (mobileEntry.id === nextId) setNextId(nextId + 1);
       setHistory(undefined); setMobileEntry(undefined); setMobileProduct(undefined);
     }}>
-      <label>Descripción<input maxLength={500} value={mobileEntry.description ?? mobileProduct?.display_name ?? ""} onChange={(event) => setMobileEntry({ ...mobileEntry, description: event.target.value })} /></label>
-      <label>Cantidad<input required type="number" min="1" step="1" value={mobileEntry.quantity} onChange={(event) => setMobileEntry({ ...mobileEntry, quantity: event.target.value })} /></label>
+<div className={styles.numericFields}>
+      <label>Cantidad<input data-credit-quantity inputMode="numeric" required type="number" min="1" step="1" value={mobileEntry.quantity} onChange={(event) => setMobileEntry({ ...mobileEntry, quantity: event.target.value })} /></label>
+      <label>Precio (%)<input inputMode="numeric" type="number" min="0" max="100" step="1" value={mobileEntry.percentage ?? defaultCreditPercentage(mobileProduct?.display_name ?? "", mobileEntry.reason)}
+        onChange={(event) => setMobileEntry({ ...mobileEntry, percentage: event.target.value })} /></label>
+      <label>P. unitario<input type="number" min="0" step="0.01" inputMode="decimal" value={mobileEntry.unitRate ?? ""} onChange={(event) => setMobileEntry({ ...mobileEntry, unitRate: event.target.value, previewEdits: undefined })} /></label>
+</div>
+<div className={styles.presentationFields}>
       <label>Presentación<select value={mobileEntry.presentation} onChange={(event) => setMobileEntry({ ...mobileEntry, presentation: event.target.value as CreditPresentation })}>
         <option value="catalog">{catalogPresentation(mobileProduct?.sale_unit)}</option>
         {Object.entries(presentations).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -538,9 +550,7 @@ export function CreditWorkspace({ companyId, token }: { companyId: string; token
       <label>Motivo<select value={mobileEntry.reason} onChange={(event) => setMobileEntry({ ...mobileEntry, reason: event.target.value as CreditReason })}>
         <option value="expired">Vencido</option><option value="damage">Dañado</option>
       </select></label>
-      <label>Precio (%)<input type="number" min="0" max="100" step="1" value={mobileEntry.percentage ?? defaultCreditPercentage(mobileProduct?.display_name ?? "", mobileEntry.reason)}
-        onChange={(event) => setMobileEntry({ ...mobileEntry, percentage: event.target.value })} /></label>
-      <label>Precio unitario final (opcional)<input type="number" min="0" step="0.01" inputMode="decimal" value={mobileEntry.unitRate ?? ""} onChange={(event) => setMobileEntry({ ...mobileEntry, unitRate: event.target.value, previewEdits: undefined })} /></label>
+</div>
       {reportFields(mobileEntry, (changes) => setMobileEntry({ ...mobileEntry, ...changes }), mobileProduct, true)}
     </MobileCreditProduct>}
     <div className={`table-scroll ${styles.desktop}`}><table className={styles.items}>
@@ -605,10 +615,6 @@ export function CreditWorkspace({ companyId, token }: { companyId: string; token
       <button type="button" disabled={busy || !primary || !date || !po.trim() || !lineEntries.length || lineEntries.some((entry) => !products[catalogKey(entry.code)])}
         onClick={() => void load()}><Icon name="view" /> <span className={styles.fullTab}>Consultar y previsualizar</span><span className={styles.shortTab}>Vista previa</span></button>
     </div>
-    <div className={styles.creditLinks}>
-      <a href={transactionReport} target="_blank" rel="noreferrer">{t("Abrir facturas y créditos en NetSuite", "Open invoices and credits in NetSuite")}</a>
-      <a href={report} target="_blank" rel="noreferrer">{t("Abrir historial de precios", "Open price history")}</a>
-    </div>
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}
     </div>
@@ -628,9 +634,9 @@ export function CreditWorkspace({ companyId, token }: { companyId: string; token
             return <tr key={entry.id} className={needsReview ? styles.review : undefined}>
               <th scope="row">{entry.code}</th>
               <td><input className={styles.previewQuantity} aria-label={`Cantidad en piezas de ${entry.code}`}
-                type="number" min="1" step="1" disabled={busy}
+                type="number" inputMode="numeric" min="1" step="1" disabled={busy}
                 value={entry.previewEdits?.quantity ?? result.pieces} onChange={(event) => revise("quantity", event.target.value)} /></td>
-              <td><textarea className={styles.previewDescription} rows={2} aria-label={`Descripción de ${entry.code}`}
+              <td><textarea className={styles.previewDescription} rows={1} aria-label={`Descripción de ${entry.code}`}
                 maxLength={1000} disabled={busy}
                 value={entry.previewEdits?.description ?? result.description.replace(/^\[REVISAR PRECIO Y UNIDAD\]\s*/, "")}
                 onChange={(event) => revise("description", event.target.value)} />

@@ -77,3 +77,22 @@
 .searchInvoice { background: #edf4ff; color: #24548a; }
 .searchCredit { background: #ffe8ee; color: #92264b; }
 .searchBalance small,.searchInvoice small,.searchCredit small { color: inherit; }
+
+.loadingDots { display: inline-flex; gap: .18rem; align-items: center; min-height: 1em; color: currentColor; }
+.loadingDots i { width: .33rem; height: .33rem; border-radius: 50%; background: currentColor; animation: searchPulse .9s ease-in-out infinite alternate; }
+.loadingDots i:nth-child(2) { animation-delay: .15s; }
+.loadingDots i:nth-child(3) { animation-delay: .3s; }
+@keyframes searchPulse { from { opacity: .35; transform: translateY(0); } to { opacity: 1; transform: translateY(-.18rem); } }
+@media (prefers-reduced-motion: reduce) { .loadingDots i { animation: none; } }
+.hourRange { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; min-width: 0; margin: 0; }
+.hourRange input { width: 100%; min-width: 0; box-sizing: border-box; }
+.hourRange small { grid-column: 1 / -1; }
+@media (max-width: 760px) {
+  .searchResult { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .4rem; align-items: center; }
+  .searchResult .searchIdentity { grid-area: 1 / 1; min-width: 0; }
+  .searchResult .searchIcons { grid-area: 1 / 2; display: flex; margin: 0; gap: .25rem; }
+  .searchIcons .smallIcon { display: inline-grid; place-items: center; box-sizing: border-box; width: 44px; height: 44px; min-width: 0; padding: 0; }
+  .searchResult > .financeIcons { grid-area: 2 / 1 / 3 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .searchResult > .searchBalance { grid-area: 2 / 1 / 3 / -1; }
+  .financeIcons .searchAmount { min-width: 0; overflow-wrap: anywhere; }
+}

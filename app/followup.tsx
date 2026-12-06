@@ -526,29 +526,29 @@ export function FollowupCalendar({ company, user, canManage, revision, agendaDat
 
   const list = showsDue ? due : scheduled.slice(0, 20);
   const next = showsDue ? (page + 1) * 20 < dueCount : scheduled.length > 20;
-  return <section className="card" aria-label="Calendario de seguimiento">
+  return <section className="card eva-followup-calendar" aria-label="Calendario de seguimiento">
     <div className="row followup-heading">
-      <h2>Calendario de seguimiento</h2>
-      <button className="secondary" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? "Ocultar calendario" : "Ver calendario"}
+      <h2><Icon name="calendar" /> Seguimiento</h2>
+      <button className="secondary" aria-label={open ? "Ocultar calendario" : "Ver calendario"} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon name={open ? "close" : "calendar"} />
       </button>
     </div>
-    <p role="status">{dueCount ? `${dueCount} de tus actividades ya llegaron a su hora programada.` : "Sin recordatorios pendientes para ti."}</p>
+    <p className="eva-calendar-status" role="status"><Icon name="bell" /> {dueCount ? `${dueCount} recordatorios pendientes` : "Sin recordatorios pendientes"}</p>
     {error && <p role="alert">{error}</p>}
     {open && <>
-      <div className="row">
-        <label>Vista<select value={showsDue ? "due" : "month"} onChange={(event) => {
+      <div className="eva-calendar-options">
+        <label><Icon name="view" /><select aria-label="Vista" value={showsDue ? "due" : "month"} onChange={(event) => {
           setShowsDue(event.target.value === "due"); setPage(0);
-        }}><option value="month">Agenda mensual</option><option value="due">Mis recordatorios pendientes</option></select></label>
+        }}><option value="month">Mes</option><option value="due">Pendientes</option></select></label>
         {!showsDue && <label className="inline-check"><input type="checkbox" checked={mine} onChange={(event) => {
           setMine(event.target.checked); setPage(0);
-        }} /> Solo mis actividades</label>}
+        }} /> Mis actividades</label>}
       </div>
       {!showsDue && <>
         <div className="calendar-month-heading">
-          <button type="button" className="secondary" aria-label="Mes anterior" onClick={() => moveMonth(-1)}>‹</button>
+          <button type="button" className="secondary" aria-label="Mes anterior" onClick={() => moveMonth(-1)}><Icon name="left" /></button>
           <strong>{first.toLocaleDateString("es", { month: "long", year: "numeric" })}</strong>
-          <button type="button" className="secondary" aria-label="Mes siguiente" onClick={() => moveMonth(1)}>›</button>
+          <button type="button" className="secondary" aria-label="Mes siguiente" onClick={() => moveMonth(1)}><Icon name="right" /></button>
         </div>
         <div className="calendar-grid">
           {["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map((label) => <span className="calendar-weekday" key={label}>{label}</span>)}

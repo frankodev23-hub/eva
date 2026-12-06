@@ -167,19 +167,25 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
     </div>
     {error && <p role="alert">{error}</p>}
     {status && <p role="status">{status}</p>}
-    <form className="row catalog-block catalog-toolbar" onSubmit={(event) => {
+    <form className="row catalog-block catalog-toolbar eva-catalog-search" onSubmit={(event) => {
       event.preventDefault(); setDetail(undefined); setSearch(query.trim()); setPage(0);
     }}>
-      {mode === "employee" && <label>Alcance<select value={shared ? "company" : "assigned"} onChange={(event) => {
-        setShared(event.target.value === "company"); setFilters(emptyFilters); setPage(0); setCustomers([]);
-      }}><option value="assigned">Mi ubicación</option>
-        <option value="company">Toda la empresa</option></select></label>}
       <label>Buscar<input type="search" value={query} maxLength={120} onChange={(event) => setQuery(event.target.value)}
         placeholder="Nombre, ruta o teléfono" /></label>
       <button className="secondary" disabled={busy} aria-label="Buscar cliente" title="Buscar cliente"><Icon name="search" /></button>
     </form>
     <div className={styles.filters}>
-      {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).filter((key) => mode !== "sales" || key === "route" || key === "terms").map((key) => <label key={key}>{(key === "location" ? t("Locación", "Location") : key === "route" ? t("Ruta", "Route") : key === "seller" ? t("Vendedor", "Sales rep") : t("Términos de pago", "Payment terms"))}
+      {mode === "employee" && <label>Ubicación<select value={shared ? filters.location ? `location:${filters.location}` : "company" : "assigned"} onChange={(event) => {
+        const value = event.target.value;
+        setShared(value !== "assigned");
+        setFilters({ ...emptyFilters, location: value.startsWith("location:") ? value.slice(9) : "" });
+        setPage(0); setCustomers([]);
+      }}>
+        <option value="assigned">Mi ubicación</option><option value="company">Toda la empresa</option>
+        {shared && <optgroup label="Locaciones">{[...new Set([...(options?.location ?? []), filters.location].filter(Boolean))].map((location) =>
+          <option key={location} value={`location:${location}`}>{location}</option>)}</optgroup>}
+      </select></label>}
+      {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).filter((key) => mode === "sales" ? key === "route" || key === "terms" : mode !== "employee" || key !== "location").map((key) => <label key={key}>{(key === "location" ? t("Locación", "Location") : key === "route" ? t("Ruta", "Route") : key === "seller" ? t("Vendedor", "Sales rep") : t("Términos de pago", "Payment terms"))}
         <select value={filters[key]} disabled={!options} onChange={(event) => {
           setFilters({ ...filters, [key]: event.target.value }); setPage(0);
         }}>
@@ -380,6 +386,16 @@ function CustomerDocumentHistory({ companyId, customerId, internalOnly }: { comp
   </details>;
 }
 
+function CustomerHourRange({ name, label, value }: { name: string; label: string; value?: string }) {
+  const saved = /^(\d{2}:\d{2})[–-](\d{2}:\d{2})$/.exec(value ?? "");
+  return <fieldset className={styles.hourRange}>
+    <legend>{label}</legend>
+    <input type="time" name={`${name}_from`} aria-label={`${label} · Desde`} defaultValue={saved?.[1]} />
+    <input type="time" name={`${name}_to`} aria-label={`${label} · Hasta`} defaultValue={saved?.[2]} />
+    {!saved && value && <small>{value}</small>}
+  </fieldset>;
+}
+
 function CustomerEvaDetails({ companyId, customerId }: { companyId: string; customerId: string }) {
   const t = usePortalText();
   const [details, setDetails] = useState<{ discount_percent: number | null; business_hours: string; delivery_hours: string }>();
@@ -403,13 +419,22 @@ function CustomerEvaDetails({ companyId, customerId }: { companyId: string; cust
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const percent = String(fields.get("discount") ?? "").trim();
-    const updated = {
-      discount_percent: percent === "" ? null : Number(percent),
-      business_hours: String(fields.get("hours") ?? "").trim(),
-      delivery_hours: String(fields.get("delivery_hours") ?? "").trim(),
-    };
+    function range(name: string, previous?: string) {
+      const from = String(fields.get(`${name}_from`) ?? "");
+      const to = String(fields.get(`${name}_to`) ?? "");
+      if (Boolean(from) !== Boolean(to)) throw new Error(t("Completa ambas horas del horario.", "Enter both times for the schedule."));
+      return from ? `${from}–${to}` : previous && !/^\d{2}:\d{2}[–-]\d{2}:\d{2}$/.test(previous) ? previous : "";
+    }
     setSaving(true); setError(""); setNotice("");
     try {
+      if (percent && (!/^\d+(?:\.\d{1,2})?$/.test(percent) || Number(percent) > 100)) {
+        throw new Error(t("Ingresa un porcentaje entre 0 y 100.", "Enter a percentage from 0 to 100."));
+      }
+      const updated = {
+        discount_percent: percent === "" ? null : Number(percent),
+        business_hours: range("hours", details?.business_hours),
+        delivery_hours: range("delivery_hours", details?.delivery_hours),
+      };
       const { error } = await supabase!.from("customer_eva_details").upsert({
         company_id: companyId, customer_id: customerId, ...updated,
       });
@@ -423,9 +448,9 @@ function CustomerEvaDetails({ companyId, customerId }: { companyId: string; cust
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {editing ? <form className={styles.evaForm} onSubmit={(event) => void save(event)}>
-      <label>{t("Descuento (%)", "Discount (%)")}<input name="discount" type="number" min="0" max="100" step=".01" defaultValue={details?.discount_percent ?? ""} /></label>
-      <label>{t("Horario de atención", "Business hours")}<textarea name="hours" rows={2} maxLength={600} defaultValue={details?.business_hours ?? ""} /></label>
-      <label>{t("Horario de entrega", "Delivery hours")}<textarea name="delivery_hours" rows={2} maxLength={600} defaultValue={details?.delivery_hours ?? ""} /></label>
+      <label>{t("Descuento (%)", "Discount (%)")}<input name="discount" type="number" inputMode="decimal" min="0" max="100" step=".01" defaultValue={details?.discount_percent ?? ""} /></label>
+      <CustomerHourRange name="hours" label={t("Horario de atención", "Business hours")} value={details?.business_hours} />
+      <CustomerHourRange name="delivery_hours" label={t("Horario de entrega", "Delivery hours")} value={details?.delivery_hours} />
       <div className="row"><button disabled={saving}>{t("Guardar", "Save")}</button>
         <button className="secondary" type="button" disabled={saving} onClick={() => setEditing(false)}>{t("Cancelar", "Cancel")}</button></div>
     </form> : details && <div className={styles.evaLine}><dl>

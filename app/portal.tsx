@@ -77,7 +77,7 @@ export function Portal({ mode }: { mode: PortalMode }) {
   }, [navigation]);
   return <PortalLanguage.Provider value={language}>
     <header className={`portal-header ${receivablesStyles.portalHeader}`}>
-      <div className="portal-brand"><Link href="/" className="brand"><span className="brand-mark"><Icon name="spark" /></span>EVA</Link><span ref={setBranding} /></div>
+      <div className="portal-brand"><Link href="/" className="brand"><img className="eva-business-icon" src="/eva-icon-192.png" alt="" /><span className="eva-business-wordmark">Eva Business</span></Link><span ref={setBranding} /></div>
       {session && <button type="button" className="secondary eva-menu-toggle" aria-label={language === "es" ? "Menú" : "Menu"}
         aria-controls="eva-portal-menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
         <Icon name={menuOpen ? "close" : "menu"} />
@@ -333,7 +333,6 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     {chat && <FollowupDialog chat company={id} token={session.access_token} user={session.user.id}
       canManage={access === "owner" || access === "admin"} onClose={() => setChat(false)} onChange={() => setSyncRevision((value) => value + 1)} />}</>;
   const assigned = mode === "sales" ? current?.sales_rep : current?.customer_location;
-  const assignmentLabel = mode === "sales" ? "Sales Rep" : "Customer Location";
   const isAdmin = access === "owner" || access === "admin";
   const master = syncSlot && current?.active && createPortal(<>
     {isAdmin && <MasterSync key={id} companyId={id} token={session.access_token} cad={company.netsuite_account === "5616726"}
@@ -427,12 +426,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       {activePanel === "notifications" && <Notifications company={id} />}
       {(activePanel === "customers" || activePanel === "agenda") && <CustomerCatalog key={id} catalogRevision={syncRevision} view={activePanel === "agenda" ? "agenda" : "clients"} company={company} token={session.access_token} user={session.user.id}
       mode={!assigned ? "shared" : "employee"}
-      profile={<details className="card employee-profile">
-        <summary>Perfil del empleado</summary>
-        <p>{session.user.email}</p>
-        <p><strong>{displayRoleName(currentRole?.name)}</strong></p>
-        <p>{assignmentLabel}: <strong>{assigned || "Sin asignar"}</strong></p>
-      </details>} />}
+      />}
     </>;
   }
 

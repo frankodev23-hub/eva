@@ -69,14 +69,16 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
   const balance = hasBalance ? money.format(cached.reduce((total, snapshot) =>
     total + snapshot.documents.reduce((sum, document) => sum + document.cents, 0), 0) / 100) : "—";
 
+  const pending = authorized === undefined && !errors.general;
+  const dots = <span className={styles.loadingDots} role="status" aria-label={t("Cargando", "Loading")}><i /><i /><i /></span>;
   if (compact) return <div className={styles.financeIcons}>
-    <div className={`${styles.searchAmount} ${styles.searchBalance}`}><small>{t("Balance", "Balance")}</small><b>{balance}</b></div>
+    <div className={`${styles.searchAmount} ${styles.searchBalance}`}><small>{t("Balance", "Balance")}</small><b>{pending ? dots : balance}</b></div>
     {kinds.map((kind) => {
       const snapshot = cached.find((row) => row.kind === kind);
       const docs = snapshot?.documents ?? [];
       return <div className={`${styles.searchAmount} ${kind === "credits" ? styles.searchCredit : styles.searchInvoice}`} key={kind}>
         <small>{kind === "invoices" ? t("Facturas", "Invoices") : t("Créditos", "Credits")}</small>
-        <b>{snapshot ? money.format(docs.reduce((sum, item) => sum + item.cents, 0) / 100) : "—"}</b>
+        <b>{pending ? dots : snapshot ? money.format(docs.reduce((sum, item) => sum + item.cents, 0) / 100) : "—"}</b>
       </div>;
     })}
   </div>;
