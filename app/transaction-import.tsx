@@ -34,10 +34,12 @@ export function TransactionImport({ companyId, reload }: { companyId: string; re
     finally { setBusy(""); }
   }
   return <section className="card">
-    <h2>{t("Carga histórica de transacciones", "Historical transaction import")}</h2>
+    <h2>{t("Transacciones de NetSuite · Reporte 2474", "NetSuite transactions · Report 2474")}</h2>
     <p>{t("Exporta el reporte 2474 en CSV, para todos los clientes y tipos, desde el 1/1/2020 hasta hoy.",
       "Export report 2474 as a CSV for all customers and types from January 1, 2020 through today.")}</p>
     <p>{t("Columnas obligatorias", "Required columns")} · Type, Document Number, Date Created</p>
+    <p>{t("Incluye Customer ID (ID interno del cliente) para vincular los documentos con el catálogo.",
+      "Include Customer ID (customer internal ID) to link the documents to the customer catalog.")}</p>
     <label>{t("Archivo CSV de NetSuite", "NetSuite CSV")}
       <input ref={input} type="file" accept=".csv,text/csv" disabled={!!busy} onChange={(event) => void preview(event.target.files?.[0])} />
     </label>

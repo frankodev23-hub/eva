@@ -8,7 +8,6 @@ import { DashboardMetrics, Loading } from "./dashboard-ui";
 import { transactionLink } from "./document-links";
 import { Icon } from "./eva-icon";
 import { type SalesInvoice as Invoice } from "./netsuite-sync";
-import { SellerDeliveries } from "./driver-workspace";
 import { SalesVisitBoard } from "./sales-visit-board";
 
 type Month = { month: string; updated_at: string; invoices: Invoice[] };
@@ -25,7 +24,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const [cache, setCache] = useState<Month[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<"sales" | "visits">(cad ? "sales" : "visits");
+  const [tab, setTab] = useState<"sales" | "visits">(cad || personal ? "sales" : "visits");
   const [seller, setSeller] = useState("");
   const [location, setLocation] = useState("");
   const [query, setQuery] = useState("");
@@ -68,9 +67,8 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
 
   return <section className="eva-dashboard">
     <div className="eva-dashboard-heading"><h1>{personal ? t("Mis ventas", "My sales") : t("Ventas General", "Company sales")}</h1></div>
-    {tab === "sales" && <div className="row"><label>{t("Buscar cliente o factura", "Find a customer or invoice")}<input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} /></label></div>}
-    {personal && tab === "sales" && <SellerDeliveries companyId={companyId} />}
-    {cad && <nav className="row" aria-label="Ventas">
+    {!personal && tab === "sales" && <div className="row"><label>{t("Buscar cliente o factura", "Find a customer or invoice")}<input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} /></label></div>}
+    {cad && !personal && <nav className="row" aria-label="Ventas">
       <button className="secondary" aria-pressed={tab === "sales"} onClick={() => setTab("sales")}><Icon name="sales" />{t("Facturación", "Invoicing")}</button>
       <button className="secondary" aria-pressed={tab === "visits"} onClick={() => setTab("visits")}><Icon name="route" />{personal ? t("Mi rutero", "My route planner") : t("Visitas", "Visits")}</button>
     </nav>}
@@ -112,12 +110,12 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
         </div>)}</section>}
       <section className="card"><h2>{t("Facturas", "Invoices")}</h2>
         {visible.length ? <>
-          <div className="table-scroll"><table>
+          <div className="table-scroll"><table className={personal ? "eva-mobile-records" : undefined}>
             <thead><tr><th>{t("Factura", "Invoice")}</th><th>{t("Fecha", "Date")}</th><th>{t("Cliente", "Customer")}</th>{!personal && <><th>{t("Vendedor", "Sales rep")}</th><th>{t("Locación", "Location")}</th></>}<th>Importe</th></tr></thead>
             <tbody key={currentPage} className="eva-page-enter">{visible.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map((row) =>
               <tr key={JSON.stringify([row.number, row.date, row.customer])}>
-                <td><a href={transactionLink(row.number, row.id)} target="_blank" rel="noreferrer">{row.number}</a></td>
-                <td>{row.date}</td><td>{row.customer}</td>{!personal && <><td>{row.seller || "—"}</td><td>{row.location || "—"}</td></>}<td>{money.format(row.amount / 100)}</td>
+                <td data-label="Factura">{personal ? <strong>{row.number}</strong> : <a href={transactionLink(row.number, row.id)} target="_blank" rel="noreferrer">{row.number}</a>}</td>
+                <td data-label="Fecha">{row.date}</td><td data-label="Cliente">{row.customer}</td>{!personal && <><td>{row.seller || "—"}</td><td>{row.location || "—"}</td></>}<td data-label="Importe">{money.format(row.amount / 100)}</td>
               </tr>)}</tbody>
           </table></div>
           <div className="row"><button className="secondary" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}><Icon name="left" />{t("Anterior", "Previous")}</button>

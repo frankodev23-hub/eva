@@ -284,3 +284,99 @@ dialog.eva-chat-window[open] { position: fixed; inset: auto 1rem 4.65rem auto; m
   .eva-portal-menu .session { order: 2; }
   .eva-portal-menu .eva-search-results, .eva-portal-menu .eva-account-popover { position: static; width: 100%; }
 }
+
+.eva-seller-layout { display: grid; grid-template-columns: 11rem minmax(0,1fr); gap: 1rem; align-items: start; }
+.eva-field-content { min-width: 0; }
+.eva-seller-sidebar { position: sticky; top: 1rem; padding: .45rem; border: 1px solid var(--border); border-radius: .9rem; background: var(--surface); }
+.eva-seller-sidebar nav { display: grid; gap: .3rem; }
+.eva-seller-sidebar button { justify-content: start; text-align: start; }
+.eva-seller-sidebar [aria-current="page"] { color: var(--accent-ink); background: var(--accent-soft); }
+.eva-seller-mobile-menu { display: none; }
+@media (max-width: 760px) {
+  .eva-seller-layout { display: block; }
+  .eva-seller-sidebar { display: none; }
+  .eva-seller-mobile-menu { display: block; }
+  .eva-field-workspace :is(button, select, input:not([type=checkbox])) { min-height: 44px; }
+  .eva-field-workspace :is(input, select, textarea) { font-size: 1rem; }
+  .eva-field-workspace .catalog-toolbar > label { flex: 1 1 12rem; min-width: 0; }
+  .eva-field-workspace .catalog-toolbar input { width: 100%; }
+  .eva-field-workspace .eva-dashboard-heading h1 { font-size: 1.55rem; }
+  .eva-mobile-records { display: block; min-width: 0; }
+  .eva-mobile-records thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .eva-mobile-records tbody { display: grid; gap: .6rem; }
+  .eva-mobile-records tr { display: grid; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: .8rem; background: var(--surface); }
+  .eva-mobile-records td { display: grid; grid-template-columns: minmax(6.5rem,35%) minmax(0,1fr); gap: .35rem; align-items: center; overflow-wrap: anywhere; white-space: normal; padding: .25rem 0; border: 0; }
+  .eva-mobile-records td::before { content: attr(data-label); color: var(--muted); font-size: .8rem; }
+  .eva-mobile-records td:first-child { font-weight: 700; }
+}
+
+@media (max-width: 760px) {
+  .eva-field-dialog { width: calc(100% - 1rem); max-height: 92dvh; }
+  .eva-field-dialog :is(input,select,textarea) { max-width: 100%; font-size: 1rem; }
+  .eva-field-dialog .row > label { flex: 1 1 8rem; min-width: 0; }
+  .eva-field-dialog .row > label input { width: 100%; }
+  .eva-field-workspace .calendar-grid { grid-template-columns: repeat(7,minmax(0,1fr)); gap: .2rem; }
+  .eva-field-workspace .calendar-day { padding: .15rem; min-width: 0; }
+  .eva-field-workspace .calendar-weekday { overflow: hidden; text-align: center; }
+}
+
+/* Shared desktop and mobile surfaces across the workspace. */
+.portal-header { gap: clamp(.45rem, 1.2vw, .85rem); }
+.portal-brand, .portal-navigation, .eva-search-slot, main > section { min-width: 0; }
+.portal-brand { overflow-wrap: anywhere; }
+main { margin-block: clamp(.85rem, 2vw, 1.5rem); }
+main :is(.card, .eva-dashboard) > h2 { margin-block: 0 .7rem; }
+.eva-section-heading, .eva-assignment { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.eva-section-heading .eva-icon, .eva-assignment .eva-icon, .eva-driver-link-field .eva-icon { color: var(--accent-ink); }
+.eva-driver-link-field { flex: 1 1 100%; max-width: 34rem; }
+.eva-driver-link-field select { width: 100%; }
+.table-scroll > table { width: 100%; }
+.table-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.customer-dialog { max-width: calc(100% - 1rem); max-height: 92dvh; overscroll-behavior: contain; }
+@media (min-width: 761px) {
+  .portal-navigation .business-navigation { gap: .3rem; }
+  .portal-navigation .business-navigation button { padding-inline: .65rem; }
+}
+@media (max-width: 760px) {
+  main, main:has(.customer-dashboard) { width: calc(100% - 1rem); }
+  .portal-header { padding: .55rem .65rem; }
+  main :is(.row, .stack) > label { min-width: 0; }
+  main .row > label { flex: 1 1 min(100%, 9rem); }
+  main :is(input,select,textarea) { max-width: 100%; font-size: max(16px, 1rem); }
+  main .row > label > :is(select,input,textarea) { width: 100%; }
+  main :is(button, select, input:not([type=checkbox],[type=radio])) { min-height: 44px; }
+  main .table-scroll { max-height: none; }
+  .eva-mobile-records > tbody > tr > th { background: transparent; padding: .4rem 0; text-align: start; overflow-wrap: anywhere; }
+  .eva-mobile-records > tbody > .team-editor td { display: block; }
+  .eva-mobile-records > tbody > .team-editor td::before { content: none; }
+}
+
+@media (max-width: 760px) {
+  .eva-portal-menu[data-open="true"] {
+    inset-inline: .65rem;
+    width: auto;
+    max-width: 30rem;
+    margin-inline-start: auto;
+  }
+  .eva-portal-menu .session {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: .5rem;
+    padding-top: .65rem;
+    border-top: 1px solid var(--border);
+  }
+  .eva-portal-menu .eva-header-actions:empty { display: none; }
+  .eva-portal-menu .eva-account {
+    display: grid;
+    grid-column: 1 / -1;
+    gap: .4rem;
+    min-width: 0;
+  }
+  .eva-portal-menu .eva-account > button {
+    min-height: 44px;
+    justify-content: flex-start;
+    text-align: start;
+  }
+  .eva-portal-menu .eva-account-options { box-sizing: border-box; min-width: 0; }
+}

@@ -12,9 +12,8 @@ import { action, message, supabase } from "./client";
 import { CustomerCatalog } from "./customer-catalog";
 import { Billing } from "./billing";
 import { LocationSettings } from "./location-settings";
-import { DriverRouteHistory, DriverWorkspace, DriverAssignments } from "./driver-workspace";
+import { DriverRouteHistory, DriverWorkspace, DriverAssignments, SellerDeliveries } from "./driver-workspace";
 import { MasterSync } from "./master-sync";
-import { TransactionImport } from "./transaction-import";
 import { TransactionLookup } from "./transaction-lookup";
 import { GlobalSearch } from "./global-search";
 import { Loading } from "./dashboard-ui";
@@ -24,7 +23,7 @@ import { ReceivablesDashboard } from "./receivables-dashboard";
 import receivablesStyles from "./receivables-dashboard.module.css";
 import { CreditWorkspace } from "./credit-workspace";
 import teamStyles from "./team-editor.module.css";
-import { RouteCatalogAdmin } from "./route-catalog";
+import { RouteCatalogAdmin, useTeamDriverCatalog } from "./route-catalog";
 import { NotificationBell, Notifications } from "./notifications";
 import { Fragment, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 
@@ -36,7 +35,7 @@ type SalesRep = { sales_rep: string };
 const operationalLabels = { billing: "Facturación", credits_returns: "Créditos y Retornos", collections: "Cuentas por Cobrar" };
 type OperationalRole = keyof typeof operationalLabels;
 type Member = { operational_roles: OperationalRole[]; additional_role_ids: string[]; additional_locations: string[]; user_id: string; email: string; role_id: string; department_id: string | null; customer_location: string | null; sales_rep: string | null; active: boolean };
-type Invitation = { operational_roles: OperationalRole[]; additional_role_ids: string[]; additional_locations: string[]; email: string; role_id: string; expires_at: string; customer_location: string | null; sales_rep: string | null };
+type Invitation = { driver_label: string | null; operational_roles: OperationalRole[]; additional_role_ids: string[]; additional_locations: string[]; email: string; role_id: string; expires_at: string; customer_location: string | null; sales_rep: string | null };
 type BusinessPanel = "drivers" | "sellers" | "billing" | "credits" | "notifications" | "sales" | "receivables" | "dashboard" | "customers" | "team" | "route-catalog" | "config";
 type BusinessStats = {
   customers: number; employees: number; sales: number; drivers: number; sales_unassigned: number;
@@ -45,7 +44,9 @@ type BusinessStats = {
 type Pending = { company_id: string; company_name: string; expires_at: string };
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="card"><h2>{title}</h2>{children}</section>;
+  const icons = { Empleados: "people", "Invitar empleado": "plus", Roles: "settings", "Tus invitaciones": "bell", "Acceso Business": "grid" } as const;
+  const icon = icons[title as keyof typeof icons];
+  return <section className="card"><h2 className="eva-section-heading">{icon && <Icon name={icon} />}{title}</h2>{children}</section>;
 }
 
 export function Portal({ mode }: { mode: PortalMode }) {
@@ -252,26 +253,28 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   const [syncRevision, setSyncRevision] = useState(0);
   const [panel, setPanel] = useState<BusinessPanel>("dashboard");
   const [invitationRevision, setInvitationRevision] = useState(0);
+  const [historyDriver, setHistoryDriver] = useState("");
   const [editingMember, setEditingMember] = useState<string>();
-  const [employeePanel, setEmployeePanel] = useState<"billing" | "credits" | "customers" | "receivables" | "agenda" | "notifications" | "visits" | "deliveries">();
-  const [data, setData] = useState<{ roles: Role[]; locations: CustomerLocation[]; salesReps: SalesRep[]; members: Member[]; invitations: Invitation[]; departments: { id: string; name: string }[] }>();
+  const [employeePanel, setEmployeePanel] = useState<"billing" | "credits" | "customers" | "receivables" | "agenda" | "notifications" | "visits" | "deliveries" | "seller-route" | "seller-deliveries">();
+  const [data, setData] = useState<{ roles: Role[]; locations: CustomerLocation[]; salesReps: SalesRep[]; members: Member[]; invitations: Invitation[]; driverLinks: { user_id: string; route_label: string }[]; departments: { id: string; name: string }[] }>();
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const id = company.id;
 
   const load = useCallback(async () => {
-    const [roles, locations, salesReps, members, invitations, departments] = await Promise.all([
+    const [roles, locations, salesReps, members, invitations, departments, driverLinks] = await Promise.all([
       supabase!.from("company_roles").select("id,name,access_level").eq("company_id", id).order("name"),
       supabase!.rpc("company_customer_locations", { target_company: id }),
       supabase!.rpc("company_sales_reps", { target_company: id }),
       supabase!.from("company_members").select("user_id,email,role_id,department_id,customer_location,sales_rep,active,operational_roles,additional_role_ids,additional_locations").eq("company_id", id).order("email"),
-      supabase!.from("company_invitations").select("email,role_id,expires_at,customer_location,sales_rep,operational_roles,additional_role_ids,additional_locations").eq("company_id", id).order("email"),
+      supabase!.from("company_invitations").select("email,role_id,expires_at,driver_label,customer_location,sales_rep,operational_roles,additional_role_ids,additional_locations").eq("company_id", id).order("email"),
       supabase!.from("departments").select("id,name").eq("company_id", id),
+      supabase!.from("driver_route_assignments").select("user_id,route_label").eq("company_id", id),
     ]);
-    const failure = roles.error || locations.error || salesReps.error || members.error || invitations.error || departments.error;
+    const failure = roles.error || locations.error || salesReps.error || members.error || invitations.error || departments.error || driverLinks.error;
     if (failure) throw new Error(failure.message);
-    setData({ roles: roles.data ?? [], locations: locations.data ?? [], salesReps: salesReps.data ?? [], members: members.data ?? [], invitations: invitations.data ?? [], departments: departments.data ?? [] });
+    setData({ roles: roles.data ?? [], locations: locations.data ?? [], salesReps: salesReps.data ?? [], members: members.data ?? [], invitations: invitations.data ?? [], departments: departments.data ?? [], driverLinks: driverLinks.data ?? [] });
   }, [id]);
 
   useEffect(() => { void load().catch((reason) => setError(message(reason))); }, [load]);
@@ -316,6 +319,9 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   const access = currentRole?.access_level;
   const mode = assignmentType(currentRole?.name);
   const assignedRoles = [currentRole, ...(current?.additional_role_ids ?? []).map(findRole)];
+  const isCreditName = (name?: string) => /^(creditos y retornos|credits and returns)$/.test(
+    (name ?? "").trim().toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/\s+/g, " "));
+  const creditRole = Boolean(current?.operational_roles.includes("credits_returns") || assignedRoles.some((role) => isCreditName(role?.name)));
   const salesRole = assignedRoles.some((role) => assignmentType(role?.name) === "sales");
   const driverRole = assignedRoles.some((role) => assignmentType(role?.name) === "driver");
   const salesManagement = assignedRoles.some((role) => assignmentType(role?.name) === "sales-management");
@@ -330,33 +336,48 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   const assignmentLabel = mode === "sales" ? "Sales Rep" : "Customer Location";
   const isAdmin = access === "owner" || access === "admin";
   const master = syncSlot && current?.active && createPortal(<>
-    <MasterSync key={id} companyId={id} cad={company.netsuite_account === "5616726"}
-      reload={() => setSyncRevision((version) => version + 1)} />
+    {isAdmin && <MasterSync key={id} companyId={id} token={session.access_token} cad={company.netsuite_account === "5616726"}
+      reload={() => setSyncRevision((version) => version + 1)} />}
     <NotificationBell company={id} onOpen={() => isAdmin ? setPanel("notifications") : setEmployeePanel("notifications")} />
   </>, syncSlot);
   if (access !== "owner" && access !== "admin") {
     if (access !== "employee" || !current?.active) return <p>Sin acceso activo.</p>;
     if (mode === "driver") return <DriverWorkspace key={id} companyId={id} account={company.netsuite_account} />;
-    if (sellerWorkspace || salesManagement) {
+    if (!creditRole && (sellerWorkspace || salesManagement)) {
       const personal = sellerWorkspace;
       const showCustomers = personal && employeePanel === "customers";
       const showAgenda = personal && employeePanel === "agenda";
       const showNotices = personal && employeePanel === "notifications";
+      const showRoute = personal && employeePanel === "seller-route";
+      const showDeliveries = personal && employeePanel === "seller-deliveries";
+      const sellerMenu = <nav className="business-navigation eva-seller-navigation" aria-label="Panel del vendedor">
+        <button className="secondary" aria-current={!showCustomers && !showAgenda && !showNotices && !showRoute && !showDeliveries ? "page" : undefined}
+          onClick={() => setEmployeePanel("visits")}><Icon name="sales" />{t("Mis ventas", "My sales")}</button>
+        <button className="secondary" aria-current={showCustomers ? "page" : undefined}
+          onClick={() => setEmployeePanel("customers")}><Icon name="people" />{t("Mis clientes", "My customers")}</button>
+        <button className="secondary" aria-current={showAgenda ? "page" : undefined}
+          onClick={() => setEmployeePanel("agenda")}><Icon name="calendar" />{t("Mis recordatorios", "My reminders")}</button>
+        <button className="secondary" aria-current={showDeliveries ? "page" : undefined}
+          onClick={() => setEmployeePanel("seller-deliveries")}><Icon name="truck" />{t("Entregas", "Deliveries")}</button>
+        <button className="secondary" aria-current={showRoute ? "page" : undefined}
+          onClick={() => setEmployeePanel("seller-route")}><Icon name="route" />{t("Mi rutero", "My route planner")}</button>
+      </nav>;
       return <>
         {personal && searchSlot ? createPortal(<GlobalSearch key={id} company={company} sellerOnly />, searchSlot) : search}
         {personal && syncSlot && createPortal(<NotificationBell company={id} onOpen={() => setEmployeePanel("notifications")} />,syncSlot)}
-        {personal && navigation && createPortal(<nav className="business-navigation" aria-label="Panel del vendedor">
-          <button className="secondary" aria-current={!showCustomers && !showAgenda && !showNotices ? "page" : undefined}
-            onClick={() => setEmployeePanel("visits")}><Icon name="sales" />{t("Mis ventas", "My sales")}</button>
-          <button className="secondary" aria-current={showCustomers ? "page" : undefined}
-            onClick={() => setEmployeePanel("customers")}><Icon name="people" />{t("Mis clientes", "My customers")}</button>
-          <button className="secondary" aria-current={showAgenda ? "page" : undefined}
-            onClick={() => setEmployeePanel("agenda")}><Icon name="calendar" />{t("Mis recordatorios", "My reminders")}</button>
-        </nav>, navigation)}
-        {showNotices ? <Notifications company={id} /> : (showCustomers || showAgenda) ? <CustomerCatalog company={company} token={session.access_token} user={session.user.id}
-          mode="sales" view={showAgenda ? "agenda" : "clients"} catalogRevision={syncRevision} /> :
-          <SalesDashboard companyId={id} cad={company.netsuite_account === "5616726"}
-            account={company.netsuite_account} personal={personal} canEditVisits={personal} revision={syncRevision} />}
+        {personal && navigation && createPortal(<div className="eva-seller-mobile-menu">{sellerMenu}</div>, navigation)}
+        <div className={personal ? "eva-seller-layout eva-field-workspace" : undefined}>
+          {personal && <aside className="eva-seller-sidebar">{sellerMenu}</aside>}
+          <div className="eva-field-content">
+            {showNotices ? <Notifications company={id} /> : showRoute ?
+              <SalesVisitBoard companyId={id} account={company.netsuite_account} personal canEdit showSummary /> : showDeliveries ?
+              <SellerDeliveries companyId={id} /> : (showCustomers || showAgenda) ?
+              <CustomerCatalog company={company} token={session.access_token} user={session.user.id}
+                mode="sales" view={showAgenda ? "agenda" : "clients"} catalogRevision={syncRevision} /> :
+              <SalesDashboard companyId={id} cad={company.netsuite_account === "5616726"}
+                account={company.netsuite_account} personal={personal} canEditVisits={personal} revision={syncRevision} />}
+          </div>
+        </div>
       </>;
     }
     const department = data.departments.find(({ id }) => id === current?.department_id);
@@ -364,10 +385,9 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       const label = displayRoleName(name).normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
       return label === "facturacion" || label === "billing";
     });
-    const creditRole = current.operational_roles.includes("credits_returns") && company.netsuite_account === "5616726";
     const collectionRole = company.netsuite_account === "5616726" && (current.operational_roles.includes("collections") ||
       displayRoleName(currentRole?.name) === "Cuentas por Cobrar");
-    const initialPanel = collectionRole ? "receivables" : billingRole ? "billing" : salesRole ? "visits" : driverRole ? "deliveries" : "customers";
+    const initialPanel = creditRole ? "credits" : collectionRole ? "receivables" : billingRole ? "billing" : salesRole ? "visits" : driverRole ? "deliveries" : "customers";
     const requestedPanel = employeePanel ?? initialPanel;
     const activePanel = requestedPanel === "credits" && creditRole ? "credits"
       : requestedPanel === "billing" && billingRole ? "billing"
@@ -400,7 +420,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       {billingRole && <div hidden={activePanel !== "billing"}>
         <Billing company={company} user={session.user.id} token={session.access_token} territory={current?.customer_location} active={activePanel === "billing"} />
       </div>}
-      {creditRole && <div hidden={activePanel !== "credits"}><CreditWorkspace key={id} companyId={id} /></div>}
+      {creditRole && <div hidden={activePanel !== "credits"}><CreditWorkspace key={id} companyId={id} token={session.access_token} /></div>}
       {collectionRole && <div hidden={activePanel !== "receivables"}><ReceivablesDashboard key={id} revision={syncRevision} companyId={id} scoped /></div>}
       {activePanel === "deliveries" && <DriverWorkspace key={id} companyId={id} account={company.netsuite_account} />}
       {activePanel === "visits" && <SalesDashboard companyId={id} cad={company.netsuite_account === "5616726"} revision={syncRevision} />}
@@ -424,6 +444,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     additional_locations: input.getAll("additional_locations").map(String),
     target_location: String(input.get("location") || ""),
     target_sales_rep: String(input.get("sales_rep") || ""),
+    target_driver_label: String(input.get("driver_label") || ""),
   });
 
   return <>
@@ -449,51 +470,57 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     </nav>, navigation)}
     {panel === "receivables" && company.netsuite_account === "5616726" && <ReceivablesDashboard key={id} revision={syncRevision} companyId={id} />}
     {panel === "drivers" && <>
-      <DriverAssignments companyId={id} drivers={drivers} />
-      <DriverRouteHistory companyId={id} />
+      <DriverAssignments companyId={id} drivers={drivers} onChange={load} onViewRoutes={setHistoryDriver} />
+      <DriverRouteHistory key={historyDriver} companyId={id} initialDriver={historyDriver} />
       <RouteCatalogAdmin companyId={id} fleetOnly initialKind="vehicle" />
     </>}
     {panel === "sellers" && <SalesVisitBoard companyId={id} canEdit showSummary />}
     {panel === "billing" && <Billing company={company} user={session.user.id} token={session.access_token} active />}
-    {panel === "credits" && <CreditWorkspace key={id} companyId={id} />}
+    {panel === "credits" && <CreditWorkspace key={id} companyId={id} token={session.access_token} />}
     {panel === "notifications" && <Notifications company={id} />}
     {panel === "sales" && <SalesDashboard key={id} revision={syncRevision} companyId={id} cad={company.netsuite_account === "5616726"} />}
     {panel === "dashboard" && <BusinessDashboard key={syncRevision} company={company.id} onNavigate={setPanel} />}
     {panel === "customers" && <CustomerCatalog key={id} catalogRevision={syncRevision} company={company} token={session.access_token} user={session.user.id} mode="business" />}
     {panel === "config" && <>
-      {company.netsuite_account === "5616726" && <TransactionImport key={id} companyId={id} reload={() => setSyncRevision((version) => version + 1)} />}
-      {company.netsuite_account === "5616726" && <TransactionLookup key={id} companyId={id} kind="other" />}
+      {company.netsuite_account === "5616726" && <>
+        <TransactionLookup key={`${id}:invoice`} companyId={id} kind="invoice" />
+        <TransactionLookup key={`${id}:credit`} companyId={id} kind="credit" />
+        <TransactionLookup key={`${id}:other`} companyId={id} kind="other" />
+      </>}
       <RouteCatalogAdmin companyId={id} fleetOnly />
       <LocationSettings companyId={id} locations={locations.map(({ location }) => location)} />
-      <DriverAssignments key={id} companyId={id} drivers={drivers} />
+      <DriverAssignments key={id} companyId={id} drivers={drivers} onChange={load} />
     </>}
     {panel === "route-catalog" && <RouteCatalogAdmin key={company.id} companyId={company.id} />}
     {panel === "team" && <>
     {error && <p role="alert">{error}</p>}
     {status && <p role="status">{status}</p>}
     <Section title="Empleados">
-      <div className="table-scroll"><table className="team-table">
+      <div className="table-scroll"><table className="team-table eva-mobile-records">
         <thead><tr><th scope="col">Empleado</th><th scope="col">Roles</th><th scope="col">Asignación</th><th scope="col">Estado</th><th scope="col">Acción</th></tr></thead>
         <tbody>
         {members.map((member) => {
           const role = findRole(member.role_id);
           const editable = assignable.some((item) => item.id === member.role_id);
           const editing = editingMember === member.user_id;
+          const driverLabel = data.driverLinks.find((link) => link.user_id === member.user_id)?.route_label;
+          const hasDriver = drivers.some(({ user_id }) => user_id === member.user_id);
           const labels = [...new Set([displayRoleName(role?.name), ...member.operational_roles.map((key) => operationalLabels[key]), ...member.additional_role_ids.map((roleId) => displayRoleName(findRole(roleId)?.name)).filter(Boolean)])];
           return <Fragment key={member.user_id}>
             <tr>
               <th scope="row">{member.email}</th>
-              <td><div className="team-role-tags">{labels.map((label) => <span key={label}>{label}</span>)}</div></td>
-              <td>{assignmentText(role?.name, member)}</td>
-              <td>{member.active ? "Activo" : "Desactivado"}</td>
-              <td>{editable && <button type="button" className="secondary" aria-expanded={editing}
-                onClick={() => setEditingMember(editing ? undefined : member.user_id)}>{editing ? "Cancelar" : "Editar"}</button>}</td>
+              <td data-label="Roles"><div className="team-role-tags">{labels.map((label) => <span key={label}>{label}</span>)}</div></td>
+              <td data-label="Asignación">{hasDriver && <span className="eva-assignment"><Icon name="truck" />{driverLabel || "Sin conductor vinculado"}</span>}
+                {assignmentType(role?.name) !== "driver" && <span>{assignmentText(role?.name, member)}</span>}</td>
+              <td data-label="Estado"><span className="eva-assignment"><Icon name={member.active ? "done" : "close"} />{member.active ? "Activo" : "Desactivado"}</span></td>
+              <td data-label="Acción">{editable && <button type="button" className="secondary" aria-expanded={editing}
+                onClick={() => setEditingMember(editing ? undefined : member.user_id)}><Icon name={editing ? "close" : "edit"} />{editing ? "Cancelar" : "Editar"}</button>}</td>
             </tr>
             {editable && editing && <tr className="team-editor"><td colSpan={5}>
               <form className={teamStyles.form} onSubmit={(event) => formAction(event, "update_employee_with_assignment", (input) => ({
                 ...assignmentValues(input), employee: member.user_id, employee_active: input.get("active") === "yes",
               }), "Empleado actualizado.", false)}>
-                <AssignmentFields roles={assignable} locations={locations} salesReps={salesReps} member={member} />
+                <AssignmentFields driverLabel={driverLabel} companyId={id} roles={assignable} locations={locations} salesReps={salesReps} member={member} />
                 <label>Estado<select name="active" defaultValue={member.active ? "yes" : "no"}>
                   <option value="yes">Activo</option><option value="no">Desactivado</option>
                 </select></label>
@@ -511,15 +538,16 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
         ...assignmentValues(input), employee_email: input.get("email"),
       }), "Invitación registrada. Disponible durante siete días.")}>
         <label>Correo<input name="email" type="email" maxLength={254} required /></label>
-        <AssignmentFields roles={assignable} locations={locations} salesReps={salesReps} />
+        <AssignmentFields companyId={id} roles={assignable} locations={locations} salesReps={salesReps} />
         <button disabled={busy}><Icon name="plus" />Crear invitación</button>
       </form>
       {invitations.map((item) => <div className="row invite" key={item.email}>
-        <span>{item.email} · {[...new Set([displayRoleName(findRole(item.role_id)?.name), ...item.operational_roles.map((key) => operationalLabels[key]), ...item.additional_role_ids.map((roleId) => displayRoleName(findRole(roleId)?.name)).filter(Boolean)])].join(", ")} · {assignmentText(findRole(item.role_id)?.name, item)} · {new Date(item.expires_at) > new Date() ? "Pendiente" : "Vencida"}</span>
+        <span>{item.email} · {[...new Set([displayRoleName(findRole(item.role_id)?.name), ...item.operational_roles.map((key) => operationalLabels[key]), ...item.additional_role_ids.map((roleId) => displayRoleName(findRole(roleId)?.name)).filter(Boolean)])].join(", ")} · {(item.driver_label || assignmentText(findRole(item.role_id)?.name, item))} · {new Date(item.expires_at) > new Date() ? "Pendiente" : "Vencida"}</span>
         {assignable.some((role) => role.id === item.role_id) && <>
           <button className="secondary" disabled={busy} onClick={() => void change("invite_employee_with_assignment", {
             employee_email: item.email, target_role: item.role_id, extra_roles: item.operational_roles, additional_role_ids: item.additional_role_ids, additional_locations: item.additional_locations,
             target_location: item.customer_location || "", target_sales_rep: item.sales_rep || "",
+            ...(item.driver_label ? { target_driver_label: item.driver_label } : {}),
           }, "")}>Reenviar correo</button>
           <button className="link" disabled={busy}
             onClick={() => void change("cancel_employee_invitation", { employee_email: item.email }, "Invitación cancelada.")}>Cancelar</button>
@@ -611,14 +639,14 @@ function assignmentType(role?: string) {
 function assignmentText(role: string | undefined, item: Pick<Invitation, "customer_location" | "additional_locations" | "sales_rep">) {
   switch (assignmentType(role)) {
     case "sales": return item.sales_rep || "Sales Rep sin asignar";
-    case "driver": return "Sin asignación de clientes";
+    case "driver": return "Sin conductor vinculado";
     case "sales-management": return "Ventas generales";
     default: return [item.customer_location, ...item.additional_locations].filter(Boolean).join(" · ") || "Sin ubicación asignada";
   }
 }
 
-function AssignmentFields({ roles, locations, salesReps, member }: {
-  roles: Role[]; locations: CustomerLocation[]; salesReps: SalesRep[]; member?: Member;
+function AssignmentFields({ companyId, roles, locations, salesReps, member, driverLabel }: {
+  companyId: string; roles: Role[]; locations: CustomerLocation[]; salesReps: SalesRep[]; member?: Member; driverLabel?: string;
 }) {
   const [roleId, setRoleId] = useState(member?.role_id || "");
   const kind = assignmentType(roles.find((role) => role.id === roleId)?.name);
@@ -632,6 +660,8 @@ function AssignmentFields({ roles, locations, salesReps, member }: {
   const [selectedLocations, setSelectedLocations] = useState(member?.additional_locations ?? []);
   const [additional, setAdditional] = useState(member?.additional_role_ids ?? []);
   const mainName = displayRoleName(roles.find((role) => role.id === roleId)?.name);
+
+  const hasDriverRole = kind === "driver" || additional.some((id) => assignmentType(roles.find((role) => role.id === id)?.name) === "driver");
 
   return <>
     <div className={teamStyles.roleFields}>
@@ -678,6 +708,7 @@ function AssignmentFields({ roles, locations, salesReps, member }: {
         </div>
       </fieldset>
     </div>
+    {hasDriverRole && <DriverCatalogField companyId={companyId} current={driverLabel} />}
     {roleId && (kind === "sales" || kind === "location") && <label>{label}
       <select key={kind} name={isSales ? "sales_rep" : "location"} defaultValue={value || ""} required={!member}
         onChange={(event) => {
@@ -686,7 +717,7 @@ function AssignmentFields({ roles, locations, salesReps, member }: {
           setPrimaryLocation(next);
           setSelectedLocations((previous) => previous.filter((location) => location !== next));
         }}>
-        <option value="" disabled>{options.length ? "Seleccionar" : "Importa clientes para cargar opciones"}</option>
+        <option value="" disabled>{options.length ? "Seleccionar" : "Actualiza el catálogo de clientes para cargar opciones"}</option>
         {value && !options.includes(value) && <option value={value}>{value}</option>}
         {options.map((option) => <option key={option} value={option}>{option}</option>)}
       </select>
@@ -695,7 +726,7 @@ function AssignmentFields({ roles, locations, salesReps, member }: {
       <label>Vendedor<select name="sales_rep" defaultValue={member?.sales_rep || ""} required>
         <option value="">Seleccionar</option>{salesReps.map(({ sales_rep }) => <option key={sales_rep}>{sales_rep}</option>)}
       </select></label>}
-    {roleId && <fieldset className={teamStyles.permissions}>
+    {roleId && kind !== "driver" && <fieldset className={teamStyles.permissions}>
       <legend>Locaciones adicionales</legend>
       <div className={teamStyles.options}>
         {[...new Set([...locations.map(({ location }) => location), ...selectedLocations])].sort().map((location) =>
@@ -709,4 +740,20 @@ function AssignmentFields({ roles, locations, salesReps, member }: {
       </div>
     </fieldset>}
   </>;
+}
+
+
+function DriverCatalogField({ companyId, current }: { companyId: string; current?: string }) {
+  const { drivers: entries, error } = useTeamDriverCatalog(companyId);
+  const drivers = new Map(entries.map(({label,territory}) => [label,territory]));
+  return <div className="stack eva-driver-link-field">
+    <label><Icon name="truck" /> Conductor en Facturación
+      <select required name="driver_label" defaultValue={current ?? ""}>
+        <option value="" disabled>Selecciona el nombre que figura en la hoja de ruta</option>
+        {current && !drivers.has(current) && <option value={current}>{current}</option>}
+        {[...drivers].map(([label,territory]) => <option key={label} value={label}>{label}{territory ? ` · ${territory}` : ""}</option>)}
+      </select>
+    </label>
+    {error ? <small role="alert">{error}</small> : <small>Al guardar, la cuenta verá las hojas que Facturación asigne a ese nombre.</small>}
+  </div>;
 }

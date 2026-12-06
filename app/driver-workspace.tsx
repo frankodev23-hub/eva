@@ -4,8 +4,10 @@ import { usePortalText } from "./account-menu";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { supabase, message } from "./client";
 import { CustomerDialog, customerName, type Customer } from "./customer-catalog";
+import type { DriverFinanceStop } from "./customer-finances";
 import { Icon } from "./eva-icon";
-import { useRouteCatalog } from "./route-catalog";
+import { useTeamDriverCatalog } from "./route-catalog";
+import routeStyles from "./driver-route.module.css";
 import styles from "./sales-visit-board.module.css";
 
 type Stop = {
@@ -31,14 +33,18 @@ function shiftDay(day: string, offset: number) {
 
 export function DriverWorkspace({ companyId, account }: { companyId: string; account: string | null }) {
   const [day, setDay] = useState(today);
+  const [link, setLink] = useState<string | null>();
   const [result, setResult] = useState<{ day: string; stops: RouteStop[]; error?: string }>();
-  const [customer, setCustomer] = useState<Customer>();
+  const [customer, setCustomer] = useState<{ details: Customer; stop: DriverFinanceStop }>();
   const [editing, setEditing] = useState<RouteStop>();
+  const [sellerStop, setSellerStop] = useState<RouteStop>();
+  const [routeDates, setRouteDates] = useState<string[]>([]);
   const [revision, setRevision] = useState(0);
   const currentDay = today();
   const monday = shiftDay(day, -((new Date(day + "T00:00:00Z").getUTCDay() + 6) % 7));
   const days = Array.from({ length: 7 }, (_, index) => shiftDay(monday, index)).filter((value) => value <= currentDay);
   const current = result?.day === day ? result : undefined;
+  const previousRoute = routeDates.find((date) => date < day);
   const recorded = useDeliveries(companyId, day, null, revision);
   const deliveries = new Map(recorded?.rows.map((row) => [JSON.stringify([row.sheet_id,row.row_key]),row]));
   const routes = new Map<string, RouteStop[]>();
@@ -56,53 +62,101 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
     return () => controller.abort();
   }, [companyId, day, revision]);
 
-  return <section className={styles.board}>
-    <header className={styles.toolbar}>
-      <h2><Icon name="truck" /> Mi ruta</h2>
-      <label>Fecha<input type="date" value={day} max={currentDay} onChange={(event) => {
-        const value = event.target.value;
-        if (value && value <= currentDay) { setEditing(undefined); setDay(value); }
-      }} /></label>
-      <button type="button" className="secondary" onClick={() => setDay(currentDay)}>Hoy</button>
-    </header>
-    <nav className={styles.routeDays} aria-label="Días de la semana">
-      <button type="button" className="secondary" aria-label="Semana anterior" onClick={() => setDay(shiftDay(monday, -7))}><Icon name="left" /></button>
-      {days.map((value) => <button type="button" className="secondary" key={value} aria-pressed={day === value}
-        onClick={() => setDay(value)}>{driverDate.format(new Date(value + "T00:00:00Z"))}</button>)}
-      <button type="button" className="secondary" aria-label="Semana siguiente" disabled={shiftDay(monday, 7) > currentDay}
-        onClick={() => setDay(shiftDay(monday, 7))}><Icon name="right" /></button>
+  useEffect(() => {
+    const controller = new AbortController();
+    void supabase!.from("driver_route_assignments").select("route_label").eq("company_id",companyId)
+      .abortSignal(controller.signal).maybeSingle().then(({data,error}) => {
+        if (!controller.signal.aborted && !error) setLink(data?.route_label ?? null);
+      });
+    return () => controller.abort();
+  },[companyId,revision]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const last = today();
+    const first = shiftDay(last, -366);
+    void supabase!.rpc("driver_route_dates", { target_company: companyId, first_day: first, last_day: last })
+      .abortSignal(controller.signal).then(({data,error}) => {
+        if (!controller.signal.aborted && !error) setRouteDates((data ?? []).map(({route_day}: {route_day: string}) => route_day));
+      });
+    return () => controller.abort();
+  }, [companyId, revision]);
+
+  function changeDay(value: string) {
+    if (!value || value > currentDay) return;
+    setEditing(undefined); setSellerStop(undefined); setDay(value);
+  }
+
+  return <section className={routeStyles.workspace}>
+    <div className={routeStyles.heading}>
+      <h2><Icon name="truck" /> Mi ruta</h2>{link && <span>{link}</span>}
+    </div>
+    <div className={routeStyles.controls}>
+      <button type="button" className="secondary" aria-label="Semana anterior" title="Semana anterior" onClick={() => changeDay(shiftDay(monday,-7))}><Icon name="left" /></button>
+      <input type="date" aria-label="Fecha de ruta" value={day} max={currentDay} onChange={(event) => changeDay(event.target.value)} />
+      <button type="button" className="secondary" aria-label="Semana siguiente" title="Semana siguiente"
+        disabled={shiftDay(monday,7)>currentDay} onClick={() => changeDay(shiftDay(monday,7))}><Icon name="right" /></button>
+      <button type="button" className="secondary" onClick={() => changeDay(currentDay)}>Hoy</button>
+      <button type="button" className="secondary" aria-label="Actualizar rutas" title="Actualizar rutas"
+        onClick={() => setRevision((value) => value + 1)}><Icon name="refresh" /></button>
+    </div>
+    <nav className={routeStyles.week} aria-label="Días de la semana">
+      {days.map((value) => {
+        const date = new Date(value + "T00:00:00Z");
+        const hasRoute = routeDates.includes(value);
+        return <button type="button" className="secondary" key={value} aria-pressed={day === value}
+          data-route={hasRoute} aria-label={driverDate.format(date) + (hasRoute ? ", con ruta" : "")}
+          onClick={() => changeDay(value)}>
+          <small>{new Intl.DateTimeFormat("es-US", { weekday: "short", timeZone: "UTC" }).format(date)}</small>
+          <strong>{date.getUTCDate()}</strong>
+        </button>;
+      })}
     </nav>
-    {!current ? <p role="status">Cargando hoja de ruta…</p> : current.error ? <p role="alert">{current.error}</p>
-      : !routes.size && <p>Sin rutas asignadas para esta fecha.</p>}
-    {[...routes].map(([sheet, stops]) => <section key={sheet}>
-      <h3><Icon name="route" /> {stops[0].route || "Hoja de ruta"}</h3>
-      <div className={styles.days}>
-        {stops.map((stop) => {
-          const entry = stop.customer_id && stop.fields ? { internal_id: stop.customer_id, fields: stop.fields } : null;
-          const address = String(stop.fields?.["Shipping Address"] ?? stop.fields?.["Billing Address"] ?? "").trim();
-          const phone = String(stop.fields?.Phone ?? "").trim();
-          const delivery = deliveries.get(JSON.stringify([stop.sheet_id,stop.row_key]));
-          return <article className={styles.day} key={stop.row_key}>
-            <h4>{entry ? customerName(entry) : stop.customer}</h4>
-            <p><Icon name="invoice" /> {stop.invoice}</p>
-            {address && <p><Icon name="mapPin" /> {address}</p>}
-            {phone && <p>{phone}</p>}
-            <p>{outcomes[delivery?.outcome as keyof typeof outcomes] ?? "Sin registrar"}
-              {delivery?.amount != null && ` · ${money.format(Number(delivery.amount))}`}</p>
-            {day === currentDay && <button type="button" className="secondary" onClick={() => setEditing(stop)}>
-              <Icon name="delivery" /> Registrar entrega
-            </button>}
-            {entry ? <button type="button" className="secondary" onClick={() => setCustomer(entry)}>
-              <Icon name="view" /> Ficha, facturas y créditos
-            </button> : <small>Cliente sin una coincidencia única en el catálogo.</small>}
-          </article>;
-        })}
-      </div>
-    </section>)}
-    {editing && day === currentDay && <DeliveryEditor key={editing.row_key} companyId={companyId} day={day} stop={editing}
+    {!current ? <p role="status">Cargando ruta…</p> : current.error ? <p role="alert">{current.error}</p>
+      : !routes.size && <div className={routeStyles.empty}>
+        <Icon name="route" /> <span>{link === null ? "Conductor sin vincular en Equipo." : "Sin rutas para este día."}</span>
+        {previousRoute && <button type="button" className="secondary" onClick={() => changeDay(previousRoute)}>Ver ruta anterior</button>}
+      </div>}
+    {[...routes].map(([sheet, stops]) => {
+      const lastRecorded = stops.findLastIndex(({row_key}) => deliveries.get(JSON.stringify([sheet,row_key]))?.outcome);
+      return <section key={sheet} className={routeStyles.group}>
+        <h3><Icon name="route" /> {stops[0].route || "Hoja de ruta"} <small>{stops.length}</small></h3>
+        <div className={routeStyles.stops}>
+          {stops.map((stop,index) => {
+            const entry = stop.customer_id && stop.fields ? { internal_id: stop.customer_id, fields: stop.fields } : null;
+            const name = entry ? customerName(entry) : stop.customer;
+            const rawAddress = String(stop.fields?.["Shipping Address"] ?? stop.fields?.["Billing Address"] ?? "").trim();
+            const address = rawAddress.toLowerCase().startsWith(name.toLowerCase()) ?
+              rawAddress.slice(name.length).replace(/^[,\s]+/,"") : rawAddress;
+            const delivery = deliveries.get(JSON.stringify([sheet,stop.row_key]));
+            const missed = !delivery?.outcome && index < lastRecorded;
+            const state = delivery?.outcome ?? (missed ? "missed" : "pending");
+            const status = missed ? "Falta registrar esta parada" : outcomes[delivery?.outcome as keyof typeof outcomes] ?? "Pendiente";
+            return <article className={routeStyles.stop} key={stop.row_key} data-state={state}>
+              <div className={routeStyles.stopInfo}>
+                <h4 title={name}><span className={routeStyles.marker} role="img" aria-label={status} title={status} />{name}</h4>
+                <p title={address}><Icon name="mapPin" />{address || "Dirección sin registrar"}</p>
+              </div>
+              <div className={routeStyles.actions}>
+                <button type="button" className="secondary" disabled={!entry} aria-label={`Ver ficha de ${name}`} title="Ver ficha"
+                  onClick={() => entry && setCustomer({ details: entry, stop: { day, sheet, row: stop.row_key } })}><Icon name="view" /></button>
+                <button type="button" className="secondary" disabled={!entry} aria-label={`Llamar al vendedor de ${name}`} title="Llamar al vendedor"
+                  onClick={() => setSellerStop(stop)}><Icon name="people" /></button>
+                <button type="button" className="secondary" data-register aria-label={delivery?.outcome ? `Editar entrega de ${name}` : `Registrar entrega de ${name}`}
+                  title={missed ? "Falta registrar" : delivery?.outcome ? "Editar entrega" : "Registrar entrega"}
+                  onClick={() => setEditing(stop)}><Icon name={missed ? "alert" : delivery?.outcome ? "edit" : "delivery"} /></button>
+              </div>
+            </article>;
+          })}
+        </div>
+      </section>;
+    })}
+    {editing && <DeliveryEditor key={JSON.stringify([day,editing.sheet_id,editing.row_key])} companyId={companyId} day={day} stop={editing}
       onClose={() => setEditing(undefined)} onSave={() => { setEditing(undefined); setRevision((value) => value + 1); }} />}
-    {customer && <CustomerDialog customer={customer} companyId={companyId} account={account} readOnly onClose={() => setCustomer(undefined)} />}
+    {sellerStop && <DriverSellerContact companyId={companyId} day={day} stop={sellerStop} onClose={() => setSellerStop(undefined)} />}
+    {customer && <CustomerDialog customer={customer.details} driverStop={customer.stop} companyId={companyId} account={account} readOnly internalOnly onClose={() => setCustomer(undefined)} />}
   </section>;
+
 }
 
 type Delivery = Stop & { receipt_name: string | null; delivery_day: string };
@@ -133,6 +187,27 @@ function DeliveryDialog({ title, onClose, busy = false, children }: {
     </header>
     {children}
   </dialog>;
+}
+
+function DriverSellerContact({ companyId, day, stop, onClose }: {
+  companyId: string; day: string; stop: RouteStop; onClose: () => void;
+}) {
+  const [result, setResult] = useState<{ seller?: string | null; phone?: string | null; error?: string }>();
+  useEffect(() => {
+    const controller = new AbortController();
+    void supabase!.rpc("driver_stop_seller", {
+      target_company: companyId, target_day: day, target_sheet: stop.sheet_id, target_row: stop.row_key,
+    }).abortSignal(controller.signal).maybeSingle<{ seller: string; phone: string | null }>()
+      .then(({ data, error }) => {
+        if (!controller.signal.aborted) setResult(error ? { error: error.message } : data ?? {});
+      });
+    return () => controller.abort();
+  }, [companyId, day, stop]);
+  return <DeliveryDialog title={result?.seller || "Vendedor"} onClose={onClose}>
+    {!result ? <p role="status">Buscando contacto…</p> : result.error ? <p role="alert">{result.error}</p> :
+      result.phone ? <a className={routeStyles.call} href={`tel:${result.phone}`}><Icon name="phone" /> Llamar al vendedor</a> :
+      <p>Sin teléfono disponible para este vendedor.</p>}
+  </DeliveryDialog>;
 }
 
 function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
@@ -194,8 +269,8 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
             {existing?.receipt_name && <small>Adjunto actual: {existing.receipt_name}</small>}
           </>}
           <label>Comentarios<textarea name="notes" maxLength={2000} defaultValue={existing?.notes ?? ""} /></label>
-          <label className={styles.check}><input type="checkbox" name="seller" /> Avisar al vendedor</label>
-          <label className={styles.check}><input type="checkbox" name="collections" /> Avisar a Cuentas por Cobrar</label>
+          <label className={styles.check}><input type="checkbox" name="seller" defaultChecked /> Avisar al vendedor</label>
+          <label className={styles.check}><input type="checkbox" name="collections" defaultChecked /> Avisar a Cuentas por Cobrar</label>
           <button disabled={busy}><Icon name="save" /> Guardar entrega</button>
         </form>}
       {error && <p role="alert">{error}</p>}
@@ -223,14 +298,14 @@ function DeliveryTable({ companyId, day, sheet = null }: { companyId: string; da
   if (!result.rows.length) return <p>Sin entregas asignadas para esta fecha.</p>;
   return <>
     {error && <p role="alert">{error}</p>}
-    <div className="table-scroll"><table>
+    <div className="table-scroll"><table className="eva-mobile-records">
       <thead><tr><th>Factura</th><th>Cliente</th><th>Ruta</th><th>Entrega</th><th>Pago</th><th>Comentario</th><th>Comprobante</th></tr></thead>
       <tbody>{result.rows.map((row) => <tr key={JSON.stringify([row.sheet_id,row.row_key])}>
-        <td>{row.invoice}</td><td>{row.customer}</td><td>{row.route}</td>
-        <td>{outcomes[row.outcome as keyof typeof outcomes] ?? "Sin registrar"}</td>
-        <td>{payments[row.payment as keyof typeof payments] ?? "—"}{row.amount != null && ` · ${money.format(Number(row.amount))}`}</td>
-        <td>{row.notes || "—"}</td>
-        <td>{row.receipt_name ? <button type="button" className="secondary" onClick={() => void download(row)}>{row.receipt_name}</button> : "—"}</td>
+        <td data-label="Factura">{row.invoice}</td><td data-label="Cliente">{row.customer}</td><td data-label="Ruta">{row.route}</td>
+        <td data-label="Entrega">{outcomes[row.outcome as keyof typeof outcomes] ?? "Sin registrar"}</td>
+        <td data-label="Pago">{payments[row.payment as keyof typeof payments] ?? "—"}{row.amount != null && ` · ${money.format(Number(row.amount))}`}</td>
+        <td data-label="Comentario">{row.notes || "—"}</td>
+        <td data-label="Comprobante">{row.receipt_name ? <button type="button" className="secondary" onClick={() => void download(row)}>{row.receipt_name}</button> : "—"}</td>
       </tr>)}</tbody>
     </table></div>
   </>;
@@ -248,16 +323,16 @@ export function SellerDeliveries({ companyId }: { companyId: string }) {
   </section>;
 }
 
-export function DriverAssignments({ companyId, drivers }: { companyId: string; drivers: { user_id: string; email: string; active: boolean }[] }) {
+export function DriverAssignments({ companyId, drivers, onChange, onViewRoutes }: { companyId: string; drivers: { user_id: string; email: string; active: boolean }[]; onChange?: () => Promise<void>; onViewRoutes?: (label: string) => void }) {
   const t = usePortalText();
-  const { entries, error: catalogError } = useRouteCatalog(companyId);
+  const { drivers: catalog, error: catalogError } = useTeamDriverCatalog(companyId);
   const [assignments, setAssignments] = useState<Record<string, string>>({});
   const [driver, setDriver] = useState("");
   const [label, setLabel] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const labels = [...new Set(entries.filter((entry) => entry.kind === "driver").map((entry) => entry.label))].sort();
+  const labels = catalog.map(({label}) => label);
   useEffect(() => {
     let active = true;
     void supabase!.from("driver_route_assignments").select("user_id,route_label").eq("company_id", companyId).then(({ data, error }) => {
@@ -271,10 +346,11 @@ export function DriverAssignments({ companyId, drivers }: { companyId: string; d
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setNotice(""); setError("");
     try {
-      const table = supabase!.from("driver_route_assignments");
-      const result = label ? await table.upsert({ company_id: companyId, user_id: driver, route_label: label })
-        : await table.delete().eq("company_id", companyId).eq("user_id", driver);
-      if (result.error) throw new Error(result.error.code === "23505" ? "Ese nombre de chofer ya está vinculado a otro empleado." : result.error.message);
+      const result = await supabase!.rpc("set_team_driver_assignment", {
+        target_company: companyId, target_user: driver, target_driver_label: label,
+      });
+      if (result.error) throw new Error(result.error.message);
+      await onChange?.();
       setAssignments((current) => ({ ...current, [driver]: label }));
       setNotice("Asignación guardada.");
     } catch (reason) { setError(message(reason)); }
@@ -283,11 +359,14 @@ export function DriverAssignments({ companyId, drivers }: { companyId: string; d
 
   return <section className={styles.day}>
     <h3><Icon name="truck" /> {t("Conductores", "Drivers")}</h3>
-    <div className="table-scroll"><table>
-      <thead><tr><th scope="col">Empleado</th><th scope="col">Nombre en Facturación</th><th scope="col">Estado</th></tr></thead>
+    <div className="table-scroll"><table className="eva-mobile-records">
+      <thead><tr><th scope="col">Empleado</th><th scope="col">Nombre en Facturación</th><th scope="col">Estado</th>{onViewRoutes && <th scope="col">Rutas</th>}</tr></thead>
       <tbody>{drivers.map((item) => <tr key={item.user_id}>
-        <td>{item.email}</td><td>{assignments[item.user_id] ?? "Sin vínculo"}</td><td>{item.active ? "Activo" : "Inactivo"}</td>
-      </tr>)}{!drivers.length && <tr><td colSpan={3}>Sin empleados con rol de conductor.</td></tr>}</tbody>
+        <td data-label="Empleado">{item.email}</td><td data-label="Facturación">{assignments[item.user_id] || "Sin vínculo"}</td>
+        <td data-label="Estado">{item.active ? "Activo" : "Inactivo"}</td>
+        {onViewRoutes && <td data-label="Rutas">{assignments[item.user_id] ?
+          <a href="#historial-rutas-conductor" onClick={() => onViewRoutes(assignments[item.user_id])}><Icon name="route" /> Ver rutas</a> : "—"}</td>}
+      </tr>)}{!drivers.length && <tr><td colSpan={onViewRoutes ? 4 : 3}>Sin empleados con rol de conductor.</td></tr>}</tbody>
     </table></div>
     <form className={styles.toolbar} onSubmit={save}>
       <label>{t("Empleado", "Employee")}<select value={driver} required onChange={(event) => {
@@ -309,10 +388,10 @@ type RouteHistory = {
 };
 const historyPageSize = 50;
 
-export function DriverRouteHistory({ companyId }: { companyId: string }) {
+export function DriverRouteHistory({ companyId, initialDriver = "" }: { companyId: string; initialDriver?: string }) {
   const [selected, setSelected] = useState<RouteHistory>();
   const [month, setMonth] = useState(() => today().slice(0, 7));
-  const [driver, setDriver] = useState("");
+  const [driver, setDriver] = useState(initialDriver);
   const [page, setPage] = useState(0);
   const [result, setResult] = useState<{ key: string; rows: RouteHistory[]; error?: string }>();
   const [year, monthNumber] = month.split("-").map(Number);
@@ -329,7 +408,7 @@ export function DriverRouteHistory({ companyId }: { companyId: string }) {
     });
     return () => controller.abort();
   }, [companyId, first, last, driver, page, key]);
-  return <section className="card">
+  return <section id="historial-rutas-conductor" className="card">
     <h2><Icon name="route" /> Historial de rutas asignadas</h2>
     <div className={styles.toolbar}>
       <label>Mes<input type="month" value={month} onChange={(event) => {

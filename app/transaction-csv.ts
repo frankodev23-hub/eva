@@ -4,11 +4,11 @@ export type TransactionKind = "invoice" | "credit" | "other";
 type TransactionRow = {
   kind: TransactionKind; type: string; id: string; number: string; date: string;
   customer: string; customerId: string; dateSource: "transaction" | "created"; created: string; due: string; amount: number | null;
-  balance: number | null; seller: string; territory: string; location: string;
+  balance: number | null; seller: string; territory: string; location: string; po?: string;
   billTo: string; daysOpen: string; status: string;
 };
 
-export type Transaction = TransactionRow & { csvRows?: TransactionRow[] };
+export type Transaction = TransactionRow & { csvRows?: TransactionRow[]; reportRows?: Record<string, string>[] };
 
 function money(raw: string) {
   const value = raw.trim();
@@ -39,9 +39,9 @@ export function normalizeTransactions(rows: Record<string, string>[], firstRow =
     const kind = /^(invoice|factura)$/i.test(type) ? "invoice" :
       /^(credit memo|nota de cr[eé]dito)$/i.test(type) ? "credit" : "other";
     const rawId = read("document id", "internal id");
-    const rawCustomerId = read("customer id");
     const id = reportInternalId(rawId);
-    const customerId = reportInternalId(rawCustomerId);
+    const customerId = ["customer internal id", "customer id", "customer internal id number"]
+      .map((column) => reportInternalId(read(column))).find(Boolean) ?? "";
     const number = read("document number").replace(/^(INV|CM)\s*#?\s*/i, (_, label: string) => label.toUpperCase());
     const rawCreated = read("date created");
     const created = reportDate(rawCreated);
@@ -65,13 +65,22 @@ export function normalizeTransactions(rows: Record<string, string>[], firstRow =
       due: invoiceDate(read("due date receive by", "due date")), amount,
       balance: kind !== "other" && balance !== null ? Math.abs(balance) : balance,
       status, seller: read("sales rep"), territory: read("cad territory transaction"),
-      location: read("customer location", "location"), billTo: read("cad bill to"), daysOpen: read("days open") };
+      location: read("location", "customer location", "location name", "locacion"), po: read("po", "po number", "po check number", "po check", "purchase order", "other ref num", "otherrefnum"), billTo: read("cad bill to"), daysOpen: read("days open") };
+    if (!csv) record.reportRows = [{ ...row }];
     const key = id ? JSON.stringify([kind, id]) :
       JSON.stringify([kind, kind === "other" ? type.toLowerCase() : "", number.toLowerCase()]);
     const previous = seen.get(key);
     if (previous) {
-      if (!previous.csvRows) previous.csvRows = [{ ...previous }];
-      previous.csvRows.push(record);
+      if (!previous.csvRows) {
+        const { reportRows: _source, ...normalized } = previous;
+        previous.csvRows = [normalized];
+      }
+      const { reportRows, ...normalized } = record;
+      previous.csvRows.push(normalized);
+      if (reportRows) previous.reportRows?.push(...reportRows);
+      for (const field of ["location", "seller", "customerId", "territory", "billTo", "po"] as const) {
+        if (!previous[field]) previous[field] = record[field] ?? "";
+      }
       if (record.status && (!previous.status || (kind !== "other" && record.balance === 0 && /fully applied|paid in full|voided|aplicado en su totalidad|pagad[oa] en su totalidad/i.test(record.status)))) {
         previous.status = record.status;
         previous.balance = record.balance;

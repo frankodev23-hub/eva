@@ -8,19 +8,18 @@ import styles from "./credit-workspace.module.css";
 
 const fields = "code,upc_code,display_name,sale_unit,base_price,product_type,last_modified";
 
-export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onSave, children }: {
-  companyId: string; initial?: CreditProduct; onSelect: (product: CreditProduct | undefined) => void;
+export function MobileCreditProduct({ companyId, classificationReady, initial, onSelect, onClose, onSave, children }: {
+  companyId: string; classificationReady: boolean; initial?: CreditProduct; onSelect: (product: CreditProduct | undefined) => void;
   onClose: () => void; onSave: () => void; children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const lookupId = useRef(0);
+  const scanAudio = useRef<AudioContext | null>(null);
   const [camera, setCamera] = useState<MediaStream>();
   const [lenses, setLenses] = useState<MediaDeviceInfo[]>([]);
   const [requestingCamera, setRequestingCamera] = useState(false);
   const cameraAttempt = useRef(0);
-  const [readingPhoto, setReadingPhoto] = useState(false);
-  const photoRead = useRef(0);
   const [mode, setMode] = useState<"code" | "upc" | "name">("code");
   const [term, setTerm] = useState(initial?.code ?? "");
   const [product, setProduct] = useState(initial);
@@ -29,10 +28,33 @@ export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onS
 
   useEffect(() => {
     dialog.current?.showModal();
-    return () => { lookupId.current++; photoRead.current++; cameraAttempt.current++; };
+    return () => {
+      lookupId.current++;
+      cameraAttempt.current++;
+      void scanAudio.current?.close().catch(() => {});
+      scanAudio.current = null;
+    };
   }, []);
 
-  async function search(kind: typeof mode, input: string) {
+  function playScanTone(found: boolean) {
+    const context = scanAudio.current;
+    if (context?.state !== "running") return;
+    const start = context.currentTime;
+    const end = start + (found ? 0.12 : 0.19);
+    const oscillator = context.createOscillator();
+    const volume = context.createGain();
+    oscillator.frequency.setValueAtTime(found ? 740 : 330, start);
+    oscillator.frequency.exponentialRampToValueAtTime(found ? 990 : 190, end);
+    volume.gain.setValueAtTime(0.001, start);
+    volume.gain.exponentialRampToValueAtTime(0.12, start + 0.015);
+    volume.gain.exponentialRampToValueAtTime(0.001, end);
+    oscillator.connect(volume).connect(context.destination);
+    oscillator.onended = () => { oscillator.disconnect(); volume.disconnect(); };
+    oscillator.start(start);
+    oscillator.stop(end);
+  }
+
+  async function search(kind: typeof mode, input: string, scanned = false) {
     const value = kind === "upc" ? input.trim().toUpperCase() : input.trim();
     const id = ++lookupId.current;
     setResults([]); setProduct(undefined); onSelect(undefined);
@@ -46,9 +68,24 @@ export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onS
       : kind === "upc" ? query.in("upc_code", /^\d{12}$/.test(value) ? [value, "0" + value]
         : /^0\d{12}$/.test(value) ? [value, value.slice(1)] : [value])
       : query.ilike("display_name", `%${value.replace(/[%_\\]/g, "\\$&")}%`);
-    const { data, error } = await matches.order("code").limit(30);
+    const response = await matches.order("code").limit(30);
+    let data: CreditProduct[] = response.data ?? [];
     if (id !== lookupId.current) return;
-    if (error) { setStatus("No se pudo consultar el catálogo. Intenta de nuevo."); return; }
+    if (response.error) { setStatus("No se pudo consultar el catálogo. Intenta de nuevo."); return; }
+    if (!data.length) {
+      const options = /^0?\d{12}$/.test(value) ? [value, value.length === 12 ? "0" + value : value.slice(1)] : [value];
+      const lookup = supabase!.from("credit_midway_products").select("upc,code,description,price").eq("company_id",companyId);
+      const fallback = await (kind === "upc" ? lookup.in("upc",options)
+        : kind === "code" ? lookup.eq("code",value.toUpperCase())
+        : lookup.ilike("description", `%${value.replace(/[%_\\]/g,"\\$&")}%`)).limit(30);
+      if (id !== lookupId.current) return;
+      if (fallback.error) { setStatus(fallback.error.message); return; }
+      data = fallback.data.filter((row) => row.code).map((row) => ({
+        code: row.code, upc_code: row.upc, display_name: row.description, base_price: row.price == null ? null : String(row.price),
+        sale_unit: "PCS", product_type: null, last_modified: null,
+      }));
+    }
+    if (scanned) playScanTone(data.length > 0);
     if (!data.length) {
       setStatus(kind === "upc" ? "No se encontró ese UPC. Puedes buscar por nombre." : "No se encontró el producto.");
       if (kind === "upc") { setMode("name"); setTerm(""); }
@@ -63,28 +100,6 @@ export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onS
     setProduct(item); onSelect(item); setResults([]); setTerm(item.code ?? ""); setMode("code");
   }
 
-  async function scanPhoto(file: File) {
-    const attempt = ++photoRead.current;
-    stopCamera();
-    setReadingPhoto(true);
-    setStatus("Leyendo código en la foto…");
-    const url = URL.createObjectURL(file);
-    try {
-      const { BrowserMultiFormatReader } = await import("@zxing/browser");
-      if (attempt !== photoRead.current) return;
-      const result = await new BrowserMultiFormatReader().decodeFromImageUrl(url);
-      if (attempt !== photoRead.current) return;
-      const value = result.getText().trim();
-      if (!productBarcodePattern.test(value)) throw new Error("Código inválido");
-      setMode("upc"); setTerm(value);
-      await search("upc", value);
-    } catch {
-      if (attempt === photoRead.current) setStatus("No se pudo leer el código en la foto. Toma otra con el código completo y enfocado.");
-    } finally {
-      URL.revokeObjectURL(url);
-      if (attempt === photoRead.current) setReadingPhoto(false);
-    }
-  }
 
   function stopCamera() {
     cameraAttempt.current++;
@@ -110,6 +125,15 @@ export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onS
     if (!navigator.mediaDevices?.getUserMedia) {
       setStatus("Abre EVA directamente en Safari o Chrome, o escanea desde una foto.");
       return;
+    }
+    try {
+      const Audio = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (Audio) {
+        const context = scanAudio.current ??= new Audio();
+        if (context.state !== "running") void context.resume().catch(() => {});
+      }
+    } catch {
+      // Camera scanning remains available when audio is unavailable.
     }
     stopCamera();
     const attempt = ++cameraAttempt.current;
@@ -174,7 +198,7 @@ export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onS
             controls.stop();
             stopCamera();
             setMode("upc"); setTerm(value);
-            void search("upc", value);
+            void search("upc", value, true);
           });
         stop = () => controls.stop();
         if (!current) stop();
@@ -209,18 +233,7 @@ export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onS
           {lenses.map(({ deviceId, label }, index) => <option value={deviceId} key={deviceId}>{label || `Cámara ${index + 1}`}</option>)}
         </select></label>}
       </div>
-    </> : <button type="button" className="secondary" disabled={readingPhoto || requestingCamera} onClick={() => void openCamera()}><Icon name="scan" /> Escanear código de barras</button>}
-    <div className={styles.scanPhoto}>
-      {[true, false].map((capture) => <label key={String(capture)}>
-        <Icon name={capture ? "camera" : "image"} /> {capture ? "Tomar foto" : "Elegir foto"}
-        <input type="file" accept="image/*" capture={capture ? "environment" : undefined} disabled={readingPhoto}
-          onChange={(event) => {
-            const file = event.currentTarget.files?.[0];
-            event.currentTarget.value = "";
-            if (file) void scanPhoto(file);
-          }} />
-      </label>)}
-    </div>
+    </> : <button type="button" className="secondary" disabled={requestingCamera} onClick={() => void openCamera()}><Icon name="scan" /> Escanear código de barras</button>}
     <form className={styles.productSearch} onSubmit={(event) => { event.preventDefault(); stopCamera(); void search(mode, term); }}>
       <label>Buscar por<select value={mode} onChange={(event) => {
         lookupId.current++; setMode(event.target.value as typeof mode); setTerm(""); setResults([]);
@@ -229,7 +242,7 @@ export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onS
         <input value={term} maxLength={100} inputMode="text" onChange={(event) => {
           lookupId.current++; setTerm(event.target.value); setResults([]); setStatus(""); setProduct(undefined); onSelect(undefined);
         }} /></label>
-      <button type="submit" disabled={readingPhoto}><Icon name="search" /> Buscar</button>
+      <button type="submit" aria-label="Buscar producto" title="Buscar producto"><Icon name="search" /><span className={styles.fullTab}>Buscar</span></button>
     </form>
     {status && <p role="status">{status}</p>}
     {!!results.length && <ul className={styles.productResults}>{results.map((item) => <li key={item.code}>
@@ -239,7 +252,8 @@ export function MobileCreditProduct({ companyId, initial, onSelect, onClose, onS
       <small>{[product.code, product.upc_code, product.sale_unit, product.base_price == null ? "" : `Precio de catálogo $${product.base_price}`].filter(Boolean).join(" · ")}</small>
     </div>}
     <form onSubmit={(event) => { event.preventDefault(); if (product) onSave(); }}>
-      <fieldset disabled={!product}>{children}<button type="submit"><Icon name="done" /> Guardar producto</button></fieldset>
+      {product && !classificationReady && <p role="status">La clasificación del catálogo aún no está disponible.</p>}
+      <fieldset disabled={!product}>{children}<button type="submit" disabled={!classificationReady}><Icon name="done" /> Guardar producto</button></fieldset>
     </form>
   </dialog>;
 }

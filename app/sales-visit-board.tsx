@@ -1,7 +1,7 @@
 "use client";
 
 import { usePortalText } from "./account-menu";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { message, supabase } from "./client";
 import { CustomerDialog, type Customer } from "./customer-catalog";
 import { Loading } from "./dashboard-ui";
@@ -28,19 +28,17 @@ function monday(day: string) {
 export function SalesVisitBoard({ companyId, canEdit, showSummary = false, personal = false, account = null }: { companyId: string; canEdit: boolean; showSummary?: boolean; personal?: boolean; account?: string | null }) {
   const t = usePortalText();
   const [anchor, setAnchor] = useState(dateInNY);
-  const [period, setPeriod] = useState<"day" | "week" | "month">("week");
+  const [period, setPeriod] = useState<"day" | "week" | "month">(personal ? "day" : "week");
   const start = period === "week" ? monday(anchor) : period === "month" ? anchor.slice(0, 7) + "-01" : anchor;
   const end = period === "week" ? offsetDate(start, 6) : period === "month"
     ? new Date(Date.UTC(Number(start.slice(0, 4)), Number(start.slice(5, 7)), 0)).toISOString().slice(0, 10) : start;
   const shift = (direction: number) => {
     const adjacent = direction < 0 ? offsetDate(start, -1) : offsetDate(end, 1);
-    setAnchor(adjacent); setPicked(undefined); setEditing(undefined);
+    setAnchor(adjacent); setPickerDay(undefined); setEditing(undefined);
   };
   const [loading, setLoading] = useState(true);
   const [visits, setVisits] = useState<Visit[]>([]);
-  const [query, setQuery] = useState("");
-  const [choices, setChoices] = useState<Stop[]>([]);
-  const [picked, setPicked] = useState<Stop>();
+  const [pickerDay, setPickerDay] = useState<string>();
   const [editing, setEditing] = useState<Visit>();
   const [seller, setSeller] = useState("");
   const [onlyFollowups, setOnlyFollowups] = useState(false);
@@ -73,18 +71,6 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
     return () => { active = false; };
   }, [companyId, start, end, revision]);
 
-  async function find(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true); setError(""); setNotice(""); setChoices([]);
-    try {
-      const { data, error } = await supabase!.rpc("sales_route_visit_customers", { target_company: companyId, term: query.trim() });
-      if (error) throw new Error(error.message);
-      setChoices(data);
-      if (!data.length) setNotice("Sin clientes asignados que coincidan.");
-    } catch (reason) { setError(message(reason)); }
-    finally { setBusy(false); }
-  }
-
   async function save(day: string, stop: Stop, outcome: string, payment: string, amount: number | null, notes: string, followup: boolean, teamNotes: Record<string, string> = {}, reminderAt: string | null = null) {
     setBusy(true); setError(""); setNotice("");
     try {
@@ -94,7 +80,7 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
       });
       if (error) throw new Error(error.message);
       setAnchor(day); setRevision((value) => value + 1);
-      setPicked(undefined); setEditing(undefined); setChoices([]); setQuery("");
+      setPickerDay(undefined); setEditing(undefined);
       setNotice(outcome === "planned" ? "Visita programada." : "Resultado de la visita guardado.");
     } catch (reason) { setError(message(reason)); }
     finally { setBusy(false); }
@@ -135,12 +121,12 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
     <div className={styles.toolbar}>
       <h2>{personal ? "Mi rutero" : showSummary ? "Ventas · actividad de campo" : "Rutas y visitas"}</h2>
       <label>Vista<select value={period} onChange={(event) => {
-        setPeriod(event.target.value as typeof period); setPicked(undefined); setEditing(undefined);
+        setPeriod(event.target.value as typeof period); setPickerDay(undefined); setEditing(undefined);
       }}><option value="day">Día</option><option value="week">Semana</option><option value="month">Mes</option></select></label>
       <button type="button" className="secondary" aria-label="Período anterior" onClick={() => shift(-1)}><Icon name="left" /></button>
       <strong>{rangeLabel}</strong>
       <button type="button" className="secondary" aria-label="Período siguiente" onClick={() => shift(1)}><Icon name="right" /></button>
-      <button type="button" className="secondary" onClick={() => { setAnchor(dateInNY()); setPicked(undefined); setEditing(undefined); }}>Hoy</button>
+      <button type="button" className="secondary" onClick={() => { setAnchor(dateInNY()); setPickerDay(undefined); setEditing(undefined); }}>Hoy</button>
       {!personal && <label>{t("Vendedor", "Sales rep")}<select value={seller} onChange={(event) => setSeller(event.target.value)}>
         <option value="">{t("Todos", "All")}</option>{sellers.map((name) => <option key={name}>{name}</option>)}
       </select></label>}
@@ -152,30 +138,6 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
       <div><Icon name="wallet" /> Cobrado <strong>{new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(
         visible.reduce((total, visit) => total + Number(visit.amount ?? 0), 0))}</strong></div>
     </div>}
-    {canEdit && <form className={styles.toolbar} onSubmit={find}>
-      <label>Buscar cliente o ruta<input id="route-customer-search" type="search" required minLength={2} maxLength={100} value={query}
-        onChange={(event) => { setQuery(event.target.value); setChoices([]); }} /></label>
-      <button disabled={busy} aria-busy={busy}><Icon name={busy ? "refresh" : "search"} />{t("Buscar", "Search")}</button>
-    </form>}
-    {canEdit && choices.length > 0 && <div className={styles.results}>{choices.map((stop) =>
-      <button key={stop.customer_id} type="button" className="secondary" onClick={() => { setPicked(stop); setEditing(undefined); setChoices([]); }}>
-        <Icon name="plus" />{stop.customer_name} · {stop.route} · {stop.seller}
-      </button>)}</div>}
-    {picked && canEdit && <form className={styles.toolbar} key={picked.customer_id} onSubmit={(event) => {
-      event.preventDefault();
-      const data = new FormData(event.currentTarget);
-      const day = String(data.get("day"));
-      if (visits.some((visit) => visit.customer_id === picked.customer_id && visit.visit_date === day)) {
-        setError("Ese cliente ya tiene una visita en la fecha seleccionada. Edita la visita existente."); return;
-      }
-      void save(day, picked, "planned", "pending", null, "", false);
-    }}>
-      <strong>{picked.customer_name} · {picked.route}</strong>
-      <label>Fecha de visita<input name="day" type="date" defaultValue={anchor}
-        min={start} max={end} required /></label>
-      <button disabled={busy}><Icon name="plus" />{t("Programar", "Schedule")}</button>
-      <button type="button" className="secondary" onClick={() => setPicked(undefined)}>{t("Cancelar", "Cancel")}</button>
-    </form>}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     {loading ? <Loading>Cargando visitas…</Loading> : <div key={start + end} className={`${styles.days} eva-page-enter`}>
       {days.map((day) => {
@@ -184,8 +146,7 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
           <h3><Icon name="calendar" /> {dateFormat.format(new Date(day + "T00:00Z"))}</h3>
           {!todayVisits.length && <small>Sin visitas</small>}
           {canEdit && <button type="button" className="secondary" onClick={() => {
-            setAnchor(day); setPicked(undefined); setEditing(undefined);
-            document.getElementById("route-customer-search")?.focus();
+            setPickerDay(day); setEditing(undefined);
           }}><Icon name="plus" /> Agregar cliente</button>}
           {todayVisits.map((visit, index) => <article className={styles.visit} key={visit.id}
             onDragOver={(event) => { if (dragged?.visit_date === day) event.preventDefault(); }}
@@ -209,19 +170,125 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
                 <Icon name="view" /> Ficha
               </button>
             </div>}
-            <strong>{visit.route} · {visit.seller}</strong><span>{visit.customer_name}</span>
+            <strong>{visit.customer_name}</strong><small>{visit.route}{!personal && ` · ${visit.seller}`}</small>
             <small>{outcomes[visit.outcome as keyof typeof outcomes]} · {payments[visit.payment as keyof typeof payments]}
               {visit.amount != null ? ` · $${Number(visit.amount).toFixed(2)}` : ""}</small>
             {visit.notes && <span>{visit.notes}</span>}
             {visit.needs_followup && <small className={styles.followup}><Icon name="bell" /> Por atender</small>}
-            {canEdit && <button type="button" className="secondary" onClick={() => { setEditing(visit); setPicked(undefined); }}>Registrar resultado</button>}
+            {canEdit && <button type="button" className="secondary" onClick={() => { setError(""); setEditing(visit); setPickerDay(undefined); }}>Registrar resultado</button>}
           </article>)}
         </section>;
       })}
     </div>}
-    {customer && <CustomerDialog customer={customer} companyId={companyId} account={account} showHistory={personal} onClose={() => setCustomer(undefined)} />}
-    {editing && canEdit && <VisitEditor key={editing.id} visit={editing} busy={busy} cancel={() => setEditing(undefined)} save={save} />}
+    {customer && <CustomerDialog customer={customer} companyId={companyId} account={account} showHistory={personal} internalOnly={personal} onClose={() => setCustomer(undefined)} />}
+    {pickerDay && canEdit && <VisitCustomerPicker companyId={companyId} start={start} end={end} initialDay={pickerDay}
+      visits={visits} onClose={() => setPickerDay(undefined)} onSaved={() => setRevision((value) => value + 1)} />}
+    {editing && canEdit && <RouteDialog title="Registrar resultado" busy={busy} onClose={() => setEditing(undefined)}>
+      {error && <p role="alert">{error}</p>}
+      <VisitEditor key={editing.id} visit={editing} busy={busy} cancel={() => setEditing(undefined)} save={save} />
+    </RouteDialog>}
   </section>;
+}
+
+function RouteDialog({ title, children, busy = false, onClose }: {
+  title: string; children: ReactNode; busy?: boolean; onClose: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  useEffect(() => { if (!ref.current?.open) ref.current?.showModal(); }, []);
+  return <dialog ref={ref} className={`customer-dialog ${styles.routeDialog}`} aria-labelledby={id}
+    onClose={onClose} onCancel={(event) => { if (busy) event.preventDefault(); }}>
+    <header className={styles.dialogHeader}>
+      <h2 id={id}>{title}</h2>
+      <button type="button" className="secondary" aria-label="Cerrar" disabled={busy} onClick={onClose}><Icon name="close" /></button>
+    </header>
+    {children}
+  </dialog>;
+}
+
+function VisitCustomerPicker({ companyId, initialDay, start, end, visits, onSaved, onClose }: {
+  companyId: string; initialDay: string; start: string; end: string; visits: Visit[]; onSaved: () => void; onClose: () => void;
+}) {
+  const [day, setDay] = useState(initialDay);
+  const [route, setRoute] = useState("");
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
+  const [routes, setRoutes] = useState<string[]>([]);
+  const [routeError, setRouteError] = useState("");
+  const [result, setResult] = useState<{ key: string; rows: Customer[]; error?: string }>();
+  const [pending, setPending] = useState<string>();
+  const [saved, setSaved] = useState<Set<string>>(() => new Set());
+  const [error, setError] = useState("");
+  const key = JSON.stringify([route,query,page]);
+  const current = result?.key === key ? result : undefined;
+  useEffect(() => {
+    const controller = new AbortController();
+    void supabase!.rpc("customer_catalog_filter_options", { target_company: companyId, shared_catalog: false })
+      .abortSignal(controller.signal).then(({ data, error }) => {
+        if (controller.signal.aborted) return;
+        if (error) setRouteError(error.message);
+        else setRoutes(data?.route ?? []);
+      });
+    return () => controller.abort();
+  }, [companyId]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void supabase!.rpc("filtered_customer_catalog", {
+        target_company: companyId, query_text: query, page_number: page, shared_catalog: false,
+        filter_location: null, filter_route: route, filter_seller: null, filter_terms: null,
+      }).abortSignal(controller.signal).then(({ data, error }) => {
+        if (!controller.signal.aborted) setResult({ key, rows: data ?? [], error: error?.message });
+      });
+    }, query ? 200 : 0);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [companyId, key, query, page, route]);
+
+  async function add(customer: Customer) {
+    const savedKey = JSON.stringify([day,customer.internal_id]);
+    setPending(savedKey); setError("");
+    try {
+      const { error } = await supabase!.rpc("schedule_sales_route_customer", {
+        target_company: companyId, target_customer: customer.internal_id, target_day: day,
+      });
+      if (error) throw new Error(error.message);
+      setSaved((previous) => new Set(previous).add(savedKey));
+      onSaved();
+    } catch (reason) { setError(message(reason)); }
+    finally { setPending(undefined); }
+  }
+
+  return <RouteDialog title="Agregar clientes al rutero" busy={Boolean(pending)} onClose={onClose}>
+    <div className={styles.pickerFilters}>
+      <label>Fecha<input type="date" min={start} max={end} value={day} disabled={Boolean(pending)}
+        onChange={(event) => { const value=event.target.value; if (value >= start && value <= end) setDay(value); }} /></label>
+      <label>Ruta<select value={route} onChange={(event) => { setRoute(event.target.value); setPage(0); }}>
+        <option value="">Todas mis rutas</option>{routes.map((value) => <option key={value}>{value}</option>)}
+      </select></label>
+      <label className={styles.pickerSearch}>Buscar cliente<input type="search" value={query} maxLength={120}
+        onChange={(event) => { setQuery(event.target.value); setPage(0); }} /></label>
+    </div>
+    {(error || routeError) && <p role="alert">{error || routeError}</p>}
+    {!current ? <Loading>Cargando clientes…</Loading> : current.error ? <p role="alert">{current.error}</p> :
+      !current.rows.length ? <p>Sin clientes para estos filtros.</p> : <ul className={styles.pickerList}>
+        {current.rows.slice(0,25).map((customer) => {
+          const savedKey = JSON.stringify([day,customer.internal_id]);
+          const checked = saved.has(savedKey) || visits.some((visit) => visit.visit_date === day && visit.customer_id === customer.internal_id);
+          const name = String(customer.fields["Company Name"] || customer.fields.Name || customer.internal_id);
+          return <li key={customer.internal_id}>
+            <span><strong>{name}</strong><small>{String(customer.fields["CAD Territory"] || "Sin ruta")}</small></span>
+            <button type="button" className="secondary" disabled={checked || Boolean(pending)} aria-pressed={checked}
+              aria-label={checked ? `${name} agregado` : `Agregar a ${name}`} onClick={() => void add(customer)}>
+              <Icon name={checked ? "done" : pending === savedKey ? "refresh" : "plus"} />
+            </button>
+          </li>;
+        })}
+      </ul>}
+    {(page > 0 || (current?.rows.length ?? 0) > 25) && <div className={styles.toolbar}>
+      <button type="button" className="secondary" disabled={!page} onClick={() => setPage(page - 1)}>Anterior</button>
+      <button type="button" className="secondary" disabled={(current?.rows.length ?? 0) <= 25} onClick={() => setPage(page + 1)}>Siguiente</button>
+    </div>}
+  </RouteDialog>;
 }
 
 function VisitEditor({ visit, busy, cancel, save }: {

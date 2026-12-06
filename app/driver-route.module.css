@@ -1,0 +1,35 @@
+.workspace { display: grid; gap: .65rem; min-width: 0; }
+.heading, .group h3 { display: flex; align-items: center; gap: .5rem; min-width: 0; }
+.heading h2, .group h3 { margin: 0; font-size: 1.1rem; }
+.heading h2 { display: flex; align-items: center; gap: .4rem; }
+.heading > span, .group h3 small { border-radius: 2rem; padding: .15rem .5rem; background: var(--accent-soft); color: var(--accent-ink); font-size: .8rem; }
+.controls { display: flex; align-items: stretch; gap: .3rem; min-width: 0; }
+.controls button, .controls input, .actions button { min-height: 40px; padding: .3rem .45rem; }
+.controls button, .actions button { min-width: 40px; display: inline-grid; place-items: center; }
+.controls input { min-width: 0; font-size: 1rem; }
+.week { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: .25rem; max-width: 30rem; }
+.week button { padding: .22rem; min-width: 0; min-height: 42px; display: grid; justify-items: center; gap: .06rem; line-height: 1.05; background: var(--surface); color: var(--ink); border: 1px solid var(--border); }
+.week button[data-route="true"] { border-bottom: 3px solid var(--accent); }
+.week button[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent-soft); border-color: var(--accent); }
+.empty { display: flex; gap: .45rem; flex-wrap: wrap; align-items: center; color: var(--muted); }
+.group { display: grid; gap: .35rem; }
+.stops { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,29rem),1fr)); gap: .4rem; }
+.stop { --mark: var(--muted); display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: .4rem; min-width: 0; padding: .4rem .45rem; border: 1px solid var(--border); border-inline-start: 3px solid var(--mark); border-radius: .6rem; background: var(--surface); }
+.stop[data-state="missed"], .stop[data-state="failed"] { --mark: #da535f; }
+.stop[data-state="delivered"] { --mark: #2ca47a; }
+.stop[data-state="partial"] { --mark: #b88626; }
+.stopInfo { min-width: 0; }
+.stopInfo h4, .stopInfo p { margin: 0; line-height: 1.25; font-size: .86rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.stopInfo p { color: var(--muted); font-size: .78rem; }
+.stopInfo p svg { width: .85rem; height: .85rem; margin-inline-end: .15rem; vertical-align: -2px; }
+.marker { display: inline-block; width: .48rem; height: .48rem; margin-inline-end: .35rem; border-radius: 50%; background: var(--mark); vertical-align: 1px; }
+.actions { display: flex; flex-wrap: nowrap; gap: .15rem; }
+.actions button { padding: .15rem; }
+.stop[data-state="missed"] button[data-register] { background: var(--alert-bg); color: var(--alert-ink); }
+.call { display: inline-flex; gap: .4rem; align-items: center; padding: .65rem 0; }
+@media (max-width: 440px) {
+  .controls button, .actions button { min-width: 36px; min-height: 40px; }
+  .actions button svg { width: 1rem; height: 1rem; }
+  .week button { min-height: 38px; }
+  .stops { grid-template-columns: minmax(0,1fr); }
+}

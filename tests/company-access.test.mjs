@@ -1047,6 +1047,90 @@ test("empresa, invitaciones, roles y revocación con RLS", async () => {
     await assert.rejects(query("select edit_catalog_vehicle($1,'Delivery Test Van 2','Clifton','Unauthorized','Clifton')",[company]));
     await login(other);
     assert.deepEqual(await query(receipt,[company]),[]);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261204013000_mobile_seller_portfolio.sql", import.meta.url), "utf8"));
+    await login(seller);
+    const portfolio = await query("select internal_id from seller_customer_catalog($1,'',0,null,null,0)",[company]);
+    assert.deepEqual(portfolio.map(({internal_id})=>internal_id).sort(),sellerCatalog.map(({internal_id})=>internal_id).sort());
+    assert.ok((await query("select overdue_cents from seller_customer_catalog($1,'',0,null,null,8) where internal_id='1001'",[company]))
+      .some(({overdue_cents})=>Number(overdue_cents)>=320));
+    await query("select schedule_sales_route_customer($1,'1001','2026-12-03')",[company]);
+    assert.deepEqual(await query("select outcome from sales_route_visits where company_id=$1 and customer_id='1001' and visit_date='2026-12-03'",[company]),
+      [{outcome:"visited"}]);
+    await assert.rejects(query("select schedule_sales_route_customer($1,'1002','2026-12-08')",[company]),/dentro de tu cartera/);
+    await login(driver);
+    assert.deepEqual(await query("select internal_id from seller_customer_catalog($1,'',0,null,null,0)",[company]),[]);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261204014000_team_driver_assignment.sql", import.meta.url), "utf8"));
+    const incoming = "00000000-0000-0000-0000-000000009009";
+    await query("insert into auth.users values($1,'new-driver@example.test',now())",[incoming]);
+    await login(owner);
+    await query("select add_route_catalog_at_territory($1,'driver','Driver Test','Clifton')",[company]);
+    await query("select add_route_catalog_at_territory($1,'driver','New Driver','Clifton')",[company]);
+    const updateDriver = "select update_employee_with_driver($1,$2,$3,'','',true,array[]::text[],array[]::uuid[],array[]::text[],$4)";
+    await query(updateDriver,[company,driver,roles.Conductor,"Driver Test"]);
+    await assert.rejects(query(updateDriver,[company,employee,roles.Conductor,"Driver Test"]),/vinculado a otra cuenta/);
+    assert.deepEqual(await query(newRole,[company,employee]),[{name:"Ventas General"}]);
+    await query("select invite_employee_with_driver($1,'new-driver@example.test',$2,'','',array[]::text[],array[]::uuid[],array[]::text[],'New Driver')",[company,roles.Conductor]);
+    assert.deepEqual(await query("select driver_label from company_invitations where email='new-driver@example.test'"),[{driver_label:"New Driver"}]);
+    await login(incoming);
+    await query("select accept_company_invitation($1)",[company]);
+    assert.deepEqual(await query("select route_label from driver_route_assignments where company_id=$1",[company]),[{route_label:"New Driver"}]);
+    assert.deepEqual(await query(routeDay,[company]),[]);
+    const stopBalances = `select kind,documents from load_driver_stop_finances($1,'1001',${currentDay},'today','one')`;
+    assert.deepEqual(await query(stopBalances,[company]),[]);
+    await login(driver);
+    assert.deepEqual(await query("select route_label from driver_route_assignments where company_id=$1",[company]),[{route_label:"Driver Test"}]);
+    assert.deepEqual(await query(routeDay,[company]),[{invoice:"INV123",customer_id:"1001"}]);
+    const balances = await query(stopBalances,[company]);
+    assert.ok(balances.some(({kind,documents})=>kind==="invoices" && documents.some(({number})=>number==="INV9999999909")));
+    assert.deepEqual(await query(`select kind from load_driver_stop_finances($1,'1002',${currentDay},'today','one')`,[company]),[]);
+    await db.exec("reset role");
+    await db.exec("alter table auth.users add column raw_user_meta_data jsonb");
+    await query("update auth.users set raw_user_meta_data=jsonb_build_object('phone','(201) 555-0199') where id=$1",[seller]);
+    await db.exec(await readFile(new URL("../supabase/migrations/20261204015000_driver_route_history_ui.sql", import.meta.url), "utf8"));
+    const legacyDay = `(${currentDay}-10)`;
+    await login(owner);
+    await query(`insert into billing_route_folders(company_id,name,route_date,sheets)
+      values ($1,'Carpeta histórica',null,jsonb_build_array(jsonb_build_object(
+        'id','legacy-sheet','header',jsonb_build_object('driver','  driver test  ','date',to_char(${legacyDay},'MM/DD/YYYY'),'route','Clifton'),
+        'rows',jsonb_build_array(jsonb_build_object('key','legacy-stop','customer','Bravo Supermarket Clifton','document','INV777','kind','INVOICE')))))`,[company]);
+    const legacyStops = `select invoice,customer_id from driver_route_day($1,${legacyDay})`;
+    assert.deepEqual(await query(`select sheet_id from admin_driver_route_history($1,${legacyDay},${legacyDay},'Driver Test',0)`,[company]),[{sheet_id:"legacy-sheet"}]);
+    await login(driver);
+    assert.deepEqual(await query(legacyStops,[company]),[{invoice:"INV777",customer_id:"1001"}]);
+    assert.equal((await query(`select count(*)::int n from driver_route_dates($1,${legacyDay},${legacyDay})`,[company]))[0].n,1);
+    const contact = `select seller,phone from driver_stop_seller($1,${legacyDay},'legacy-sheet','legacy-stop')`;
+    assert.deepEqual(await query(contact,[company]),[{seller:"Rep Dos",phone:"2015550199"}]);
+    await query(`select record_driver_delivery($1,${legacyDay},'legacy-sheet','legacy-stop','delivered','unpaid',null,'registro histórico',false,false,null,null,null)`,[company]);
+    await query(`select record_driver_delivery($1,${legacyDay},'legacy-sheet','legacy-stop','partial','cash',7,'corregido',false,false,null,null,null)`,[company]);
+    assert.deepEqual(await query(`select outcome,notes from eva_delivery_detail($1,${legacyDay},'legacy-sheet')`,[company]),[{outcome:"partial",notes:"corregido"}]);
+    await assert.rejects(query(`select record_driver_delivery($1,${currentDay}+1,'legacy-sheet','legacy-stop','delivered','unpaid',null,'',false,false,null,null,null)`,[company]),/fecha de entrega/);
+    await login(incoming);
+    assert.deepEqual(await query(legacyStops,[company]),[]);
+    assert.deepEqual(await query(contact,[company]),[]);
+    await assert.rejects(query(`select record_driver_delivery($1,${legacyDay},'legacy-sheet','legacy-stop','delivered','unpaid',null,'',false,false,null,null,null)`,[company]),/no está en tu hoja/);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261205000000_credit_monthly_reports.sql", import.meta.url), "utf8"));
+    const creditRole = "00000000-0000-0000-0000-000000009010";
+    await query("insert into company_roles(id,company_id,name,access_level) values($1,$2,'Créditos y Retornos','employee')",[creditRole,company]);
+    await query("update company_members set role_id=$1,operational_roles='{}',additional_role_ids='{}' where company_id=$2 and user_id=$3",[creditRole,company,seller]);
+    const seedCheck = process.env.EVA_TEST_PRIVATE_CREDIT_SEED;
+    if (seedCheck) {
+      const [{ name }] = await query("select name from companies where id=$1",[company]);
+      await query("update companies set name='CAD Import Inc' where id=$1",[company]);
+      await db.exec(await readFile(seedCheck,"utf8"));
+      await query("update companies set name=$2 where id=$1",[company,name]);
+      assert.equal((await query("select count(*)::int n from credit_report_seed where company_id=$1",[company]))[0].n,153);
+    }
+    await login(seller);
+    const [{id:reportDraft}] = await query("insert into credit_drafts(company_id,credit_date,po,customer_name,details) values($1,'2026-11-12','Test','Cliente',$2::jsonb) returning id",
+      [company,JSON.stringify({reportLines:[{key:"line",category:"Mix",cells:["012","Producto",2,"PIEZAS","L","2026-10-01",3,6]}]})]);
+    await query("select edit_credit_month_line($1,'2026-11-01',$2,'2026-10-15','L2')",[company,reportDraft+":line"]);
+    const [{report}] = await query("select credit_month_report($1,'2026-11-01') as report",[company]);
+    assert.ok(report.rows.some(({key,cells})=>key===reportDraft+":line" && cells[4]==="L2" && cells[5]==="2026-10-15" && cells[7]===6));
+    await login(driver);
+    await assert.rejects(query("select credit_month_report($1,'2026-11-01')",[company]),/Sin acceso/);
   } finally {
     await db.close();
   }

@@ -78,8 +78,9 @@ async function readReceivables(searchUrl) {
   }
 }
 
-async function readReceivablesOnce(searchUrl) {
+async function readReceivablesOnce(searchUrl, products = false, creditDetails = false) {
   const url = searchUrl;
+  const reportId = creditDetails ? "2870" : products ? "2868" : "2474";
   const tab = await creditTab(url.href, false);
   const invoices = [];
   const visited = new Set();
@@ -93,10 +94,10 @@ async function readReceivablesOnce(searchUrl) {
       if (state.status === "complete" && state.url) {
         const current = new URL(state.url);
         if (current.origin !== url.origin || current.pathname !== url.pathname ||
-            !["searchid", "scrollid"].some((key) => current.searchParams.get(key) === "2474")) {
-          throw new Error("NetSuite no abrió el reporte 2474. Revisa la sesión y el permiso del reporte.");
+            !["searchid", "scrollid"].some((key) => current.searchParams.get(key) === reportId)) {
+          throw new Error(`NetSuite no abrió el reporte ${reportId}. Revisa la sesión y el permiso del reporte.`);
         }
-        if (total === undefined && ["Transaction_TRANDATEfrom", "Transaction_TRANDATEto"].some((key) =>
+        if (!products && !creditDetails && total === undefined && ["Transaction_TRANDATEfrom", "Transaction_TRANDATEto"].some((key) =>
             (current.searchParams.get(key) || "").replace(/\b0(?=\d)/g, "") !==
             searchUrl.searchParams.get(key).replace(/\b0(?=\d)/g, ""))) {
           throw new Error("NetSuite no conservó el período solicitado para el reporte 2474.");
@@ -111,14 +112,15 @@ async function readReceivablesOnce(searchUrl) {
           throw new Error("NetSuite no conservó el filtro por número de documento.");
         }
         const [execution] = await chrome.scripting.executeScript({
-          target: { tabId: tab.id }, func: readReceivablesPage, args: [previous, invoices.length, null, true],
+          target: { tabId: tab.id }, func: readReceivablesPage, args: creditDetails ? [previous, invoices.length, null, false, false, true]
+            : products ? [previous, invoices.length, null, false, true] : [previous, invoices.length, null, true],
         });
         const page = execution?.result;
         if (page?.error) throw new Error(page.error);
         if (page?.pending) pending = page.pending;
         if (page && !page.pending) {
           if ((total !== undefined && total !== page.total) || visited.has(page.signature)) {
-            throw new Error("NetSuite repitió una página o cambió el total del reporte 2474.");
+            throw new Error(`NetSuite repitió una página o cambió el total del reporte ${reportId}.`);
           }
           total = page.total;
           invoices.push(...page.rows);
@@ -126,12 +128,12 @@ async function readReceivablesOnce(searchUrl) {
           previous = page.signature;
           visited.add(previous);
           expires = Date.now() + 15_000;
-          if (visited.size >= 100) throw new Error("El reporte 2474 supera las 100 páginas.");
+          if (visited.size >= 100) throw new Error(`El reporte ${reportId} supera las 100 páginas.`);
         }
       }
       await delay(250);
     } while (Date.now() < expires);
-    throw new Error(`Reporte 2474: ${pending} Filas leídas: ${invoices.length}${total === undefined ? "" : ` de ${total}`}.`);
+    throw new Error(`Reporte ${reportId}: ${pending} Filas leídas: ${invoices.length}${total === undefined ? "" : ` de ${total}`}.`);
   } finally {
     const state = await chrome.tabs.get(tab.id).catch(() => null);
     if (state && !state.active) await chrome.tabs.remove(tab.id).catch(() => {});
@@ -317,6 +319,18 @@ chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
   }
   if (path === "/business" && request?.type === "eva-read-sales-month") {
     void readSalesMonth(request.from, request.to).then(respond).catch((error) => respond({ error: error.message }));
+    return true;
+  }
+  if (request?.type === "eva-read-credit-details-2870") {
+    if (!["/business", "/employee"].includes(path)) return false;
+    const url = new URL("/app/common/search/searchresults.nl?scrollid=2870&searchid=2870&refresh=&whence=&size=1000", NETSUITE_ORIGIN);
+    void readReceivablesOnce(url, false, true).then(respond).catch((error) => respond({ error: error.message }));
+    return true;
+  }
+  if (request?.type === "eva-read-cad-products") {
+    if (!["/business", "/employee"].includes(path)) return false;
+    const url = new URL("/app/common/search/searchresults.nl?searchtype=Item&searchid=2868&size=1000", NETSUITE_ORIGIN);
+    void readReceivablesOnce(url, true).then(respond).catch((error) => respond({ error: error.message }));
     return true;
   }
   if (request?.type === "eva-read-cad-customers") {
