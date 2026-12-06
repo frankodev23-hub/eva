@@ -66,9 +66,26 @@
 .references label { display: grid; gap: .25rem; margin-top: .45rem; }
 .references input { width: 100%; }
 .submit { display: flex; align-items: center; justify-content: center; gap: .45rem; margin-top: .25rem; }
-.submit span { min-width: 1.35rem; border-radius: 1rem; padding-inline: .2rem; background: var(--surface); color: var(--accent-ink); }
+.submit > span:last-child { min-width: 1.35rem; border-radius: 1rem; padding-inline: .2rem; background: var(--surface); color: var(--accent-ink); }
 .results { display: grid; gap: .3rem; margin-top: .65rem; padding-top: .55rem; border-top: 1px solid var(--border); }
 .result { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .15rem .5rem; font-size: .85rem; }
 .result strong { color: var(--accent-ink); font-size: .82rem; font-variant-numeric: tabular-nums; }
 .error { flex-basis: 100%; color: var(--ink); }
 @media (prefers-reduced-motion: reduce) { .switch > span, .switch > span::after { transition: none; } }
+
+
+.period { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; padding: 0; border: 0; margin: .5rem 0 .85rem; min-width: 0; }
+.period label { display: grid; gap: .25rem; min-width: 0; }
+.period input { min-width: 0; width: 100%; }
+@media (prefers-reduced-motion: no-preference) {
+  .spinning { display: inline-flex; animation: refresh-spin 1s linear infinite; }
+}
+@keyframes refresh-spin { to { transform: rotate(360deg); } }
+
+.result { padding: .55rem .65rem; border: 1px solid var(--border); border-radius: .6rem; background: var(--soft); }
+.resultName { display: inline-flex; gap: .4rem; align-items: center; font-weight: 650; }
+.result .resultBadge { padding: .16rem .45rem; border-radius: .55rem; background: #e5eaf1; color: #28374c; }
+.result .resultBadge[data-status="success"] { background: #d7f4e3; color: #124c33; }
+.result .resultBadge[data-status="partial"] { background: #ffedc2; color: #6c4209; }
+.result .resultBadge[data-status="error"], .resultNotice { background: #fce6e9; color: #8c2031; }
+.resultNotice { padding: .5rem; border-radius: .55rem; }

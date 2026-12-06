@@ -181,25 +181,27 @@ export function productSalesSyncStart(to: string) {
   return new Date(today - lookback * day).toISOString().slice(0, 10);
 }
 
-export async function syncProductSales(company: string, to: string) {
+export async function syncProductSales(company: string, to: string, from = productSalesSyncStart(to)) {
   async function sync(start: string, end: string): Promise<number> {
-    let sales: ProductSale[];
     try {
+      if (Date.parse(end) - Date.parse(start) > 10 * 86400000) throw new Error("Intervalo demasiado amplio.");
       const result = await requestNetSuite<{ incomplete: boolean; sales: ProductSale[] }>({
         type: "eva-product-sales-2869", from: start, to: end,
       });
       if (result.incomplete) throw new Error("Historial 2869 incompleto.");
-      sales = result.sales.map((row, i) => normalizeSale(row, `el historial 2869, fila ${i + 1}`));
+      const sales = result.sales.map((row, i) => normalizeSale(row, `el historial 2869, fila ${i + 1}`));
       if (sales.length > (start === end ? 20000 : 5000)) throw new Error("Demasiadas filas del historial 2869.");
+      return await importProductSales(company, sales, { from: start, to: end });
     } catch (error) {
-      if (start >= end || !/total|páginas?|completar el historial|incompleto|demasiadas filas/i.test(String(error))) throw error;
+      const timeout = (error as { code?: string })?.code === "57014" || /statement timeout/i.test(String(error));
+      if (start >= end && timeout) throw new Error(`Supabase agotó el tiempo al guardar las compras del ${start}. Vuelve a intentar ese día.`);
+      if (start >= end || (!timeout && !/total|páginas?|completar el historial|incompleto|demasiadas filas|intervalo demasiado amplio/i.test(String(error)))) throw error;
       const day = 86400000;
       const middle = Date.parse(start) + Math.floor((Date.parse(end) - Date.parse(start)) / day / 2) * day;
       const first = await sync(start, new Date(middle).toISOString().slice(0, 10));
       const second = await sync(new Date(middle + day).toISOString().slice(0, 10), end);
       return first + second;
     }
-    return importProductSales(company, sales, { from: start, to: end });
   }
-  return sync(productSalesSyncStart(to), to);
+  return sync(from, to);
 }

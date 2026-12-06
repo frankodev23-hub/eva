@@ -1,5 +1,5 @@
 export type CreditReason = "damage" | "expired";
-export type CreditPresentation = "piece" | "six-pack" | "dozen" | "case" | "other";
+export type CreditPresentation = "piece" | "six-pack" | "dozen" | "case" | "other" | "catalog";
 
 export const creditItems: Record<CreditReason, string> = { damage: "22100", expired: "22101" };
 
@@ -25,6 +25,7 @@ type CreditRequest = {
   catalogPrice?: string;
   catalogPieces?: number | null;
   catalogSoldByCase?: boolean;
+  allowCatalogWithoutSales?: boolean;
 };
 
 function priceInCents(value: string) {
@@ -45,7 +46,7 @@ export function defaultCreditPercentage(displayName: string, reason: CreditReaso
 export function creditLine(request: CreditRequest, sales: readonly Sale[]) {
   if (!request.code.trim() || !request.displayName.trim()) return { status: "item-pending" } as const;
   const packageSize = request.presentation === "six-pack" ? 6 : request.presentation === "dozen" ? 12
-    : request.presentation === "case" || request.presentation === "other" ? request.piecesPerPackage : 1;
+    : request.presentation === "case" || request.presentation === "other" || request.presentation === "catalog" ? request.piecesPerPackage : 1;
   if (!validPieces(request.quantity)) return { status: "quantity-pending" } as const;
   const isPH = request.displayName.trimStart().startsWith("PH");
   const percentage = request.percentage ?? defaultCreditPercentage(request.displayName, request.reason);
@@ -53,7 +54,7 @@ export function creditLine(request: CreditRequest, sales: readonly Sale[]) {
   const matching = sales.filter((sale) => sale.code.trim().toUpperCase() === request.code.trim().toUpperCase());
   const selected = matching.filter((sale) => request.customerIds.includes(sale.customerId));
   const eligible = selected.length || !isPH ? selected : matching;
-  if (!eligible.length && !isPH) return { status: "not-added" } as const;
+  if (!eligible.length && !isPH && !request.allowCatalogWithoutSales) return { status: "not-added" } as const;
   const catalogCents = priceInCents(request.catalogPrice ?? "");
   const caseNeedsReview = request.catalogSoldByCase &&
     (!validPieces(packageSize) || (eligible.length ? eligible.some((sale) => !validPieces(sale.piecesPerSaleUnit))
@@ -102,14 +103,15 @@ export function piecesInSaleUnit(saleUnit: string, displayName: string, salesDes
   if (/^(PCS?|CPCS|PIECES?|EA|EACH|UNIT|UNIDAD|PIEZA)$/.test(unit)) return 1;
   if (/^(DZ|DOZEN|DOCENA)$/.test(unit)) return 12;
   if (/^(6[ -]?PK|SIX[ -]?PACK)$/.test(unit)) return 6;
-  const explicitCase = /^(?:CS|CASE|CAJA)[ -]?(\d+)$/.exec(unit);
+  const explicitCase = /^(?:CS|CASE|CAJA|DISPLAY)[ -]?(\d+)$/.exec(unit);
   if (explicitCase) {
     const count = Number(explicitCase[1]);
     return validPieces(count) ? count : null;
   }
-  if (!/^(CS|CASE|CAJA)$/.test(unit)) return null;
+  if (!/^(CS|CASE|CAJA|DISPLAY)$/.test(unit)) return null;
   const sizes = new Set([displayName, salesDescription].flatMap((value) => {
-    const match = /(?:^|\s)[x×]\s*(\d+)\s*$/iu.exec(value.trim());
+    const match = /(?:^|\s)[x×]\s*(\d+)\s*$/iu.exec(value.trim())
+      ?? (unit === "DISPLAY" ? /(?:^|\s)(\d+)\s*(?:ct|count)\s*$/i.exec(value.trim()) : null);
     return match && validPieces(Number(match[1])) ? [Number(match[1])] : [];
   }));
   return sizes.size === 1 ? [...sizes][0] : null;

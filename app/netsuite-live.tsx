@@ -331,7 +331,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
           results.push(...page.data);
           if (page.data.length < pageSize) break;
         }
-        const names = [...new Set(results.map(({ document }) => document.customer).filter(Boolean))];
+        const names = [...new Set(results.filter(({ document }) => !document.customerId).map(({ document }) => document.customer).filter(Boolean))];
         const assignments = new Map<string, CustomerAssignment>();
         for (let i = 0; i < names.length && !controller.signal.aborted; i += 250) {
           const result = await supabase!.rpc("invoice_customer_assignments", {
@@ -342,7 +342,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
         }
         if (controller.signal.aborted) return;
         setMatches(results.flatMap(({ id, document }) => {
-          const saved = assignments.get(document.customer);
+          const saved = document.customerId ? undefined : assignments.get(document.customer);
           const assignment = { route: saved?.route || document.territory || "",
             seller: saved?.seller || document.seller || "", location: saved?.customer_location || document.location || "" };
           const credit = document.kind === "credit";

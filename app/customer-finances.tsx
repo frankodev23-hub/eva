@@ -7,6 +7,8 @@ import { transactionLink } from "./document-links";
 import { Icon } from "./eva-icon";
 import styles from "./customer-catalog.module.css";
 
+export type DriverFinanceStop = { day: string; sheet: string; row: string };
+
 type Kind = "invoices" | "credits";
 type Document = { number: string; cents: number; id?: string };
 type Snapshot = { kind: Kind; documents: Document[]; queried_at: string };
@@ -14,7 +16,7 @@ const kinds: Kind[] = ["invoices", "credits"];
 
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
-export function CustomerFinances({ companyId, customerId, compact = false }: { companyId: string; customerId: string; compact?: boolean }) {
+export function CustomerFinances({ companyId, customerId, compact = false, internalOnly = false, driverStop }: { companyId: string; customerId: string; compact?: boolean; internalOnly?: boolean; driverStop?: DriverFinanceStop }) {
   const t = usePortalText();
   const labels = { invoices: t("Facturas abiertas", "Open invoices"), credits: t("Créditos disponibles", "Available credits") };
   const [cached, setCached] = useState<Snapshot[]>([]);
@@ -29,7 +31,21 @@ export function CustomerFinances({ companyId, customerId, compact = false }: { c
     window.addEventListener("eva-sync-complete", listener);
     return () => window.removeEventListener("eva-sync-complete", listener);
   }, [companyId]);
+  const { day, sheet, row } = driverStop ?? {};
   useEffect(() => {
+    const controller = new AbortController();
+    if (day && sheet && row) {
+      setErrors({}); setAuthorized(undefined); setCached([]);
+      void supabase!.rpc("load_driver_stop_finances", {
+        target_company: companyId, target_customer: customerId, target_day: day, target_sheet: sheet, target_row: row,
+      }).abortSignal(controller.signal).then(({ data, error }) => {
+        if (controller.signal.aborted) return;
+        if (error) setErrors({ general: error.code === "57014" ? "La consulta de saldos tardó demasiado. Vuelve a intentar." : error.message });
+        else setCached(data as Snapshot[]);
+        setAuthorized(!error);
+      });
+      return () => controller.abort();
+    }
     let current = true;
     void Promise.all([
       supabase!.rpc("can_read_customer_finances", { target_company: companyId, target_customer: customerId }),
@@ -47,7 +63,7 @@ export function CustomerFinances({ companyId, customerId, compact = false }: { c
       }
     });
     return () => { current = false; };
-  }, [companyId, customerId, revision]);
+  }, [companyId, customerId, revision, day, sheet, row]);
 
   const hasBalance = kinds.every((kind) => cached.some((snapshot) => snapshot.kind === kind));
   const balance = hasBalance ? money.format(cached.reduce((total, snapshot) =>
@@ -76,14 +92,17 @@ export function CustomerFinances({ companyId, customerId, compact = false }: { c
         <span><Icon name={kind === "credits" ? "wallet" : "invoice"} /> {labels[kind]}{snapshot && ` · ${docs.length}`}</span>
         <strong>{snapshot ? money.format(total / 100) : "—"}</strong>
         {docs.length > 0 && <ul>{docs.map((document) => <li className={styles.documentRow} key={document.number}>
-          <a href={transactionLink(document.number, document.id)} target="_blank" rel="noreferrer">{document.number}</a>
+          {internalOnly ? <span>{document.number}</span> : <a href={transactionLink(document.number, document.id)} target="_blank" rel="noreferrer">{document.number}</a>}
           {!compact && <span>{money.format(document.cents / 100)}</span>}
         </li>)}</ul>}
         {errors[kind] && <small role="alert">{errors[kind]}</small>}
       </section>;
     })}
     <div className={styles.financeTools}>
-      {errors.general && <small role="alert">{errors.general}</small>}
+      {errors.general && <div className="row"><small role="alert">{errors.general}</small>
+        {driverStop && <button type="button" className="secondary" onClick={() => setRevision((value) => value + 1)}>
+          <Icon name="refresh" /> Reintentar
+        </button>}</div>}
       {!cached.length && authorized && <small>{t("Sin consulta guardada.", "No saved report.")}</small>}
       {!compact && cached.map((snapshot) => <small key={snapshot.kind}>{labels[snapshot.kind]} · <time dateTime={snapshot.queried_at}>
         {new Date(snapshot.queried_at).toLocaleString("es-US", { timeZone: "America/New_York" })}

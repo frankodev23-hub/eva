@@ -56,14 +56,14 @@ export function TransactionLookup({ companyId, kind }: { companyId: string; kind
     {error && <p role="alert">{error}</p>}
     {rows?.length === 0 && <p role="status">{t("No se encontraron documentos.", "No documents found.")}</p>}
     {!!rows?.length && <div className="table-scroll"><table>
-      <thead><tr>{[t("Documento", "Document"), t("Tipo", "Type"), t("Cliente", "Customer"), t("Fecha", "Date"),
+      <thead><tr>{[t("Documento", "Document"), t("Tipo", "Type"), t("Cliente", "Customer"), "Customer ID", t("Locación", "Location"), t("Fecha", "Date"),
         t("Estado", "Status"), t("Importe", "Amount"), t("Saldo", "Balance")].map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead>
       <tbody>{rows.map(({ id, document }) => {
         const href = transactionLink(document.number, id);
         return <tr key={id}>
           <td>{href ? <a href={href} target="_blank" rel="noreferrer">{document.number}</a> : document.number}</td>
           <td>{document.type ?? (kind === "invoice" ? t("Factura", "Invoice") : t("Nota de crédito", "Credit memo"))}</td>
-          <td>{document.customer}</td><td>{document.date}</td><td>{document.status || "—"}</td>
+          <td>{document.customer}</td><td>{document.customerId || "—"}</td><td>{document.location || "—"}</td><td>{document.date}</td><td>{document.status || "—"}</td>
           <td>{document.amount == null ? "—" : currency.format(document.amount / 100)}</td>
           <td>{document.balance == null ? "—" : currency.format(document.balance * (kind === "credit" ? -1 : 1) / 100)}</td>
         </tr>;

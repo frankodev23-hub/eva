@@ -25,6 +25,21 @@ export function useRouteCatalog(companyId: string) {
   return { entries, error, reload };
 }
 
+export function useTeamDriverCatalog(companyId: string) {
+  const [drivers, setDrivers] = useState<{ label: string; territory: string | null }[]>([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    void supabase!.rpc("list_team_driver_catalog", { target_company: companyId }).abortSignal(controller.signal).then(({ data, error }) => {
+      if (controller.signal.aborted) return;
+      if (error) setError(error.message);
+      else { setDrivers(data ?? []); setError(""); }
+    });
+    return () => controller.abort();
+  }, [companyId]);
+  return { drivers, error };
+}
+
 export function CatalogEditor({ companyId, reload, territories = [], initialTerritory = "", fleetOnly = false }: { companyId: string; reload: () => Promise<void>; territories?: string[]; initialTerritory?: string; fleetOnly?: boolean }) {
   const t = usePortalText();
   const [territory, setTerritory] = useState(initialTerritory);

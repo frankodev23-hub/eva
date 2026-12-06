@@ -57,14 +57,30 @@ export function isInvoiceSearch(address, expected) {
 export const GENERAL_TRANSACTION_REPORT = new URL(`${SEARCH_PATH}?searchid=2474&whence=`, NETSUITE_ORIGIN).href;
 
 export function buildGeneralTransactionSearch(from, to, customerId, documentNumber, credit, locationId) {
-  const filters = buildInvoiceSearch(from, to, customerId, documentNumber, credit, locationId);
-  if (!filters) return null;
+  const start = formatDate(from);
+  const finish = to === "" && documentNumber ? "" : formatDate(to);
+  if (!start || finish === null || (to && from > to)) return null;
+  if (customerId != null && (typeof customerId !== "string" || !/^[1-9]\d{0,17}$/.test(customerId))) return null;
+  if (locationId !== undefined && (typeof locationId !== "string" || (locationId !== "@ALL@" && !/^[1-9]\d{0,17}$/.test(locationId)))) return null;
+  if (documentNumber != null && (typeof documentNumber !== "string" || !/^(?:INV|CM)?\d{1,18}$/.test(documentNumber))) return null;
+
   const url = new URL(GENERAL_TRANSACTION_REPORT);
-  for (const [key, value] of filters.searchParams) {
-    if (!["searchid", "Transaction_EMPLOYEE", "Transaction_LOCATION"].includes(key)) url.searchParams.set(key, value);
-  }
+  const filters = {
+    searchtype: "Transaction",
+    Transaction_TYPE: credit === undefined ? "@ALL@" : credit ? "CustCred" : "CustInvc",
+    Transaction_TRANDATErange: "CUSTOM",
+    Transaction_TRANDATEfrom: start,
+    Transaction_TRANDATEto: finish,
+    Transaction_TRANDATEmodi: "WITHIN",
+    Transaction_TRANDATE: "CUSTOM",
+    style: "NORMAL", csv: "HTML", dle: "F", size: "50",
+  };
+  for (const [key, value] of Object.entries(filters)) url.searchParams.set(key, value);
   if (locationId && locationId !== "@ALL@") url.searchParams.set("Transaction_LOCATION", locationId);
-  if (credit === undefined) url.searchParams.set("Transaction_TYPE", "@ALL@");
+  if (documentNumber) {
+    url.searchParams.set("Transaction_NUMBERTEXTtype", "STARTSWITH");
+    url.searchParams.set("Transaction_NUMBERTEXT", documentNumber);
+  }
   url.searchParams.set("scrollid", "2474");
   url.searchParams.set("Transaction_NAME", customerId ?? "");
   url.searchParams.set("Transaction_SALESREP", "");

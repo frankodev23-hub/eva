@@ -8,11 +8,14 @@ from uuid import UUID
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, Query, Request, Security, UploadFile
+from fastapi.responses import Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from .credit_reports import build_credit_workbook
+from .general_credit_excel import parse_general_credit_csv, parse_general_credits
 from .customer_excel import MAX_UPLOAD, customers_modified_between, parse_customers
 from .followup import router as followup_router
 from .route_sheet import router as route_sheet_router
@@ -63,6 +66,7 @@ class Assignment(CompanyTarget):
     extra_roles: list[Literal["billing", "credits_returns", "collections"]] | None = None
     additional_role_ids: list[UUID] | None = None
     additional_locations: list[str] | None = None
+    target_driver_label: str | None = None
 
 
 class Invitation(Assignment):
@@ -120,7 +124,7 @@ async def company_action(
             "target_role": "Rol principal", "extra_roles": "Roles adicionales", "additional_role_ids": "Roles de la empresa",
             "target_company": "Empresa", "employee": "Empleado", "employee_email": "Correo",
             "target_location": "Ubicación", "target_sales_rep": "Vendedor",
-            "employee_active": "Estado", "company_name": "Nombre de la empresa",
+            "target_driver_label": "Conductor", "employee_active": "Estado", "company_name": "Nombre de la empresa",
             "role_name": "Nombre del rol", "account": "Cuenta de NetSuite",
         }
         invalid = ", ".join(label for key, label in labels.items() if key in fields)
@@ -132,7 +136,12 @@ async def company_action(
     if command in procedures:
         selected_roles = data.pop("additional_role_ids", None)
         locations = data.pop("additional_locations", None)
-        if locations is not None:
+        driver_label = data.pop("target_driver_label", None)
+        if driver_label is not None:
+            procedure = procedures[command].replace("_with_roles", "_with_driver")
+            data.update(target_driver_label=driver_label, additional_locations=locations or [],
+                        additional_role_ids=selected_roles or [], extra_roles=data.get("extra_roles") or [])
+        elif locations is not None:
             procedure = procedures[command].replace("_with_roles", "_with_locations")
             data.update(additional_locations=locations, additional_role_ids=selected_roles or [],
                         extra_roles=data.get("extra_roles") or [])
@@ -225,12 +234,110 @@ async def customer_import(
             "sample": customers[:5] if preview else []}
 
 
-async def rpc(request: Request, command: str, data: dict, token: str):
+@app.post("/v1/companies/{company_id}/credits/general-import")
+async def import_general_credits(
+    company_id: UUID, request: Request, file: UploadFile = File(),
+    preview: bool = Query(True),
+    credentials: HTTPAuthorizationCredentials = Security(bearer),
+):
+    if not (file.filename or "").lower().endswith(".xlsx"):
+        raise HTTPException(422, "Selecciona un archivo Excel .xlsx.")
+    params = {"target_company": str(company_id)}
+    token = credentials.credentials
+    await rpc(request, "import_eva_general_credit_lines", {**params, "records": []}, token)
+    content = await file.read(MAX_UPLOAD + 1)
+    if len(content) > MAX_UPLOAD:
+        raise HTTPException(413, "El Excel supera los 10 MB permitidos.")
+    try:
+        sheet, rows = await run_in_threadpool(parse_general_credits, content)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+    inserted = 0
+    if not preview:
+        for offset in range(0, len(rows), 250):
+            try:
+                inserted += await rpc(request, "import_eva_general_credit_lines", {
+                    **params, "records": rows[offset:offset + 250],
+                }, token)
+            except HTTPException as error:
+                raise HTTPException(error.status_code,
+                                    f"{error.detail} Líneas nuevas confirmadas: {inserted}. "
+                                    "Puedes repetir la carga del mismo Excel.") from error
+    return {"sheet": sheet, "count": len(rows), "inserted": inserted, "sample": rows[:5] if preview else []}
+
+
+@app.post("/v1/companies/{company_id}/credits/sync-2870")
+@app.post("/v1/companies/{company_id}/credits/sync-934")
+async def sync_general_credit_report(
+    company_id: UUID, request: Request, file: UploadFile = File(),
+    from_day: date | None = Query(None), to_day: date | None = Query(None),
+    credentials: HTTPAuthorizationCredentials = Security(bearer),
+):
+    if (from_day is None) != (to_day is None) or (from_day and to_day and from_day > to_day):
+        raise HTTPException(422, "Indica un período válido para el detalle de créditos.")
+    params = {"target_company": str(company_id)}
+    token = credentials.credentials
+    command = "sync_eva_general_credit_934"
+    await rpc(request, command, {**params, "records": []}, token)
+    excel = (file.filename or "").lower().endswith(".xlsx")
+    limit = MAX_UPLOAD if excel else 20 * 1024 * 1024
+    content = await file.read(limit + 1)
+    if len(content) > limit:
+        raise HTTPException(413, "El archivo de detalle de créditos supera el tamaño permitido.")
+    try:
+        if excel:
+            _, rows = await run_in_threadpool(parse_general_credits, content, True)
+        else:
+            rows = await run_in_threadpool(parse_general_credit_csv, content)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    if from_day and to_day:
+        first_day, last_day = from_day.isoformat(), to_day.isoformat()
+        rows = [row for row in rows if first_day <= row["credit_date"] <= last_day]
+    inserted = 0
+    processed = 0
+    pending = [(offset, rows[offset:offset + 100]) for offset in range(0, len(rows), 100)]
+    while pending:
+        offset, batch = pending.pop(0)
+        try:
+            inserted += await rpc(request, command, {**params, "records": batch}, token, timeout=30)
+        except HTTPException as error:
+            if error.status_code == 504 and len(batch) > 25:
+                middle = len(batch) // 2
+                pending[:0] = [(offset, batch[:middle]), (offset + middle, batch[middle:])]
+                continue
+            raise HTTPException(
+                error.status_code,
+                f"{error.detail} Lote {offset + 1}–{offset + len(batch)} de {len(rows)}. "
+                f"Líneas verificadas: {processed}. Líneas nuevas confirmadas: {inserted}.",
+            ) from error
+        processed += len(batch)
+    return {"count": len(rows), "inserted": inserted}
+
+
+@app.get("/v1/companies/{company_id}/credits/monthly-export")
+async def export_credit_month(company_id: UUID, request: Request, month: str, report: Literal["ph","midway"],
+                              credentials: HTTPAuthorizationCredentials = Security(bearer)):
+    try:
+        first = date.fromisoformat(month + "-01").isoformat()
+    except ValueError as error:
+        raise HTTPException(422, "Selecciona un mes válido.") from error
+    payload = await rpc(request, "credit_month_report", {"target_company": str(company_id), "target_month": first},
+                        credentials.credentials)
+    workbook = await run_in_threadpool(build_credit_workbook, payload["rows"], report)
+    return Response(workbook, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{report}-{first[:7]}.xlsx"'})
+
+
+async def rpc(request: Request, command: str, data: dict, token: str, *, timeout: float = 15):
     try:
         response = await request.app.state.supabase.post(
             f"rpc/{command}", json=data,
-            headers={"Authorization": f"Bearer {token}"},
+            headers={"Authorization": f"Bearer {token}"}, timeout=timeout,
         )
+    except httpx.TimeoutException as error:
+        raise HTTPException(504, "Supabase no confirmó la operación dentro del tiempo permitido.") from error
     except httpx.RequestError as error:
         raise HTTPException(502, "No se pudo conectar con Supabase.") from error
     if response.is_success:
@@ -241,13 +348,15 @@ async def rpc(request: Request, command: str, data: dict, token: str):
         details = response.json()
     except ValueError:
         details = {}
-    code = details.get("code")
+    code = details.get("code") if isinstance(details, dict) else None
     messages = {
         "23503": "El rol no pertenece a esta empresa.",
         "23505": "Ya existe un registro con ese nombre.",
         "23514": "Revisa el nombre y su longitud.",
         "PGRST202": "Falta aplicar la migración correspondiente en Supabase.",
     }
+    if code == "57014":
+        raise HTTPException(504, "Supabase canceló la consulta por tiempo de ejecución.")
     if code == "P0001":
         raise HTTPException(400, details.get("message", "No se pudo completar la operación."))
     if code in messages:

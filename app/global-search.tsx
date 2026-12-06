@@ -36,9 +36,11 @@ export function GlobalSearch({ company, sellerOnly = false }: { company: { id: s
           target_company: company.id, document_kind: number.startsWith("CM") ? "credit" : "invoice", search_term: number,
         });
         if (result.error) throw new Error(result.error.message);
-        const records = result.data as { id: string; document: { number: string; customer: string } }[];
-        setMatches(records.filter(({ document }) => document.number.toUpperCase() === number).map(({ id, document }) => ({
-          label: document.number, detail: document.customer, href: transactionLink(document.number,id),
+        const records = result.data as { id: string; document: { number: string; customer: string; date?: string; amount?: number; status?: string } }[];
+        setMatches(records.filter(({ document }) => document.number.toUpperCase() === number).map(({ document }) => ({
+          label: document.number,
+          detail: [document.customer,document.date,document.status,document.amount == null ? "" :
+            new Intl.NumberFormat("en-US",{ style: "currency", currency: "USD" }).format(document.amount / 100)].filter(Boolean).join(" · "),
         })));
       } else if (account === "5616726" && number) {
         const fallback = { label: number, detail: "Buscar número exacto en NetSuite", href: transactionLink(number) };
@@ -69,7 +71,7 @@ export function GlobalSearch({ company, sellerOnly = false }: { company: { id: s
         if (result.error) throw new Error(result.error.message);
         setMatches((result.data as Customer[]).slice(0, 10).map((row) => ({
           label: customerName(row), detail: String(row.fields["Customer Location"] ?? ""),
-          href: customerRecordLink(account, row.internal_id), customer: row,
+          href: sellerOnly ? undefined : customerRecordLink(account, row.internal_id), customer: row,
         })));
       }
     } catch (reason) { setError(message(reason)); }
@@ -106,6 +108,6 @@ export function GlobalSearch({ company, sellerOnly = false }: { company: { id: s
     </div>}
   </div>
     {detailCustomer && <CustomerDialog key={detailCustomer.internal_id} customer={detailCustomer} companyId={company.id}
-      account={company.netsuite_account} onClose={() => { setDetailCustomer(undefined); setFinanceRevision((value) => value + 1); }} />}
+      account={company.netsuite_account} internalOnly={sellerOnly} showHistory={sellerOnly} onClose={() => { setDetailCustomer(undefined); setFinanceRevision((value) => value + 1); }} />}
   </>;
 }

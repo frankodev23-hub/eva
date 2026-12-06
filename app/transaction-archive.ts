@@ -2,14 +2,19 @@ import { supabase } from "./client";
 import { requestNetSuite } from "./netsuite-bridge";
 import { normalizeTransactions, type Transaction } from "./transaction-csv";
 
+type SyncPeriod = { from: string; to: string };
 type Run = { id: string; from: string; to: string };
 export type SyncKind = Transaction["kind"];
 const kinds = ["invoice", "credit", "other"] as const;
 const day = 86_400_000;
 const iso = (value: number) => new Date(value).toISOString().slice(0, 10);
 
-async function withArchiveRun(company: string, history: boolean, stage: (run: Run) => Promise<void>, selection?: { kind: SyncKind; reference?: string }) {
-  const started = selection
+async function withArchiveRun(company: string, history: boolean, stage: (run: Run) => Promise<void | number>, selection?: { kind: SyncKind; reference?: string; period?: SyncPeriod }) {
+  const started = selection?.period
+    ? await supabase!.rpc("start_eva_transaction_range", {
+      target_company: company, document_kind: selection.kind, first_day: selection.period.from, last_day: selection.period.to,
+    })
+    : selection
     ? await supabase!.rpc("start_eva_selected_transaction_sync", {
       target_company: company, document_kind: selection.kind, document_number: selection.reference ?? null,
     })
@@ -17,10 +22,10 @@ async function withArchiveRun(company: string, history: boolean, stage: (run: Ru
   if (started.error) throw started.error;
   const run = started.data as Run;
   try {
-    await stage(run);
+    const processed = await stage(run);
     const result = await supabase!.rpc("finish_eva_transaction_archive", { target_company: company, target_run: run.id });
     if (result.error) throw new Error(result.error.message);
-    return { from: run.from, to: run.to, count: Number(result.data) };
+    return { from: run.from, to: run.to, count: processed ?? Number(result.data) };
   } finally {
     await supabase!.rpc("cancel_eva_transaction_archive", { target_company: company, target_run: run.id });
   }
@@ -56,10 +61,22 @@ export function importTransactionArchive(company: string, records: Transaction[]
       await stageRange(company, run, from, to, batches.get(month) ?? []);
       from = iso(Date.parse(to) + day);
     }
+    let processed = 0;
+    progress(`Confirmando documentos en Supabase · 0 de ${records.length.toLocaleString()}`);
+    while (true) {
+      const batch = await supabase!.rpc("apply_eva_historical_transaction_batch", {
+        target_company: company, target_run: run.id,
+      });
+      if (batch.error) throw new Error(`${batch.error.message} · ${processed.toLocaleString()} documentos confirmados en este intento.`);
+      const count = Number(batch.data);
+      if (!count) return processed;
+      processed += count;
+      progress(`Confirmando documentos en Supabase · ${processed.toLocaleString()} de ${records.length.toLocaleString()}`);
+    }
   });
 }
 
-function syncTransactionWindow(company: string, kind?: SyncKind, reference?: string) {
+function syncTransactionWindow(company: string, kind?: SyncKind, reference?: string, period?: SyncPeriod) {
   return withArchiveRun(company, false, async (run) => {
     async function fetchRange(from: string, to: string): Promise<void> {
       let records: Record<string, string>[];
@@ -90,18 +107,18 @@ function syncTransactionWindow(company: string, kind?: SyncKind, reference?: str
       await stageRange(company, run, from, to, documents);
     }
     await fetchRange(run.from, run.to);
-  }, kind ? { kind, reference } : undefined);
+  }, kind ? { kind, reference, period } : undefined);
 }
 
 export function syncRecentTransactionArchive(company: string) {
   return syncTransactionWindow(company);
 }
 
-export async function syncTransactionArchive(company: string, kind: SyncKind, reference?: string) {
-  const result = await syncTransactionWindow(company, kind, reference);
+export async function syncTransactionArchive(company: string, kind: SyncKind, reference?: string, verifyOlder = true, period?: SyncPeriod) {
+  const result = await syncTransactionWindow(company, kind, reference, period);
   let count = result.count;
   let unverified = 0;
-  if (kind === "credit" && !reference) {
+  if (kind === "credit" && !reference && verifyOlder) {
     const { data, error } = await supabase!.rpc("eva_older_credits_to_verify", { target_company: company, before_day: result.from });
     if (error) return { ...result, count, unverified, reconciliationError: error.message };
     for (const { number } of (data ?? []) as { number: string }[]) {
