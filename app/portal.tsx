@@ -77,7 +77,7 @@ export function Portal({ mode }: { mode: PortalMode }) {
   }, [navigation]);
   return <PortalLanguage.Provider value={language}>
     <header className={`portal-header ${receivablesStyles.portalHeader}`}>
-      <div className="portal-brand"><Link href="/" className="brand"><span className="brand-mark"><Icon name="spark" /></span>EVA</Link><span ref={setBranding} /></div>
+      <div className="portal-brand"><Link href="/" className="brand"><img className="eva-business-icon" src="/eva-icon-192.png" alt="" /><span className="eva-business-wordmark">Eva Business</span></Link><span ref={setBranding} /></div>
       {session && <button type="button" className="secondary eva-menu-toggle" aria-label={language === "es" ? "Menú" : "Menu"}
         aria-controls="eva-portal-menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
         <Icon name={menuOpen ? "close" : "menu"} />

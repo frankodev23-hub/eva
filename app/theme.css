@@ -469,3 +469,14 @@ main :is(.card, .eva-dashboard) > h2 { margin-block: 0 .7rem; }
 .eva-purchase-filters label { display: grid; min-width: 0; gap: .25rem; }
 .eva-purchase-filters input { min-width: 0; width: 100%; box-sizing: border-box; }
 .eva-purchase-filters button { padding-inline: .45rem; gap: .2rem; }
+
+:root[data-palette="custom"] { --palette: var(--eva-custom-palette); }
+:root[data-palette="custom"]:not([data-palette="green"]) { --on-action: var(--eva-custom-on-action); }
+.eva-install-app { margin-top: .45rem; }
+.eva-install-app button { width: 100%; justify-content: start; }
+.eva-install-app p { margin: .4rem 0 0; font-size: .78rem; }
+.eva-custom-color { display: flex; align-items: center; gap: .35rem; }
+.eva-custom-color input { width: 44px; min-width: 44px; height: 40px; padding: .2rem; }
+.eva-color-swatch { width: .9rem; height: .9rem; border-radius: 50%; border: 1px solid var(--border); }
+.eva-business-icon { width: 2rem; height: 2rem; object-fit: contain; }
+.eva-business-wordmark { font-size: 1rem; letter-spacing: normal; white-space: nowrap; }
