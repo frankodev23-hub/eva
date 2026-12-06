@@ -7,6 +7,7 @@ import { Icon } from "./eva-icon";
 
 import type { Session } from "@supabase/supabase-js";
 import Link from "next/link";
+import { EvaBrand } from "./eva-brand";
 import { createPortal } from "react-dom";
 import { action, message, supabase } from "./client";
 import { CustomerCatalog } from "./customer-catalog";
@@ -77,7 +78,7 @@ export function Portal({ mode }: { mode: PortalMode }) {
   }, [navigation]);
   return <PortalLanguage.Provider value={language}>
     <header className={`portal-header ${receivablesStyles.portalHeader}`}>
-      <div className="portal-brand"><Link href="/" className="brand"><img className="eva-business-icon" src="/eva-icon-192.png" alt="" /><span className="eva-business-wordmark">Eva Business</span></Link><span ref={setBranding} /></div>
+      <div className="portal-brand"><EvaBrand /><span ref={setBranding} /></div>
       {session && <button type="button" className="secondary eva-menu-toggle" aria-label={language === "es" ? "Menú" : "Menu"}
         aria-controls="eva-portal-menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
         <Icon name={menuOpen ? "close" : "menu"} />
@@ -127,9 +128,9 @@ function Login({ mode }: { mode: PortalMode }) {
     }
   }
 
-  return <div className="login">
-    <span className="access-mark"><Icon name="people" /></span>
-    <h1>{mode === "registration" ? "Registrar empresa" : "Business Login"}</h1>
+  return <div className="login eva-signin">
+    <img src="/eva-icon-192.png" width={48} height={48} alt="" />
+    <h1>{mode === "registration" ? "Registrar empresa" : employeeSignup ? "Crear cuenta de empleado" : "Acceso de empresas"}</h1>
     <form onSubmit={submit} className="stack">
       <label>Correo<input name="email" type="email" autoComplete="email" required /></label>
       <label>Contraseña<input name="password" type="password" autoComplete={register ? "new-password" : "current-password"} minLength={register ? 8 : undefined} required /></label>
