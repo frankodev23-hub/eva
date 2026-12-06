@@ -7,7 +7,6 @@ import { useState, type FormEvent } from "react";
 import { message, supabase } from "./client";
 import { CustomerDialog, customerName, customerRecordLink, type Customer } from "./customer-catalog";
 import { CustomerFinances } from "./customer-finances";
-import { Loading } from "./dashboard-ui";
 import { transactionLink } from "./document-links";
 import { Icon } from "./eva-icon";
 import { invoiceQuery } from "./invoice-number";
@@ -87,7 +86,7 @@ export function GlobalSearch({ company, sellerOnly = false }: { company: { id: s
     {open && <div className="eva-search-results eva-page-enter">
       <div className="eva-dashboard-heading"><b>{t("Resultados", "Results")}</b>
         <button type="button" className="secondary" aria-label={t("Cerrar resultados", "Close results")} onClick={() => setOpen(false)}><Icon name="close" /></button></div>
-      {busy && <Loading>{t("Buscando…", "Searching…")}</Loading>}
+      {busy && <span className={styles.loadingDots} role="status" aria-label={t("Buscando", "Searching")}><i /><i /><i /></span>}
       {error && <p role="alert">{error}</p>}
       {matches?.length === 0 && <p>{t("Sin coincidencias.", "No matches.")}</p>}
       <ul>{matches?.map(({ label, detail, href, customer }) => <li key={customer?.internal_id ?? JSON.stringify([label, href, detail])}>

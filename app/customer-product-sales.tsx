@@ -95,7 +95,7 @@ export function CustomerProductSales({ companyId, customerId, mobileCards = fals
 
   return <details onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>Historial de productos comprados</summary>
-    <form className="row" onSubmit={(event) => {
+    <form className="eva-purchase-filters" onSubmit={(event) => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
       setFilter({ query: String(data.get("query")).trim(), from: String(data.get("from")), to: String(data.get("to")) });
@@ -107,10 +107,13 @@ export function CustomerProductSales({ companyId, customerId, mobileCards = fals
     </form>
     {loading ? <p role="status">Cargando compras…</p> : error ? <p role="alert">{error}</p> : !rows.length ? <p>Sin compras para estos filtros.</p> :
       <div className="table-scroll"><table className={mobileCards ? "eva-mobile-records" : undefined}>
-        <thead><tr>{["Fecha", "Factura", "Código", "Producto", "Cantidad", "Precio unitario", "Total", "Vendedor"].map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
+        <thead><tr>{["Producto", "Código", "Cantidad", "Precio unitario", "Fecha", "Factura", "Vendedor", "Total"].map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
         <tbody>{rows.slice(0,size).map((row) => <tr key={row.row_key}>
-          <td data-label="Fecha">{row.sale_date}</td><td data-label="Factura">{row.invoice}</td><td data-label="Código">{row.code}</td><td data-label="Producto">{row.description}</td>
-          <td data-label="Cantidad">{row.quantity ?? row.raw_values?.quantity ?? "—"}</td><td data-label="Precio unitario">{row.unit_price == null ? row.raw_values?.unit_price ?? "—" : dollars.format(row.unit_price)}</td><td data-label="Total">{row.total == null ? row.raw_values?.total ?? "—" : dollars.format(row.total)}</td><td data-label="Vendedor">{row.seller}</td>
+          <td data-label="Producto">{row.description}</td><td data-label="Código">{row.code}</td>
+          <td data-label="Cantidad">{row.quantity ?? row.raw_values?.quantity ?? "—"}</td>
+          <td data-label="Precio unitario">{row.unit_price == null ? row.raw_values?.unit_price ?? "—" : dollars.format(row.unit_price)}</td>
+          <td data-label="Fecha">{row.sale_date}</td><td data-label="Factura">{row.invoice}</td><td data-label="Vendedor">{row.seller}</td>
+          <td data-label="Total">{row.total == null ? row.raw_values?.total ?? "—" : dollars.format(row.total)}</td>
         </tr>)}</tbody>
       </table></div>}
     <div className="row">

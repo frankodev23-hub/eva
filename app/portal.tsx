@@ -333,7 +333,6 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     {chat && <FollowupDialog chat company={id} token={session.access_token} user={session.user.id}
       canManage={access === "owner" || access === "admin"} onClose={() => setChat(false)} onChange={() => setSyncRevision((value) => value + 1)} />}</>;
   const assigned = mode === "sales" ? current?.sales_rep : current?.customer_location;
-  const assignmentLabel = mode === "sales" ? "Sales Rep" : "Customer Location";
   const isAdmin = access === "owner" || access === "admin";
   const master = syncSlot && current?.active && createPortal(<>
     {isAdmin && <MasterSync key={id} companyId={id} token={session.access_token} cad={company.netsuite_account === "5616726"}
@@ -427,12 +426,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       {activePanel === "notifications" && <Notifications company={id} />}
       {(activePanel === "customers" || activePanel === "agenda") && <CustomerCatalog key={id} catalogRevision={syncRevision} view={activePanel === "agenda" ? "agenda" : "clients"} company={company} token={session.access_token} user={session.user.id}
       mode={!assigned ? "shared" : "employee"}
-      profile={<details className="card employee-profile">
-        <summary>Perfil del empleado</summary>
-        <p>{session.user.email}</p>
-        <p><strong>{displayRoleName(currentRole?.name)}</strong></p>
-        <p>{assignmentLabel}: <strong>{assigned || "Sin asignar"}</strong></p>
-      </details>} />}
+      />}
     </>;
   }
 

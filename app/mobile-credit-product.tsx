@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { supabase } from "./client";
 import { productBarcodePattern, type CreditProduct } from "./credit-product-csv";
 import { Icon } from "./eva-icon";
@@ -25,6 +25,7 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
   const [product, setProduct] = useState(initial);
   const [results, setResults] = useState<CreditProduct[]>([]);
   const [status, setStatus] = useState("");
+  const [notFound, setNotFound] = useState(false);
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -70,6 +71,7 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
   async function search(kind: typeof mode, input: string, scanned = false) {
     const value = kind === "upc" ? input.trim().toUpperCase() : input.trim();
     const id = ++lookupId.current;
+    setNotFound(false);
     setResults([]); setProduct(undefined); onSelect(undefined);
     if (!value || (kind === "name" && value.length < 2) || (kind === "upc" && !productBarcodePattern.test(value))) {
       setStatus(kind === "upc" ? "Ingresa un UPC válido." : "Ingresa el código o al menos dos letras del nombre.");
@@ -108,6 +110,7 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
     }
     if (scanned) signalScanResult(data.length > 0);
     if (!data.length) {
+      setNotFound(true);
       setStatus(kind === "upc" ? "No se encontró ese UPC. Puedes buscar por nombre." : "No se encontró el producto.");
       if (kind === "upc") { setMode("name"); setTerm(""); }
       return;
@@ -117,7 +120,13 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
     else setResults(data);
   }
 
+  useLayoutEffect(() => {
+    if (!product) return;
+    dialog.current?.querySelector<HTMLInputElement>("[data-credit-quantity]")?.focus();
+  }, [product]);
+
   function select(item: CreditProduct) {
+    setNotFound(false);
     setProduct(item); onSelect(item); setResults([]); setTerm(item.code ?? ""); setMode("code");
   }
 
@@ -265,20 +274,26 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
     </> : <button type="button" className="secondary" disabled={requestingCamera} onClick={() => void openCamera()}><Icon name="scan" /> Escanear código de barras</button>}
     <form className={styles.productSearch} onSubmit={(event) => { event.preventDefault(); stopCamera(); void search(mode, term); }}>
       <label>Buscar por<select value={mode} onChange={(event) => {
-        lookupId.current++; setMode(event.target.value as typeof mode); setTerm(""); setResults([]);
+        lookupId.current++; setMode(event.target.value as typeof mode); setTerm(""); setResults([]); setStatus(""); setNotFound(false);
       }}><option value="code">Código de item</option><option value="upc">UPC</option><option value="name">Nombre</option></select></label>
       <label>{mode === "name" ? "Nombre" : mode === "upc" ? "UPC Code" : "Código de item"}
-        <input value={term} maxLength={100} inputMode="text" onChange={(event) => {
-          lookupId.current++; setTerm(event.target.value); setResults([]); setStatus(""); setProduct(undefined); onSelect(undefined);
+        <input value={term} maxLength={mode === "code" ? 7 : 100} inputMode={mode === "name" ? "text" : "numeric"} onChange={(event) => {
+          lookupId.current++;
+          const raw = event.target.value;
+          const digits = raw.replace(/\D/g, "").slice(0, 6);
+          const deletingDash = term === `${digits}-` && raw === digits;
+          setTerm(mode !== "code" ? raw : deletingDash ? digits.slice(0, 1) :
+            digits.length < 2 ? digits : `${digits.slice(0, 2)}-${digits.slice(2)}`);
+          setNotFound(false); setResults([]); setStatus(""); setProduct(undefined); onSelect(undefined);
         }} /></label>
       <button type="submit" aria-label="Buscar producto" title="Buscar producto"><Icon name="search" /><span className={styles.fullTab}>Buscar</span></button>
     </form>
-    {status && <p role="status">{status}</p>}
+    {status && <p role="status" className={notFound ? styles.productMissing : undefined}>{status}</p>}
     {!!results.length && <ul className={styles.productResults}>{results.map((item) => <li key={item.code}>
       <button type="button" className="secondary" onClick={() => select(item)}>{item.display_name || item.code} · {item.code}</button>
     </li>)}</ul>}
-    {product && <div className={styles.productSummary}><strong>{product.display_name || product.code}</strong>
-      <small>{[product.code, product.upc_code, product.sale_unit, product.base_price == null ? "" : `Precio de catálogo $${product.base_price}`].filter(Boolean).join(" · ")}</small>
+    {product && <div className={`${styles.productSummary} ${styles.productFound}`} role="status"><strong>{product.display_name || product.code}</strong>
+      <small>{[product.code, product.upc_code, product.sale_unit, product.base_price == null ? "" : `$${product.base_price}`].filter(Boolean).join(" · ")}</small>
     </div>}
     <form onSubmit={(event) => { event.preventDefault(); if (product) onSave(); }}>
       {product && !classificationReady && <p role="status">La clasificación del catálogo aún no está disponible.</p>}

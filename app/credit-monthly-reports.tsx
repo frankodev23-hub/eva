@@ -82,11 +82,27 @@ export function CreditMonthlyReports({ companyId, token, dashboard }: { companyI
   }
 
   const rows = data?.rows.filter((row) => row.category === category) ?? [];
+  function changeMonth(value: string) {
+    setMonth(value); setError(""); setEditing(undefined);
+  }
+
+  function moveYear(amount: number) {
+    changeMonth(String(Number(month.slice(0, 4)) + amount).padStart(4, "0") + month.slice(4));
+  }
+
   return <section aria-label={dashboard ? "Resumen de créditos" : "Reportes mensuales"}>
     <div className={styles.reportToolbar}>
-      <label>Mes<input type="month" value={month} disabled={busy} onChange={(event) => {
-        if (event.target.value) { setMonth(event.target.value); setError(""); setEditing(undefined); }
-      }} /></label>
+      <div className={styles.monthPicker}>
+        <Icon name="calendar" />
+        <select aria-label="Mes" value={month.slice(5)} disabled={busy} onChange={(event) => changeMonth(`${month.slice(0, 4)}-${event.target.value}`)}>
+          {Array.from({ length: 12 }, (_, index) => <option key={index} value={String(index + 1).padStart(2, "0")}>
+            {new Intl.DateTimeFormat("es", { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2020, index, 1)))}
+          </option>)}
+        </select>
+        <button type="button" className="secondary" disabled={busy || Number(month.slice(0, 4)) <= 1} aria-label="Año anterior" onClick={() => moveYear(-1)}><Icon name="left" /></button>
+        <strong>{month.slice(0, 4)}</strong>
+        <button type="button" className="secondary" disabled={busy || Number(month.slice(0, 4)) >= 9999} aria-label="Año siguiente" onClick={() => moveYear(1)}><Icon name="right" /></button>
+      </div>
       {!dashboard && <>
         <label>Reporte<select value={category} disabled={busy} onChange={(event) => {
           setCategory(event.target.value as Category); setEditing(undefined);
@@ -106,10 +122,10 @@ export function CreditMonthlyReports({ companyId, token, dashboard }: { companyI
     </div>
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p role="status">Cargando mes…</p>}
-    {data && dashboard && <dl className="row">
-      <div className="card"><dt>Créditos guardados en EVA</dt><dd>{data.credits}</dd></div>
-      <div className="card"><dt>Líneas PH</dt><dd>{data.rows.filter(({category}) => category === "PH").length}</dd></div>
-      <div className="card"><dt>Líneas Midway</dt><dd>{data.rows.filter(({category}) => midway(category)).length}</dd></div>
+    {data && dashboard && <dl className={styles.creditMetrics}>
+      <div><dt><Icon name="wallet" />Créditos</dt><dd>{data.credits}</dd></div>
+      <div><dt><Icon name="invoice" />PH</dt><dd>{data.rows.filter(({category}) => category === "PH").length}</dd></div>
+      <div><dt><Icon name="folder" />Midway</dt><dd>{data.rows.filter(({category}) => midway(category)).length}</dd></div>
     </dl>}
     {!dashboard && data && <>
       <header className={styles.reportHeading}>
