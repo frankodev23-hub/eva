@@ -6,11 +6,12 @@ export const supabase = url && key ? createClient(url, key) : null;
 export const api = process.env.NEXT_PUBLIC_EVA_API_URL || "http://localhost:8000";
 
 
-export async function action<T>(token: string, command: string, payload: object = {}): Promise<T> {
+export async function action<T>(token: string, command: string, payload: object = {}, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`${api}/v1/companies/actions/${command}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   });
   const data = await response.json();
   if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Revisa los datos ingresados.");

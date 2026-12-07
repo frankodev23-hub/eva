@@ -156,17 +156,29 @@ function Workspace({ session, mode, branding, navigation, searchSlot, syncSlot }
   const [loaded, setLoaded] = useState(false);
   const [hasMembership, setHasMembership] = useState(false);
   const [companies, setCompanies] = useState<Company[]>([]);
-  const [pending, setPending] = useState<Pending[]>([]);
+  const [pending, setPending] = useState<Pending[] | null>(null);
+  const [invitationError, setInvitationError] = useState("");
   const [selected, setSelected] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const token = session.access_token;
+  const loadInvitations = useCallback(async (signal?: AbortSignal) => {
+    setInvitationError("");
+    try {
+      const deadline = AbortSignal.timeout(15_000);
+      const invitations = await action<Pending[]>(token, "my_company_invitations", {},
+        signal ? AbortSignal.any([signal, deadline]) : deadline);
+      if (!signal?.aborted) setPending(invitations);
+    } catch (reason) {
+      if (!signal?.aborted) setInvitationError(message(reason));
+    }
+  }, [token]);
   const load = useCallback(async (preferredCompany?: string) => {
-    const [result, invitations, memberships] = await Promise.all([
-      supabase!.from("companies").select("id,name,netsuite_account").order("name"),
-      action<Pending[]>(token, "my_company_invitations"),
+    const signal = AbortSignal.timeout(15_000);
+    const [result, memberships] = await Promise.all([
+      supabase!.from("companies").select("id,name,netsuite_account").order("name").abortSignal(signal),
       supabase!.from("company_members").select("company_id,company_roles(access_level)")
-        .eq("user_id", session.user.id).eq("active", true)
+        .eq("user_id", session.user.id).eq("active", true).abortSignal(signal)
         .returns<{ company_id: string; company_roles: { access_level: Role["access_level"] } }[]>(),
     ]);
     if (result.error || memberships.error) throw new Error((result.error || memberships.error)!.message);
@@ -174,15 +186,20 @@ function Workspace({ session, mode, branding, navigation, searchSlot, syncSlot }
       memberships.data.some((membership) => membership.company_id === company.id));
     setCompanies(visible);
     setHasMembership(memberships.data.length > 0);
-    setPending(invitations);
     setSelected((previous) => {
       const candidate = preferredCompany || previous;
       return visible.some(({ id }) => id === candidate) ? candidate : visible[0]?.id || "";
     });
     setLoaded(true);
-  }, [session.user.id, token]);
+  }, [session.user.id]);
 
   useEffect(() => { void load().catch((reason) => setError(message(reason))); }, [load]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadInvitations(controller.signal);
+    return () => controller.abort();
+  }, [loadInvitations]);
 
   async function run(operation: () => Promise<unknown>) {
     setBusy(true);
@@ -190,6 +207,7 @@ function Workspace({ session, mode, branding, navigation, searchSlot, syncSlot }
     try {
       const company = await operation();
       await load(typeof company === "string" ? company : undefined);
+      void loadInvitations();
     } catch (reason) {
       setError(message(reason));
     } finally {
@@ -198,13 +216,21 @@ function Workspace({ session, mode, branding, navigation, searchSlot, syncSlot }
   }
 
   const company = companies.find(({ id }) => id === selected);
-  if (!loaded) return <p role={error ? "alert" : "status"}>{error || "Cargando acceso…"}</p>;
+  if (!loaded) return error ? <div role="alert">{error} <button type="button" onClick={() => {
+    setError(""); void load().catch((reason) => setError(message(reason)));
+  }}>Reintentar</button></div> : <p role="status">Cargando acceso…</p>;
+
+  const invitationNotice = invitationError ? <div role="alert">{invitationError} <button type="button"
+    onClick={() => void loadInvitations()}>Reintentar invitaciones</button></div> : null;
+  if (!hasMembership && !pending) return invitationNotice ?? <p role="status">Consultando invitaciones…</p>;
+  const invitations = pending ?? [];
 
   if (mode === "registration") return <div className="login">
     <h1>Registrar empresa</h1>
     {error && <p role="alert">{error}</p>}
-    {hasMembership || pending.length > 0 ? <p>
-      {pending.length > 0 ? <Link href="/business">Aceptar invitación en Business Login</Link>
+    {invitationNotice}
+    {hasMembership || invitations.length > 0 ? <p>
+      {invitations.length > 0 ? <Link href="/business">Aceptar invitación en Business Login</Link>
         : <Link href="/business">Ir a mi panel</Link>}
     </p> : <form className="stack" onSubmit={(event) => {
       event.preventDefault();
@@ -229,8 +255,9 @@ function Workspace({ session, mode, branding, navigation, searchSlot, syncSlot }
         : <span>{company.name}</span>}
     </>, branding)}
     {error && <p role="alert">{error}</p>}
-    {pending.length > 0 && <Section title="Tus invitaciones">
-      {pending.map((item) => <div className="row" key={item.company_id}>
+    {invitationNotice}
+    {invitations.length > 0 && <Section title="Tus invitaciones">
+      {invitations.map((item) => <div className="row" key={item.company_id}>
         <span>{item.company_name}</span>
         <button disabled={busy} onClick={() => void run(async () => {
           await action(token, "accept_company_invitation", { target_company: item.company_id });
@@ -239,7 +266,7 @@ function Workspace({ session, mode, branding, navigation, searchSlot, syncSlot }
       </div>)}
     </Section>}
     {!company && <Section title="Acceso Business">
-      {!hasMembership && pending.length === 0
+      {!hasMembership && invitations.length === 0
         ? <Link href="/business/register">Registrar mi primera empresa</Link>
         : <p>Esta cuenta aún no tiene acceso activo a una empresa.</p>}
     </Section>}
@@ -258,28 +285,66 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   const [historyDriver, setHistoryDriver] = useState("");
   const [editingMember, setEditingMember] = useState<string>();
   const [employeePanel, setEmployeePanel] = useState<"billing" | "credits" | "customers" | "receivables" | "agenda" | "notifications" | "visits" | "deliveries" | "seller-route" | "seller-deliveries">();
-  const [data, setData] = useState<{ roles: Role[]; locations: CustomerLocation[]; salesReps: SalesRep[]; members: Member[]; invitations: Invitation[]; driverLinks: { user_id: string; route_label: string }[]; departments: { id: string; name: string }[] }>();
+  const [accessData, setAccessData] = useState<{ current: Member | null; roles: Role[]; departments: { id: string; name: string }[] }>();
+  const [data, setData] = useState<{ locations: CustomerLocation[]; salesReps: SalesRep[]; members: Member[]; invitations: Invitation[]; driverLinks: { user_id: string; route_label: string }[] }>();
+  const [accessError, setAccessError] = useState("");
+  const [adminError, setAdminError] = useState("");
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const id = company.id;
+  const userId = session.user.id;
+  const adminAccess = accessData?.roles.find(({ id }) => id === accessData.current?.role_id)?.access_level;
+  const needsTeam = (adminAccess === "owner" || adminAccess === "admin") &&
+    (panel === "team" || panel === "config" || panel === "drivers");
 
-  const load = useCallback(async () => {
-    const [roles, locations, salesReps, members, invitations, departments, driverLinks] = await Promise.all([
-      supabase!.from("company_roles").select("id,name,access_level").eq("company_id", id).order("name"),
-      supabase!.rpc("company_customer_locations", { target_company: id }),
-      supabase!.rpc("company_sales_reps", { target_company: id }),
-      supabase!.from("company_members").select("user_id,email,role_id,department_id,customer_location,sales_rep,active,operational_roles,additional_role_ids,additional_locations").eq("company_id", id).order("email"),
-      supabase!.from("company_invitations").select("email,role_id,expires_at,driver_label,customer_location,sales_rep,operational_roles,additional_role_ids,additional_locations").eq("company_id", id).order("email"),
-      supabase!.from("departments").select("id,name").eq("company_id", id),
-      supabase!.from("driver_route_assignments").select("user_id,route_label").eq("company_id", id),
+  const loadAccess = useCallback(async (cancellation?: AbortSignal) => {
+    const deadline = AbortSignal.timeout(15_000);
+    const signal = cancellation ? AbortSignal.any([cancellation, deadline]) : deadline;
+    const [roles, member, departments] = await Promise.all([
+      supabase!.from("company_roles").select("id,name,access_level").eq("company_id", id).order("name").abortSignal(signal),
+      supabase!.from("company_members").select("user_id,email,role_id,department_id,customer_location,sales_rep,active,operational_roles,additional_role_ids,additional_locations").eq("company_id", id).eq("user_id", userId).eq("active", true).abortSignal(signal).maybeSingle(),
+      supabase!.from("departments").select("id,name").eq("company_id", id).abortSignal(signal),
     ]);
-    const failure = roles.error || locations.error || salesReps.error || members.error || invitations.error || departments.error || driverLinks.error;
+    if (cancellation?.aborted) return;
+    const failure = roles.error || member.error || departments.error;
     if (failure) throw new Error(failure.message);
-    setData({ roles: roles.data ?? [], locations: locations.data ?? [], salesReps: salesReps.data ?? [], members: members.data ?? [], invitations: invitations.data ?? [], departments: departments.data ?? [], driverLinks: driverLinks.data ?? [] });
+    setAccessData({ roles: roles.data ?? [], current: member.data, departments: departments.data ?? [] });
+  }, [id, userId]);
+
+  const loadTeam = useCallback(async (cancellation?: AbortSignal) => {
+    const deadline = AbortSignal.timeout(15_000);
+    const signal = cancellation ? AbortSignal.any([cancellation, deadline]) : deadline;
+    const [locations, salesReps, members, invitations, driverLinks] = await Promise.all([
+      supabase!.rpc("company_customer_locations", { target_company: id }).abortSignal(signal),
+      supabase!.rpc("company_sales_reps", { target_company: id }).abortSignal(signal),
+      supabase!.from("company_members").select("user_id,email,role_id,department_id,customer_location,sales_rep,active,operational_roles,additional_role_ids,additional_locations").eq("company_id", id).order("email").abortSignal(signal),
+      supabase!.from("company_invitations").select("email,role_id,expires_at,driver_label,customer_location,sales_rep,operational_roles,additional_role_ids,additional_locations").eq("company_id", id).order("email").abortSignal(signal),
+      supabase!.from("driver_route_assignments").select("user_id,route_label").eq("company_id", id).abortSignal(signal),
+    ]);
+    if (cancellation?.aborted) return;
+    const failure = locations.error || salesReps.error || members.error || invitations.error || driverLinks.error;
+    if (failure) throw new Error(failure.message);
+    setData({ locations: locations.data ?? [], salesReps: salesReps.data ?? [], members: members.data ?? [],
+      invitations: invitations.data ?? [], driverLinks: driverLinks.data ?? [] });
   }, [id]);
 
-  useEffect(() => { void load().catch((reason) => setError(message(reason))); }, [load]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadAccess(controller.signal).catch((reason) => { if (!controller.signal.aborted) setAccessError(message(reason)); });
+    return () => controller.abort();
+  }, [loadAccess]);
+
+  useEffect(() => {
+    if (!needsTeam || data) return;
+    const controller = new AbortController();
+    void loadTeam(controller.signal).catch((reason) => { if (!controller.signal.aborted) setAdminError(message(reason)); });
+    return () => controller.abort();
+  }, [data, loadTeam, needsTeam]);
+
+  const load = async () => {
+    await Promise.all([loadAccess(), loadTeam()]);
+  };
 
   async function change(command: string, values: object, result: string, form?: HTMLFormElement) {
     setError("");
@@ -313,10 +378,12 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     void change(command, values(new FormData(form)), result, reset ? form : undefined);
   }
 
-  if (!data) return <p role={error ? "alert" : "status"}>{error || "Cargando equipo…"}</p>;
-  const { roles, locations, salesReps, members, invitations } = data;
+  if (!accessData) return accessError ? <div role="alert">{accessError} <button type="button" onClick={() => {
+    setAccessError(""); void loadAccess().catch((reason) => setAccessError(message(reason)));
+  }}>Reintentar</button></div> : <p role="status">Cargando acceso a la empresa…</p>;
+  const { roles, current, departments } = accessData;
+  const { locations = [], salesReps = [], members = [], invitations = [], driverLinks = [] } = data ?? {};
   const findRole = (roleId?: string) => roles.find((role) => role.id === roleId);
-  const current = members.find((member) => member.user_id === session.user.id);
   const currentRole = findRole(current?.role_id);
   const access = currentRole?.access_level;
   const mode = assignmentType(currentRole?.name);
@@ -385,7 +452,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
         </div>
       </>;
     }
-    const department = data.departments.find(({ id }) => id === current?.department_id);
+    const department = departments.find(({ id }) => id === current?.department_id);
     const billingRole = current.operational_roles.includes("billing") || [currentRole?.name, department?.name].some((name) => {
       const label = displayRoleName(name).normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
       return label === "facturacion" || label === "billing";
@@ -470,7 +537,10 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
         onClick={() => setPanel("config")}><Icon name="settings" />{t("Config", "Settings")}</button>
     </nav>, navigation)}
     {panel === "receivables" && company.netsuite_account === "5616726" && <ReceivablesDashboard key={id} revision={syncRevision} companyId={id} />}
-    {panel === "drivers" && <>
+    {needsTeam && !data && (adminError ? <div role="alert">{adminError} <button type="button" onClick={() => {
+      setAdminError(""); void loadTeam().catch((reason) => setAdminError(message(reason)));
+    }}>Reintentar</button></div> : <p role="status">Cargando datos de esta sección…</p>)}
+    {panel === "drivers" && data && <>
       <DriverAssignments companyId={id} drivers={drivers} onChange={load} onViewRoutes={setHistoryDriver} />
       <DriverRouteHistory key={historyDriver} companyId={id} initialDriver={historyDriver} />
       <RouteCatalogAdmin companyId={id} fleetOnly initialKind="vehicle" />
@@ -483,7 +553,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     {panel === "sales" && <SalesDashboard key={id} revision={syncRevision} companyId={id} cad={company.netsuite_account === "5616726"} />}
     {panel === "dashboard" && <BusinessDashboard key={syncRevision} company={company.id} onNavigate={setPanel} />}
     {panel === "customers" && <CustomerCatalog key={id} catalogRevision={syncRevision} company={company} token={session.access_token} user={session.user.id} mode="business" />}
-    {panel === "config" && <>
+    {panel === "config" && data && <>
       {company.netsuite_account === "5616726" && <>
         <ManualSyncSettings companyId={id} roles={[
           ...Object.entries(operationalLabels).map(([id, label]) => ({ id, label })),
@@ -498,7 +568,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       <DriverAssignments key={id} companyId={id} drivers={drivers} onChange={load} />
     </>}
     {panel === "route-catalog" && <RouteCatalogAdmin key={company.id} companyId={company.id} />}
-    {panel === "team" && <>
+    {panel === "team" && data && <>
     {error && <p role="alert">{error}</p>}
     {status && <p role="status">{status}</p>}
     <Section title="Empleados">
@@ -509,7 +579,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
           const role = findRole(member.role_id);
           const editable = assignable.some((item) => item.id === member.role_id);
           const editing = editingMember === member.user_id;
-          const driverLabel = data.driverLinks.find((link) => link.user_id === member.user_id)?.route_label;
+          const driverLabel = driverLinks.find((link) => link.user_id === member.user_id)?.route_label;
           const hasDriver = drivers.some(({ user_id }) => user_id === member.user_id);
           const labels = [...new Set([displayRoleName(role?.name), ...member.operational_roles.map((key) => operationalLabels[key]), ...member.additional_role_ids.map((roleId) => displayRoleName(findRole(roleId)?.name)).filter(Boolean)])];
           return <Fragment key={member.user_id}>
