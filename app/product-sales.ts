@@ -192,7 +192,16 @@ export async function syncProductSales(company: string, to: string, from = produ
       if (result.incomplete) throw new Error("Historial 2869 incompleto.");
       const sales = result.sales.map((row, i) => normalizeSale(row, `el historial 2869, fila ${i + 1}`));
       if (sales.length > (start === end ? 20000 : 5000)) throw new Error("Demasiadas filas del historial 2869.");
-      return await importProductSales(company, sales, { from: start, to: end });
+      for (let attempt = 0; ; attempt++) {
+        signal?.throwIfAborted();
+        try {
+          return await importProductSales(company, sales, { from: start, to: end });
+        } catch (error) {
+          const code = (error as { code?: string })?.code;
+          if (attempt >= 2 || (code !== "55P03" && (start !== end || code !== "57014"))) throw error;
+          await new Promise<void>((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
+        }
+      }
     } catch (error) {
       const timeout = (error as { code?: string })?.code === "57014" || /statement timeout/i.test(String(error));
       if (start >= end && timeout) throw new Error(`Supabase agotó el tiempo al guardar las compras del ${start}. Vuelve a intentar ese día.`);

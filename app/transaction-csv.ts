@@ -4,7 +4,7 @@ export type TransactionKind = "invoice" | "credit" | "other";
 type TransactionRow = {
   kind: TransactionKind; type: string; id: string; number: string; date: string;
   customer: string; customerId: string; dateSource: "transaction" | "created"; created: string; due: string; amount: number | null;
-  balance: number | null; seller: string; territory: string; location: string; po?: string;
+  balance: number | null; seller: string; territory: string; location: string; po?: string; paymentMethod?: string;
   billTo: string; daysOpen: string; status: string;
 };
 
@@ -66,6 +66,8 @@ export function normalizeTransactions(rows: Record<string, string>[], firstRow =
       balance: kind !== "other" && balance !== null ? Math.abs(balance) : balance,
       status, seller: read("sales rep"), territory: read("cad territory transaction"),
       location: read("location", "customer location", "location name", "locacion"), po: read("po", "po number", "po check number", "po check", "purchase order", "other ref num", "otherrefnum"), billTo: read("cad bill to"), daysOpen: read("days open") };
+    const paymentMethod = read("payment method", "payment type", "método de pago", "tipo de pago");
+    if (paymentMethod) record.paymentMethod = paymentMethod;
     if (!csv) record.reportRows = [{ ...row }];
     const key = id ? JSON.stringify([kind, id]) :
       JSON.stringify([kind, kind === "other" ? type.toLowerCase() : "", number.toLowerCase()]);
@@ -81,6 +83,7 @@ export function normalizeTransactions(rows: Record<string, string>[], firstRow =
       for (const field of ["location", "seller", "customerId", "territory", "billTo", "po"] as const) {
         if (!previous[field]) previous[field] = record[field] ?? "";
       }
+      if (!previous.paymentMethod && record.paymentMethod) previous.paymentMethod = record.paymentMethod;
       if (record.status && (!previous.status || (kind !== "other" && record.balance === 0 && /fully applied|paid in full|voided|aplicado en su totalidad|pagad[oa] en su totalidad/i.test(record.status)))) {
         previous.status = record.status;
         previous.balance = record.balance;

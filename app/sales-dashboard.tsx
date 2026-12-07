@@ -15,6 +15,10 @@ const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD
 const today = () => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: "America/New_York" }).format(new Date());
 const monthLabel = new Intl.DateTimeFormat("es", { month: "short", year: "numeric", timeZone: "UTC" });
 const pageSize = 25;
+const paymentLabels: Record<string, string> = {
+  cash: "Efectivo", check: "Cheque", transfer: "Transferencia", invoice: "Factura",
+  pending: "Pendiente", unpaid: "No pagó", other: "Otro",
+};
 
 export function SalesDashboard({ companyId, cad, revision = 0, personal = false, account = null, canEditVisits = true }: { companyId: string; cad: boolean; revision?: number; personal?: boolean; account?: string | null; canEditVisits?: boolean }) {
   const t = usePortalText();
@@ -27,6 +31,13 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const [tab, setTab] = useState<"sales" | "visits">(cad || personal ? "sales" : "visits");
   const [seller, setSeller] = useState("");
   const [location, setLocation] = useState("");
+  const [route, setRoute] = useState("");
+  const [payment, setPayment] = useState("");
+  const [minimum, setMinimum] = useState("");
+  const [maximum, setMaximum] = useState("");
+  const minimumCents = minimum === "" ? -Infinity : Math.round(Number(minimum) * 100);
+  const maximumCents = maximum === "" ? Infinity : Math.round(Number(maximum) * 100);
+  const invalidAmount = minimumCents > maximumCents;
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const businessDay = today();
@@ -43,19 +54,26 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
     if (!cad) return;
     let active = true;
     setLoading(true);
-    void supabase!.rpc("read_eva_sales_archive", { target_company: companyId, first_day: firstMonth, last_day: lastDate }).then(({ data, error }) => {
+    void supabase!.rpc(personal ? "read_eva_seller_sales_archive" : "read_eva_sales_archive", { target_company: companyId, first_day: firstMonth, last_day: lastDate }).then(({ data, error }) => {
         if (!active) return;
         if (error) setError(error.message);
         else { setError(""); setCache(data as Month[]); }
         setLoading(false);
       });
     return () => { active = false; };
-  }, [companyId, firstMonth, lastDate, cad, revision]);
+  }, [companyId, firstMonth, lastDate, cad, revision, personal]);
 
   const invoices = selectedMonths.flatMap(({ invoices }) => invoices).filter(({ date }) => date >= firstMonth && date <= lastDate).sort((a, b) => b.date.localeCompare(a.date) || a.number.localeCompare(b.number));
   const options = (field: "seller" | "location") => [...new Set(invoices.map((row) => row[field]).filter(Boolean))].sort();
+  const saleRoute = (row: Invoice) => row.route?.trim() || "";
+  const salePayment = (row: Invoice) => row.paymentMethod?.trim().toLowerCase() || "";
+  const routes = [...new Set([...invoices.map(saleRoute), ...(route ? [route === "__missing" ? "" : route] : [])])].sort();
+  const payments = [...new Set([...invoices.map(salePayment), ...(payment ? [payment === "__missing" ? "" : payment] : [])])].sort();
   const visible = invoices.filter((row) => (!seller || row.seller === seller) && (!location || row.location === location) &&
-    `${row.customer} ${row.number}`.toLowerCase().includes(query.trim().toLowerCase()));
+    `${row.customer} ${row.number}`.toLowerCase().includes(query.trim().toLowerCase()) &&
+    (!personal || ((!route || saleRoute(row) === (route === "__missing" ? "" : route)) &&
+      (!payment || salePayment(row) === (payment === "__missing" ? "" : payment)) &&
+      (invalidAmount || (row.amount >= minimumCents && row.amount <= maximumCents)))));
   const total = visible.reduce((sum, row) => sum + row.amount, 0);
   const monthTotals = new Map(selectedMonths.map(({ month }) => [month, 0]));
   for (const row of visible) {
@@ -87,6 +105,23 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
           <option value="month">Este mes</option><option value="week">Últimos 7 días</option>
           <option value="rolling">Últimos 30 días</option><option value="custom">Elegir meses</option>
         </select></label>
+        {personal && <>
+          <label>Ruta<select value={route} onChange={(event) => { setRoute(event.target.value); setPage(0); }}>
+            <option value="">Todas las rutas</option>{routes.map((value) =>
+              <option key={value || "__missing"} value={value || "__missing"}>{value || "Sin ruta registrada"}</option>)}
+          </select></label>
+          <label>Tipo de pago<select value={payment} onChange={(event) => { setPayment(event.target.value); setPage(0); }}>
+            <option value="">Todos los tipos</option>{payments.map((value) =>
+              <option key={value || "__missing"} value={value || "__missing"}>{paymentLabels[value] || value || "Sin pago registrado"}</option>)}
+          </select></label>
+          <label>Importe mínimo (USD)<input type="number" step="0.01" value={minimum} aria-invalid={invalidAmount}
+            onChange={(event) => { setMinimum(event.target.value); setPage(0); }} /></label>
+          <label>Importe máximo (USD)<input type="number" step="0.01" value={maximum} aria-invalid={invalidAmount}
+            onChange={(event) => { setMaximum(event.target.value); setPage(0); }} /></label>
+          {(route || payment || minimum || maximum) && <button type="button" className="secondary" onClick={() => {
+            setRoute(""); setPayment(""); setMinimum(""); setMaximum(""); setPage(0);
+          }}>Limpiar filtros</button>}
+        </>}
         {range === "custom" && <fieldset className="row"><legend>{t("Rango de resultados", "Results range")}</legend>
           <div className="row"><small>{t("Desde", "From")}</small><DashboardPeriod value={period} onChange={(value) => {
             setPeriod(value); if (value > viewEnd) setViewEnd(value); setPage(0); setSeller(""); setLocation("");
@@ -102,6 +137,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
           <option value="">{t("Todas", "All")}</option>{options("location").map((name) => <option key={name}>{name}</option>)}
         </select></label>}
       </div>
+      {personal && invalidAmount && <p role="alert">El importe mínimo debe ser menor o igual al máximo.</p>}
       {selectedMonths.length > 0 && <section className="card eva-dashboard-chart"><h2>{t("Facturación por mes", "Monthly invoicing")}</h2>
         {[...monthTotals].sort(([a], [b]) => a.localeCompare(b)).map(([month, value]) => <div className="eva-chart-row" key={month}>
           <span>{monthLabel.format(new Date(month + "T00:00Z"))}</span>
@@ -111,11 +147,11 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
       <section className="card"><h2>{t("Facturas", "Invoices")}</h2>
         {visible.length ? <>
           <div className="table-scroll"><table className={personal ? "eva-mobile-records" : undefined}>
-            <thead><tr><th>{t("Factura", "Invoice")}</th><th>{t("Fecha", "Date")}</th><th>{t("Cliente", "Customer")}</th>{!personal && <><th>{t("Vendedor", "Sales rep")}</th><th>{t("Locación", "Location")}</th></>}<th>Importe</th></tr></thead>
+            <thead><tr><th>{t("Factura", "Invoice")}</th><th>{t("Fecha", "Date")}</th><th>{t("Cliente", "Customer")}</th>{!personal && <><th>{t("Vendedor", "Sales rep")}</th><th>{t("Locación", "Location")}</th></>}{personal && <><th>Ruta</th><th>Tipo de pago</th></>}<th>Importe</th></tr></thead>
             <tbody key={currentPage} className="eva-page-enter">{visible.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map((row) =>
               <tr key={JSON.stringify([row.number, row.date, row.customer])}>
                 <td data-label="Factura">{personal ? <strong>{row.number}</strong> : <a href={transactionLink(row.number, row.id)} target="_blank" rel="noreferrer">{row.number}</a>}</td>
-                <td data-label="Fecha">{row.date}</td><td data-label="Cliente">{row.customer}</td>{!personal && <><td>{row.seller || "—"}</td><td>{row.location || "—"}</td></>}<td data-label="Importe">{money.format(row.amount / 100)}</td>
+                <td data-label="Fecha">{row.date}</td><td data-label="Cliente">{row.customer}</td>{!personal && <><td>{row.seller || "—"}</td><td>{row.location || "—"}</td></>}{personal && <><td data-label="Ruta">{saleRoute(row) || "—"}</td><td data-label="Tipo de pago">{paymentLabels[salePayment(row)] || salePayment(row) || "—"}</td></>}<td data-label="Importe">{money.format(row.amount / 100)}</td>
               </tr>)}</tbody>
           </table></div>
           <div className="row"><button className="secondary" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}><Icon name="left" />{t("Anterior", "Previous")}</button>

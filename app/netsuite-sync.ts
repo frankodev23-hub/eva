@@ -82,7 +82,7 @@ export async function syncCustomerCatalog(companyId: string, token: string, wind
   return result.totals as { created: number; updated: number; unchanged: number };
 }
 
-export type SalesInvoice = { number: string; date: string; customer: string; amount: number; seller: string; location: string; id?: string };
+export type SalesInvoice = { number: string; date: string; customer: string; amount: number; seller: string; location: string; id?: string; route?: string | null; paymentMethod?: string | null };
 type ReportRow = { document: string; date: string; customer: string; amount: string; seller?: string; location?: string; invoiceId?: string; credit?: boolean };
 
 export async function syncSalesMonth(companyId: string, month: string, to: string) {
