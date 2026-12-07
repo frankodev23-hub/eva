@@ -15,7 +15,6 @@
 .columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr); gap: 1rem; align-items: start; }
 .editor { min-width: 0; }
 .editor table input { min-width: 4rem; }
-.editor table input[placeholder] { min-width: 7rem; }
 .preview { min-width: 0; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: .55rem; padding: .75rem; }
 .preview h3 { margin-top: 0; }
 .shortName { display: block; max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -27,11 +26,11 @@
 .shops { gap: .25rem .6rem; }
 .customer { width: 100%; }
 .candidates { position: absolute; inset-inline: 0; z-index: 3; }
-.editor .items { table-layout: fixed; width: 100%; min-width: 38rem; }
-.items .code { width: 6rem; }
+.editor .items { table-layout: fixed; width: 100%; min-width: 41rem; }
+.items .code { width: 7rem; }
 .items .quantity, .items .percent { width: 4.75rem; }
 .items .presentation, .items .reason { width: 6rem; }
-.items .action { width: 4rem; }
+.items .action { width: 6.25rem; }
 .editor .items :is(input, select) { width: 100%; min-width: 0; }
 .loading { display: flex; align-items: center; gap: .65rem; }
 .loading span { width: 1em; height: 1em; border: 2px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; animation: spin .75s linear infinite; }
@@ -43,7 +42,7 @@
 }
 
 .preview .review > :is(td, th) {
-  background: color-mix(in srgb, #e6a600 25%, transparent);
+  background: color-mix(in srgb, #fb8c00 27%, transparent);
 }
 .review small { display: block; font-weight: 650; }
 
@@ -282,10 +281,15 @@
   .previewTable tr textarea { resize: none; white-space: pre; overflow: auto; line-height: 1.5; }
 }
 
-.header { grid-template-columns: auto minmax(0, 24rem); align-items: end; justify-content: start; padding: .6rem 0; }
-.header .selected { grid-area: 2 / 1 / 3 / -1; }
+.header { grid-template-columns: auto minmax(0, 1fr); align-items: end; justify-content: start; padding: .6rem 0; }
 .header .selected:empty { display: none; }
-.header .customer { grid-area: 1 / 2; }
+.header .customer {
+  grid-area: 1 / 2;
+  display: grid;
+  grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+  align-items: center;
+  gap: .5rem .85rem;
+}
 .savedInformation > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .candidateIdentity { display: flex; gap: .45rem; align-items: baseline; min-width: 0; }
 .candidateIdentity strong { flex: 1; min-width: 0; font-size: .86rem; font-weight: 650; letter-spacing: normal; }
@@ -293,6 +297,32 @@
 .candidates button > small { display: block; white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .header { grid-template-columns: minmax(0, 1fr); }
-  .header .customer { grid-area: 2 / 1; }
-  .header .selected { grid-area: 3 / 1; }
+  .header .customer { grid-area: 2 / 1; grid-template-columns: minmax(0, 1fr); }
 }
+
+.header .selected { grid-area: auto; }
+.header .candidates { top: 100%; }
+.header .shops { margin: 0; }
+.header .shops li { padding: .15rem .4rem; border: 1px solid var(--border); border-radius: .5rem; }
+.header .shops strong { font-size: inherit; overflow-wrap: anywhere; }
+.items :is(th, td):first-child { padding-inline-end: .65rem; }
+.items .rowActions button { padding-inline: .4rem; }
+.metadataRow .reportFields { margin: 0; padding-inline-start: .5rem; }
+.previewHeading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.creditActions { flex-wrap: wrap; }
+
+.workflowConfirmation {
+  width: min(100% - 2rem, 28rem);
+  padding: 1.25rem;
+}
+.workflowConfirmation header { justify-content: flex-start; gap: .75rem; }
+.workflowConfirmation header small { display: block; margin-top: .2rem; overflow-wrap: anywhere; }
+.confirmationIcon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 2.5rem;
+  height: 2.5rem;
+  border-radius: .6rem;
+  background: var(--soft);
+}
+.workflowConfirmation::backdrop { background: rgb(0 0 0 / .45); }

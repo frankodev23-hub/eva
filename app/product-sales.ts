@@ -181,13 +181,14 @@ export function productSalesSyncStart(to: string) {
   return new Date(today - lookback * day).toISOString().slice(0, 10);
 }
 
-export async function syncProductSales(company: string, to: string, from = productSalesSyncStart(to)) {
+export async function syncProductSales(company: string, to: string, from = productSalesSyncStart(to), signal?: AbortSignal) {
   async function sync(start: string, end: string): Promise<number> {
     try {
+      signal?.throwIfAborted();
       if (Date.parse(end) - Date.parse(start) > 10 * 86400000) throw new Error("Intervalo demasiado amplio.");
       const result = await requestNetSuite<{ incomplete: boolean; sales: ProductSale[] }>({
         type: "eva-product-sales-2869", from: start, to: end,
-      });
+      }, signal);
       if (result.incomplete) throw new Error("Historial 2869 incompleto.");
       const sales = result.sales.map((row, i) => normalizeSale(row, `el historial 2869, fila ${i + 1}`));
       if (sales.length > (start === end ? 20000 : 5000)) throw new Error("Demasiadas filas del historial 2869.");
@@ -195,6 +196,7 @@ export async function syncProductSales(company: string, to: string, from = produ
     } catch (error) {
       const timeout = (error as { code?: string })?.code === "57014" || /statement timeout/i.test(String(error));
       if (start >= end && timeout) throw new Error(`Supabase agotó el tiempo al guardar las compras del ${start}. Vuelve a intentar ese día.`);
+      signal?.throwIfAborted();
       if (start >= end || (!timeout && !/total|páginas?|completar el historial|incompleto|demasiadas filas|intervalo demasiado amplio/i.test(String(error)))) throw error;
       const day = 86400000;
       const middle = Date.parse(start) + Math.floor((Date.parse(end) - Date.parse(start)) / day / 2) * day;

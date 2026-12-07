@@ -29,7 +29,8 @@ export function buildCreditPriceSearch(customer = "", range) {
 export function readCreditPricePage(customer, code, previousPage, readCount, doc, bulk = false) {
   doc ??= document;
   const text = (cell) => (cell?.textContent ?? "").replace(/\s+/g, " ").trim();
-  const header = (cell) => text(cell).toUpperCase().replace(/\s*[▲▼↑↓]\s*$/, "");
+  const header = (cell) => text(cell).toUpperCase().replace(/\s*[▲▼↑↓]\s*$/, "")
+    .replace(/^PRODUCT NAME$/, "PRODUCTO NAME");
   const headings = ["SALE DATE", "INVOICE NUMBER", "CUSTOMER", "PRODUCT", "PRODUCTO NAME", "UNIT PRICE"];
   if (bulk) headings.push("QUANTITY", "TOTAL AMOUNT", "SALES REP", "CUSTOMER INTERNAL ID");
   const body = text(doc.body);
@@ -84,7 +85,7 @@ export function readCreditPricePage(customer, code, previousPage, readCount, doc
     }
     return { done, rows: detail.length, signature, sales, total };
   }
-  const emptyMessage = /\b(?:no (?:search )?results(?: found)?|no records (?:were )?found|no data available)\b/i.test(body);
+  const emptyMessage = /\b(?:no (?:search )?results(?: found)?|no records (?:were )?found|no data available)\b|no se encontraron resultados|sin resultados/i.test(body);
   if (!readCount && (bulk || verifiedFilter) && total === 0 && emptyMessage) {
     return { done: true, rows: 0, sales: [] };
   }

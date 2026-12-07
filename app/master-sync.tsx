@@ -16,7 +16,7 @@ import { syncTransactionArchive, type SyncKind } from "./transaction-archive";
 type Report = SyncKind | "purchases" | "customers" | "products";
 type Result = { report: Report; count?: number; detail?: string; partial?: boolean };
 
-const reports = [
+export const netSuiteSyncReports = [
   { id: "invoice", icon: "invoice", es: "Facturas", en: "Invoices" },
   { id: "credit", icon: "wallet", es: "Créditos", en: "Credits" },
   { id: "other", icon: "folder", es: "Otros tipos", en: "Other types" },
@@ -24,6 +24,7 @@ const reports = [
   { id: "products", icon: "grid", es: "Productos", en: "Products" },
   { id: "purchases", icon: "sales", es: "Compras", en: "Purchases" },
 ] as const;
+const reports = netSuiteSyncReports;
 const timeZone = "America/New_York";
 const clock = new Intl.DateTimeFormat("es-US", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
@@ -39,10 +40,10 @@ function errorDetail(error: unknown, fallback: string) {
   return fallback;
 }
 
-async function syncCreditDetail(companyId: string, token: string, period?: { from: string; to: string }) {
+async function syncCreditDetail(companyId: string, token: string, period?: { from: string; to: string }, signal?: AbortSignal) {
   const { rows, complete } = await requestNetSuite<{ rows?: Record<string, string>[]; complete?: boolean }>({
     type: "eva-read-credit-details-2870",
-  });
+  }, signal);
   if (!complete || !rows) throw new Error("NetSuite no confirmó la lectura completa del 2870.");
   if (!rows.length) return { count: 0, inserted: 0 };
   const fields = ["sales rep", "date", "document number", "transaction type", "customer project cad external id",
@@ -54,7 +55,7 @@ async function syncCreditDetail(companyId: string, token: string, period?: { fro
   form.set("file", new Blob([csv], { type: "text/csv" }), "NetSuite-reporte-2870.csv");
   const query = period ? "?" + new URLSearchParams({ from_day: period.from, to_day: period.to }) : "";
   const response = await fetch(`${api}/v1/companies/${companyId}/credits/sync-2870${query}`, {
-    method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form,
+    method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form, signal,
   });
   const result = await response.json().catch(() => null);
   if (!response.ok || !result) throw new Error(result?.detail || "EVA no pudo guardar el detalle del 2870.");
@@ -65,14 +66,17 @@ function creditSyncToday() {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York", dateStyle: "short" }).format(new Date());
 }
 
-export function MasterSync({ companyId, token, cad, reload }: {
-  companyId: string; token: string; cad: boolean; reload: () => void;
+export function MasterSync({ companyId, token, cad, admin, reload }: {
+  companyId: string; token: string; cad: boolean; admin: boolean; reload: () => void;
 }) {
   const t = usePortalText();
   const dialog = useRef<HTMLDialogElement>(null);
   const running = useRef(false);
+  const activeUpdate = useRef<AbortController | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const nextAuto = useRef(Date.now() + 300_000);
   const [syncing, setSyncing] = useState(false);
+  const [allowed, setAllowed] = useState<Report[]>([]);
   const [selected, setSelected] = useState<Report[]>([]);
   const [creditFrom, setCreditFrom] = useState("2026-11-30");
   const [creditTo, setCreditTo] = useState("");
@@ -82,7 +86,7 @@ export function MasterSync({ companyId, token, cad, reload }: {
   const [clockStatus, setClockStatus] = useState<"loading" | "empty" | "error">("loading");
 
   useEffect(() => {
-    if (!cad) return;
+    if (!cad || (!admin && !allowed.length)) return;
     let active = true;
     void supabase!.rpc("last_eva_netsuite_sync", { target_company: companyId }).then(({ data, error }) => {
       if (!active) return;
@@ -91,7 +95,45 @@ export function MasterSync({ companyId, token, cad, reload }: {
       } else setClockStatus(error ? "error" : "empty");
     });
     return () => { active = false; };
-  }, [cad, companyId]);
+  }, [cad, companyId, admin, allowed.length]);
+
+  async function getAllowed() {
+    const { data, error } = await supabase!.rpc("eva_netsuite_manual_reports", { target_company: companyId });
+    if (error) throw error;
+    return reports.map(({ id }) => id).filter((id) => Array.isArray(data) && data.includes(id));
+  }
+
+  const loadAllowed = useEffectEvent(async () => {
+    try { setAllowed(await getAllowed()); }
+    catch { setAllowed([]); }
+  });
+
+  useEffect(() => {
+    if (!cad || admin) return;
+    void loadAllowed();
+    const refresh = () => void loadAllowed();
+    window.addEventListener("focus", refresh);
+    const timer = window.setInterval(refresh, 60_000);
+    return () => { window.removeEventListener("focus", refresh); window.clearInterval(timer); };
+  }, [cad, admin, companyId]);
+
+  async function showManualSync() {
+    if (!cad) { refreshViews(); return; }
+    if (running.current) { dialog.current?.showModal(); return; }
+    if (!admin) {
+      try {
+        const latest = await getAllowed();
+        setAllowed(latest);
+        setSelected((current) => current.filter((id) => latest.includes(id)));
+        if (!latest.length) return;
+      } catch (error) {
+        setNotice(errorDetail(error, t("No se pudieron verificar tus permisos.", "Could not verify your permissions.")));
+        dialog.current?.showModal();
+        return;
+      }
+    }
+    dialog.current?.showModal();
+  }
 
   function refreshViews() {
     window.dispatchEvent(new CustomEvent("eva-sync-complete", { detail: companyId }));
@@ -103,19 +145,22 @@ export function MasterSync({ companyId, token, cad, reload }: {
   });
 
   useEffect(() => {
-    if (!cad) return;
+    if (!cad || !admin) return;
     const timer = window.setInterval(() => autoSync(), 15_000);
     return () => window.clearInterval(timer);
-  }, [cad, companyId]);
+  }, [cad, admin, companyId]);
 
   async function synchronize(automatic = false) {
-    const requested = automatic ? reports.map(({ id }) => id) : selected;
-    if (!cad || running.current || !requested.length) return;
+    const requested = automatic ? reports.map(({ id }) => id) : selected.filter((id) => admin || allowed.includes(id));
+    if (!cad || (automatic && !admin) || running.current || !requested.length) return;
     const period = automatic ? undefined : { from: creditFrom, to: creditTo || creditSyncToday() };
     if (period && (!period.from || period.from > period.to || period.to > creditSyncToday())) {
       setNotice(t("Indica un rango de fechas válido hasta hoy.", "Enter a valid date range ending no later than today."));
       return;
     }
+    const controller = new AbortController();
+    const signal = controller.signal;
+    activeUpdate.current = controller;
     running.current = true;
     setSyncing(true);
     setNotice("");
@@ -124,7 +169,8 @@ export function MasterSync({ companyId, token, cad, reload }: {
     let lease: string | undefined;
     let succeeded = false;
     try {
-      const { available } = await requestNetSuite<{ available: boolean }>({ type: "eva-has-netsuite-tab" });
+      const { available, verifiedSession } = await requestNetSuite<{ available: boolean; verifiedSession?: boolean }>({ type: "eva-has-netsuite-tab" }, signal);
+      if (!verifiedSession) throw new Error(t("Actualiza la extensión EVA CAD a 1.9.29 para verificar la sesión de NetSuite.", "Update the EVA CAD extension to 1.9.29 to verify the NetSuite session."));
       if (!available && automatic) return;
       if (!available) throw new Error(t("Abre NetSuite en otra pestaña e inicia sesión.", "Open NetSuite in another tab and sign in."));
       const claim = await supabase!.rpc("claim_eva_netsuite_sync", { target_company: companyId, on_entry: !automatic });
@@ -134,16 +180,19 @@ export function MasterSync({ companyId, token, cad, reload }: {
       lease = claim.data as string;
       const to = purchasesEndDate();
 
-      for (const { id } of reports.filter(({ id }) => requested.includes(id))) {
+      const permitted = admin ? requested : await getAllowed();
+      if (!admin) setAllowed(permitted);
+      for (const { id } of reports.filter(({ id }) => requested.includes(id) && permitted.includes(id))) {
+        signal.throwIfAborted();
         let result: Result;
         try {
           if (id === "purchases") {
-            result = { report: id, count: await syncProductSales(companyId, period?.to ?? to, period?.from) };
+            result = { report: id, count: await syncProductSales(companyId, period?.to ?? to, period?.from, signal) };
           } else if (id === "customers") {
-            const stats = await syncCustomerCatalog(companyId, token, period);
+            const stats = await syncCustomerCatalog(companyId, token, period, signal);
             result = { report: id, count: stats.created + stats.updated };
           } else if (id === "products") {
-            const source = await requestNetSuite<{ rows: Record<string, string>[]; complete: boolean }>({ type: "eva-read-cad-products" });
+            const source = await requestNetSuite<{ rows: Record<string, string>[]; complete: boolean }>({ type: "eva-read-cad-products" }, signal);
             if (!source.complete || !source.rows.length) throw new Error("NetSuite no confirmó el catálogo completo.");
             const headers = Object.keys(source.rows[0]);
             const names = ["name", "item", "item name", "item name number", "item number"];
@@ -165,7 +214,7 @@ export function MasterSync({ companyId, token, cad, reload }: {
             if (saved?.error) throw saved.error;
             result = { report: id, count: Number(saved?.data ?? 0) };
           } else {
-            const { count, unverified, reconciliationError } = await syncTransactionArchive(companyId, id, undefined, !automatic && !period, period);
+            const { count, unverified, reconciliationError } = await syncTransactionArchive(companyId, id, undefined, !automatic && !period, period, signal);
             const detail = reconciliationError || (unverified ? t(`Créditos anteriores sin verificar: ${unverified}`, `Older credits not verified: ${unverified}`) : undefined);
             result = { report: id, count, detail };
             if (id === "credit") {
@@ -173,9 +222,10 @@ export function MasterSync({ companyId, token, cad, reload }: {
               const linkNotice = linked.error ? linked.error.message : `CM vinculados: ${Number(linked.data)}.`;
               let detail2870: string;
               try {
-                const imported = await syncCreditDetail(companyId, token, period);
+                const imported = await syncCreditDetail(companyId, token, period, signal);
                 detail2870 = `2870: ${imported.count.toLocaleString()} líneas verificadas, ${imported.inserted.toLocaleString()} nuevas.`;
               } catch (error) {
+                signal.throwIfAborted();
                 detail2870 = `El 2474 se actualizó. El detalle 2870 falló: ${errorDetail(error, fallback)}`;
               }
               result.partial = Boolean(detail || linked.error || detail2870.startsWith("El 2474 se actualizó."));
@@ -184,12 +234,15 @@ export function MasterSync({ companyId, token, cad, reload }: {
           }
           succeeded = true;
         } catch (error) {
+          signal.throwIfAborted();
           result = { report: id, detail: errorDetail(error, fallback) };
         }
         setResults((current) => [...current, result]);
+        if (result.detail?.includes("Sesión de NetSuite no disponible")) break;
       }
+      signal.throwIfAborted();
     } catch (error) {
-      setNotice(errorDetail(error, fallback));
+      setNotice(signal.aborted ? t("Descarga cancelada. Los datos ya guardados se conservan.", "Download cancelled. Previously saved data is kept.") : errorDetail(error, fallback));
     } finally {
       try {
         if (lease) {
@@ -204,18 +257,21 @@ export function MasterSync({ companyId, token, cad, reload }: {
       } catch (error) {
         setNotice(errorDetail(error, fallback));
       } finally {
-        if (lease || !automatic) nextAuto.current = Date.now() + 300_000;
+        nextAuto.current = Date.now() + 300_000;
         running.current = false;
+        activeUpdate.current = null;
+        setCancelling(false);
         setSyncing(false);
         if (lease) refreshViews();
       }
     }
   }
 
+  if (!admin && (!cad || !allowed.length)) return null;
   return <div className="eva-master-sync">
-    <button type="button" className="secondary" disabled={syncing} aria-busy={syncing}
+    <button type="button" className="secondary" aria-busy={syncing}
       aria-haspopup={cad ? "dialog" : undefined}
-      onClick={() => cad ? dialog.current?.showModal() : refreshViews()}>
+      onClick={() => void showManualSync()}>
       <span className={syncing ? styles.spinning : undefined}><Icon name="refresh" /></span>
       <span className="eva-master-sync-label">
         <span>{t("Actualizar datos", "Refresh data")}</span>
@@ -229,15 +285,14 @@ export function MasterSync({ companyId, token, cad, reload }: {
         </small>}
       </span>
     </button>
-    {cad && <dialog ref={dialog} className={styles.panel} aria-labelledby="eva-sync-heading"
-      onCancel={(event) => { if (running.current) event.preventDefault(); }}>
+    {cad && <dialog ref={dialog} className={styles.panel} aria-labelledby="eva-sync-heading" data-keep-draft>
       <div className={styles.header}>
         <span className={styles.headerIcon}><span className={syncing ? styles.spinning : undefined}><Icon name="refresh" /></span></span>
         <strong id="eva-sync-heading">{t("Actualizar datos", "Refresh data")}</strong>
         <button type="button" className={`secondary ${styles.close}`} aria-label={t("Cerrar", "Close")}
-          disabled={syncing} onClick={() => dialog.current?.close()}><Icon name="close" /></button>
+          onClick={() => dialog.current?.close()}><Icon name="close" /></button>
       </div>
-      <details>
+      {admin && <details>
         <summary>{t("Fuentes de NetSuite", "NetSuite sources")}</summary>
         <ul>
           <li><a href={netSuiteReportSources.creditDetails} target="_blank" rel="noreferrer">Detalle de créditos y retornos · 2870</a></li>
@@ -245,7 +300,7 @@ export function MasterSync({ companyId, token, cad, reload }: {
           <li><a href={netSuiteReportSources.customers} target="_blank" rel="noreferrer">Clientes · 2865</a></li>
           <li><a href={netSuiteReportSources.purchases} target="_blank" rel="noreferrer">Compras · 2869</a></li>
         </ul>
-      </details>
+      </details>}
       <form onSubmit={(event) => { event.preventDefault(); void synchronize(); }}>
         <fieldset className={styles.period} disabled={syncing} aria-label={t("Rango de actualización", "Update date range")}>
             <label>{t("Desde", "From")}
@@ -259,7 +314,7 @@ export function MasterSync({ companyId, token, cad, reload }: {
         </fieldset>
         <fieldset className={styles.selection} disabled={syncing}>
           <legend>{t("Reportes de NetSuite", "NetSuite reports")}</legend>
-          {reports.map(({ id, icon, es, en }) => <label key={id} className={styles.option}>
+          {reports.filter(({ id }) => admin || allowed.includes(id)).map(({ id, icon, es, en }) => <label key={id} className={styles.option}>
             <span className={styles.optionIcon}><Icon name={icon} /></span>
             <span className={styles.optionLabel}>{t(es, en)}</span>
             <span className={styles.switch}>
@@ -277,6 +332,10 @@ export function MasterSync({ companyId, token, cad, reload }: {
           </button>
         </fieldset>
       </form>
+      {syncing && <button type="button" className="secondary" disabled={cancelling} onClick={() => {
+        setCancelling(true);
+        activeUpdate.current?.abort();
+      }}>{cancelling ? t("Cancelando…", "Cancelling…") : t("Cancelar descarga", "Cancel download")}</button>}
       {(notice || results.length > 0) && <div className={styles.results} role="status">
         <strong>{t("Resultado de la actualización", "Update results")}</strong>
         {notice && <div className={styles.resultNotice}>{notice}</div>}

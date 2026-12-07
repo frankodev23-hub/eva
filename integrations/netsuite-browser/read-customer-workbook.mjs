@@ -1,12 +1,15 @@
 // Runs inside the authenticated NetSuite tab. The CSRF value stays in that tab.
-export async function readCustomerWorkbook() {
+export async function readCustomerWorkbook(requestId) {
   const origin = "https://5616726.app.netsuite.com";
   const path = "/app/common/search/searchresults";
   if (location.origin !== origin) return { error: "Abre una pestaña de NetSuite CAD." };
   const report = new URL(`${path}.nl?searchid=2865&whence=`, origin);
+  const controller = new AbortController();
+  const downloads = globalThis.evaCustomerDownloads ??= new Map();
+  if (requestId) downloads.set(requestId, controller);
   const read = (url) => fetch(url, {
     credentials: "same-origin", redirect: "error", cache: "no-store",
-    signal: AbortSignal.timeout(25000),
+    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25000)]),
   });
   const validToken = (value) => typeof value === "string" && /^[A-Za-z0-9_+/=-]{16,2048}$/.test(value);
   function tokenFrom(doc) {
@@ -63,5 +66,7 @@ export async function readCustomerWorkbook() {
     return { workbook: btoa(binary) };
   } catch {
     return { error: "No se pudo descargar el Excel del reporte 2865. Verifica la sesión de NetSuite y vuelve a intentar." };
+  } finally {
+    if (requestId) downloads.delete(requestId);
   }
 }

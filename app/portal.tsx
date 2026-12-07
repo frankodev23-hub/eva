@@ -14,6 +14,7 @@ import { CustomerCatalog } from "./customer-catalog";
 import { Billing } from "./billing";
 import { LocationSettings } from "./location-settings";
 import { DriverRouteHistory, DriverWorkspace, DriverAssignments, SellerDeliveries } from "./driver-workspace";
+import { ManualSyncSettings } from "./manual-sync-settings";
 import { MasterSync } from "./master-sync";
 import { TransactionLookup } from "./transaction-lookup";
 import { GlobalSearch } from "./global-search";
@@ -335,14 +336,18 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       canManage={access === "owner" || access === "admin"} onClose={() => setChat(false)} onChange={() => setSyncRevision((value) => value + 1)} />}</>;
   const assigned = mode === "sales" ? current?.sales_rep : current?.customer_location;
   const isAdmin = access === "owner" || access === "admin";
+  const syncControl = <MasterSync key={id} companyId={id} token={session.access_token} admin={isAdmin}
+    cad={company.netsuite_account === "5616726"} reload={() => setSyncRevision((version) => version + 1)} />;
   const master = syncSlot && current?.active && createPortal(<>
-    {isAdmin && <MasterSync key={id} companyId={id} token={session.access_token} cad={company.netsuite_account === "5616726"}
-      reload={() => setSyncRevision((version) => version + 1)} />}
+    {syncControl}
     <NotificationBell company={id} onOpen={() => isAdmin ? setPanel("notifications") : setEmployeePanel("notifications")} />
   </>, syncSlot);
   if (access !== "owner" && access !== "admin") {
     if (access !== "employee" || !current?.active) return <p>Sin acceso activo.</p>;
-    if (mode === "driver") return <DriverWorkspace key={id} companyId={id} account={company.netsuite_account} />;
+    if (mode === "driver") return <>
+      {syncSlot && createPortal(syncControl, syncSlot)}
+      <DriverWorkspace key={id} companyId={id} account={company.netsuite_account} />
+    </>;
     if (!creditRole && (sellerWorkspace || salesManagement)) {
       const personal = sellerWorkspace;
       const showCustomers = personal && employeePanel === "customers";
@@ -364,7 +369,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       </nav>;
       return <>
         {personal && searchSlot ? createPortal(<GlobalSearch key={id} company={company} sellerOnly />, searchSlot) : search}
-        {personal && syncSlot && createPortal(<NotificationBell company={id} onOpen={() => setEmployeePanel("notifications")} />,syncSlot)}
+        {syncSlot && createPortal(<>{syncControl}{personal && <NotificationBell company={id} onOpen={() => setEmployeePanel("notifications")} />}</>, syncSlot)}
         {personal && navigation && createPortal(<div className="eva-seller-mobile-menu">{sellerMenu}</div>, navigation)}
         <div className={personal ? "eva-seller-layout eva-field-workspace" : undefined}>
           {personal && <aside className="eva-seller-sidebar">{sellerMenu}</aside>}
@@ -420,7 +425,8 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       {billingRole && <div hidden={activePanel !== "billing"}>
         <Billing company={company} user={session.user.id} token={session.access_token} territory={current?.customer_location} active={activePanel === "billing"} />
       </div>}
-      {creditRole && <div hidden={activePanel !== "credits"}><CreditWorkspace key={id} companyId={id} token={session.access_token} /></div>}
+      {creditRole && <div hidden={activePanel !== "credits"}><CreditWorkspace key={id} companyId={id} token={session.access_token}
+        userLocation={current?.customer_location} /></div>}
       {collectionRole && <div hidden={activePanel !== "receivables"}><ReceivablesDashboard key={id} revision={syncRevision} companyId={id} scoped /></div>}
       {activePanel === "deliveries" && <DriverWorkspace key={id} companyId={id} account={company.netsuite_account} />}
       {activePanel === "visits" && <SalesDashboard companyId={id} cad={company.netsuite_account === "5616726"} revision={syncRevision} />}
@@ -471,13 +477,18 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     </>}
     {panel === "sellers" && <SalesVisitBoard companyId={id} canEdit showSummary />}
     {panel === "billing" && <Billing company={company} user={session.user.id} token={session.access_token} active />}
-    {panel === "credits" && <CreditWorkspace key={id} companyId={id} token={session.access_token} />}
+    {panel === "credits" && <CreditWorkspace key={id} companyId={id} token={session.access_token}
+        userLocation={current?.customer_location} />}
     {panel === "notifications" && <Notifications company={id} />}
     {panel === "sales" && <SalesDashboard key={id} revision={syncRevision} companyId={id} cad={company.netsuite_account === "5616726"} />}
     {panel === "dashboard" && <BusinessDashboard key={syncRevision} company={company.id} onNavigate={setPanel} />}
     {panel === "customers" && <CustomerCatalog key={id} catalogRevision={syncRevision} company={company} token={session.access_token} user={session.user.id} mode="business" />}
     {panel === "config" && <>
       {company.netsuite_account === "5616726" && <>
+        <ManualSyncSettings companyId={id} roles={[
+          ...Object.entries(operationalLabels).map(([id, label]) => ({ id, label })),
+          ...roles.filter((role) => role.access_level === "employee").map(({ id, name }) => ({ id, label: `${displayRoleName(name)} (rol)` })),
+        ]} />
         <TransactionLookup key={`${id}:invoice`} companyId={id} kind="invoice" />
         <TransactionLookup key={`${id}:credit`} companyId={id} kind="credit" />
         <TransactionLookup key={`${id}:other`} companyId={id} kind="other" />

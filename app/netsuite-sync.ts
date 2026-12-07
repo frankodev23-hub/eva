@@ -64,8 +64,8 @@ export async function syncReceivables(companyId: string, scoped: boolean): Promi
   return saved.data as Snapshot;
 }
 
-export async function syncCustomerCatalog(companyId: string, token: string, window?: { from: string; to: string }) {
-  const { workbook } = await requestNetSuite<{ workbook?: string }>({ type: "eva-read-cad-customers" });
+export async function syncCustomerCatalog(companyId: string, token: string, window?: { from: string; to: string }, signal?: AbortSignal) {
+  const { workbook } = await requestNetSuite<{ workbook?: string }>({ type: "eva-read-cad-customers" }, signal);
   if (!workbook) throw new Error("NetSuite no devolvió el Excel del reporte 2865.");
   const bytes = Uint8Array.from(atob(workbook), (character) => character.charCodeAt(0));
   const body = new FormData();
@@ -75,7 +75,7 @@ export async function syncCustomerCatalog(companyId: string, token: string, wind
   const query = new URLSearchParams({ preview: "false" });
   if (window) { query.set("modified_from", window.from); query.set("modified_to", window.to); }
   const response = await fetch(`${api}/v1/companies/${companyId}/customers/import?${query}`, {
-    method: "POST", headers: { Authorization: `Bearer ${token}` }, body,
+    method: "POST", headers: { Authorization: `Bearer ${token}` }, body, signal,
   });
   const result = await response.json();
   if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "No se pudo importar el Excel de NetSuite.");
