@@ -11,7 +11,7 @@ export function DashboardPeriod({ value, onChange, disabled }: {
     <label>{t("Año", "Year")}<select value={year} disabled={disabled} onChange={(event) => {
       const selected = event.target.value;
       onChange(`${selected}-${selected === currentYear && month > currentMonth ? currentMonth : month}`);
-    }}>{Array.from({ length: Number(currentYear) - 1899 }, (_, index) => Number(currentYear) - index)
+    }}>{Array.from({ length: Number(currentYear) - 2019 }, (_, index) => Number(currentYear) - index)
       .map((item) => <option key={item}>{item}</option>)}</select></label>
     <label>{t("Mes", "Month")}<select value={month} disabled={disabled} onChange={(event) => onChange(`${year}-${event.target.value}`)}>
       {Array.from({ length: year === currentYear ? Number(currentMonth) : 12 }, (_, index) =>

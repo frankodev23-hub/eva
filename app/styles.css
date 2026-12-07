@@ -260,3 +260,72 @@ button.icon-button { min-width: 36px; padding-inline: .55rem; }
   .billing-result-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .billing-result-filters > span { grid-column: 1 / -1; }
 }
+
+
+/* EVA analytics v6: sortable tables, report charts and responsive dashboard layouts */
+.eva-sort-button { display: inline-flex; align-items: center; gap: .2rem; min-height: 32px; padding: .15rem .25rem; border: 0; border-radius: .3rem; color: inherit; background: transparent; font: inherit; font-weight: 750; text-align: left; white-space: nowrap; }
+.eva-sort-button:hover, .eva-sort-button:focus-visible { background: #dce4f5; color: #2e287e; }
+.eva-report-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; align-items: start; }
+.eva-report-card { min-width: 0; margin: 0; }
+.eva-report-card h3 { margin: 1rem 0 .5rem; font-size: 1rem; }
+.eva-report-chart { min-width: 0; margin: .6rem 0 1rem; padding: .7rem; border: 1px solid var(--border); border-radius: .65rem; background: #fbfcff; }
+.eva-report-chart h3 { margin: 0 0 .65rem; font-size: .92rem; }
+.eva-report-chart ol { display: grid; gap: .55rem; margin: 0; padding: 0; list-style: none; }
+.eva-report-chart li { display: grid; grid-template-columns: minmax(5rem, 1fr) minmax(4rem, 1.8fr) minmax(5rem, auto); align-items: center; gap: .5rem; min-width: 0; font-size: .78rem; }
+.eva-report-chart-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eva-report-chart-track { display: block; height: .62rem; overflow: hidden; border-radius: 1rem; background: #e9edf6; }
+.eva-report-chart-track > span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #6a5bd0, #4b8bc9); }
+.eva-report-chart li strong { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.eva-dashboard .row > label { min-width: min(100%, 11rem); }
+.eva-dashboard .card, .eva-dashboard .table-scroll { min-width: 0; }
+.eva-dashboard .table-scroll { overscroll-behavior-x: contain; }
+.eva-dashboard table { min-width: 36rem; }
+.eva-dashboard .eva-mobile-records { min-width: 0; }
+.eva-dashboard-chart .eva-chart-row { display: grid; grid-template-columns: minmax(5rem, 7rem) minmax(4rem, 1fr) minmax(5rem, auto); align-items: center; gap: .55rem; padding: .35rem 0; font-size: .82rem; }
+.eva-dashboard-chart .eva-chart-row progress { width: 100%; min-width: 0; height: .8rem; accent-color: #6254c7; }
+.eva-dashboard-chart .eva-chart-row strong { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .eva-report-grid { grid-template-columns: minmax(0, 1fr); }
+  .eva-dashboard { width: 100%; min-width: 0; }
+  .eva-dashboard-heading { display: flex; align-items: start; flex-wrap: wrap; gap: .5rem; }
+  .eva-dashboard .row { align-items: stretch; }
+  .eva-dashboard .row > label { flex: 1 1 100%; min-width: 0; }
+  .eva-dashboard .row > label input, .eva-dashboard .row > label select { width: 100%; min-width: 0; }
+  .eva-dashboard .table-scroll { max-height: none; }
+  .eva-dashboard .eva-mobile-records { display: block; width: 100%; }
+  .eva-dashboard .eva-mobile-records thead { display: none; }
+  .eva-dashboard .eva-mobile-records tbody { display: grid; gap: .6rem; padding: .55rem; }
+  .eva-dashboard .eva-mobile-records tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem .65rem; padding: .7rem; border: 1px solid var(--border); border-radius: .65rem; background: white; }
+  .eva-dashboard .eva-mobile-records td { display: grid; grid-template-columns: minmax(4.8rem, .75fr) minmax(0, 1.25fr); gap: .35rem; min-width: 0; padding: .25rem 0; border: 0; overflow-wrap: anywhere; }
+  .eva-dashboard .eva-mobile-records td::before { content: attr(data-label); color: var(--muted); font-size: .72rem; font-weight: 700; }
+  .eva-dashboard .eva-mobile-records td:last-child { min-width: 0; }
+  .eva-dashboard .eva-mobile-records td[data-label="Cliente"] { grid-column: 1 / -1; }
+  .eva-dashboard .eva-mobile-records td[data-label="Importe"] { font-weight: 750; }
+  .eva-dashboard-chart .eva-chart-row { grid-template-columns: minmax(4.5rem, 5.5rem) minmax(2.5rem, 1fr); gap: .3rem .5rem; }
+  .eva-dashboard-chart .eva-chart-row strong { grid-column: 2; text-align: left; font-size: .78rem; }
+  .eva-report-chart li { grid-template-columns: minmax(4.5rem, .9fr) minmax(3rem, 1.2fr) minmax(4.5rem, auto); gap: .35rem; font-size: .72rem; }
+  .eva-sort-button { white-space: normal; }
+  .customer-dashboard { grid-template-columns: minmax(0, 1fr); }
+  .customer-dashboard-main, .customer-dashboard-sidebar { min-width: 0; }
+  .table-scroll table.eva-mobile-records { min-width: 0; }
+}
+@media (max-width: 420px) {
+  .eva-dashboard .eva-mobile-records tr { grid-template-columns: minmax(0, 1fr); }
+  .eva-dashboard .eva-mobile-records td[data-label="Cliente"] { grid-column: auto; }
+  .eva-report-chart li { grid-template-columns: minmax(4rem, .8fr) minmax(2rem, 1fr); }
+  .eva-report-chart li strong { grid-column: 2; text-align: left; }
+}
+
+@media (max-width: 760px) {
+  .customer-dashboard .table-scroll { max-width: 100%; overflow-x: auto; }
+  .customer-dashboard .table-scroll table.eva-mobile-records { display: block; width: 100%; min-width: 0; }
+  .customer-dashboard .table-scroll table.eva-mobile-records thead { display: none; }
+  .customer-dashboard .table-scroll table.eva-mobile-records tbody { display: grid; gap: .55rem; padding: .5rem; }
+  .customer-dashboard .table-scroll table.eva-mobile-records tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .3rem .6rem; padding: .65rem; border: 1px solid var(--border); border-radius: .65rem; background: white; }
+  .customer-dashboard .table-scroll table.eva-mobile-records td { display: grid; grid-template-columns: minmax(4.4rem, .8fr) minmax(0, 1.2fr); gap: .25rem; min-width: 0; padding: .2rem 0; border: 0; overflow-wrap: anywhere; }
+  .customer-dashboard .table-scroll table.eva-mobile-records td::before { content: attr(data-label); color: var(--muted); font-size: .72rem; font-weight: 700; }
+  .customer-dashboard .table-scroll table.eva-mobile-records td:last-child { min-width: 0; }
+}
+@media (max-width: 420px) {
+  .customer-dashboard .table-scroll table.eva-mobile-records tr { grid-template-columns: minmax(0, 1fr); }
+}
