@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { supabase } from "./client";
 import { productBarcodePattern, type CreditProduct } from "./credit-product-csv";
 import { Icon } from "./eva-icon";
@@ -10,7 +11,7 @@ const fields = "code,upc_code,display_name,sale_unit,base_price,product_type,las
 
 export function MobileCreditProduct({ companyId, classificationReady, initial, onSelect, onClose, onSave, children }: {
   companyId: string; classificationReady: boolean; initial?: CreditProduct; onSelect: (product: CreditProduct | undefined) => void;
-  onClose: () => void; onSave: () => void; children: ReactNode;
+  onClose: () => void; onSave: (advance: boolean) => void; children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const video = useRef<HTMLVideoElement>(null);
@@ -27,7 +28,7 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
   const [status, setStatus] = useState("");
   const [notFound, setNotFound] = useState(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     dialog.current?.showModal();
     return () => {
       lookupId.current++;
@@ -122,12 +123,18 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
 
   useLayoutEffect(() => {
     if (!product) return;
-    dialog.current?.querySelector<HTMLInputElement>("[data-credit-quantity]")?.focus();
+    const quantity = dialog.current?.querySelector<HTMLInputElement>("[data-credit-quantity]");
+    quantity?.focus();
+    quantity?.select();
   }, [product]);
 
   function select(item: CreditProduct) {
     setNotFound(false);
-    setProduct(item); onSelect(item); setResults([]); setTerm(item.code ?? ""); setMode("code");
+    flushSync(() => {
+      setProduct(item); onSelect(item); setResults([]); setTerm(item.code ?? ""); setMode("code");
+    });
+    dialog.current?.querySelector<HTMLInputElement>("[data-credit-quantity]")?.focus();
+    try { (navigator as Navigator & { virtualKeyboard?: { show(): void } }).virtualKeyboard?.show(); } catch { /* Focus remains on quantity. */ }
   }
 
 
@@ -295,9 +302,15 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
     {product && <div className={`${styles.productSummary} ${styles.productFound}`} role="status"><strong>{product.display_name || product.code}</strong>
       <small>{[product.code, product.upc_code, product.sale_unit, product.base_price == null ? "" : `$${product.base_price}`].filter(Boolean).join(" · ")}</small>
     </div>}
-    <form onSubmit={(event) => { event.preventDefault(); if (product) onSave(); }}>
+    <form onSubmit={(event) => { event.preventDefault(); if (product && classificationReady) onSave(false); }}>
       {product && !classificationReady && <p role="status">La clasificación del catálogo aún no está disponible.</p>}
-      <fieldset disabled={!product}>{children}<button type="submit" disabled={!classificationReady}><Icon name="done" /> Guardar producto</button></fieldset>
+      <fieldset disabled={!product} onKeyDown={(event) => {
+        if (event.key !== "Enter" || event.nativeEvent.isComposing || event.repeat || !classificationReady ||
+            !(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) return;
+        event.preventDefault();
+        const form = event.currentTarget.form;
+        if (form?.reportValidity()) onSave(true);
+      }}>{children}<button type="submit" disabled={!classificationReady}><Icon name="done" /> Guardar producto</button></fieldset>
     </form>
   </dialog>;
 }

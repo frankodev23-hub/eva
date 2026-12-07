@@ -1,8 +1,9 @@
 // Runs in the page's own world. Never invokes Save or posts the memo.
-export async function prefillCreditMemo(draft) {
+export async function prefillCreditMemo(draft, recordId = null) {
   const url = new URL(location.href);
-  if (url.pathname !== "/app/accounting/transactions/custcred.nl" || url.searchParams.has("id")) {
-    return { error: "NetSuite no abrió un formulario nuevo." };
+  if (url.pathname !== "/app/accounting/transactions/custcred.nl" ||
+      (recordId ? url.searchParams.get("id") !== recordId || url.searchParams.get("e") !== "T" : url.searchParams.has("id"))) {
+    return { error: "NetSuite no abrió el formulario solicitado." };
   }
   if (typeof window.require !== "function") return { error: "La API de edición de NetSuite no está disponible en este formulario." };
   const currentRecord = await new Promise((resolve) => {
@@ -10,12 +11,17 @@ export async function prefillCreditMemo(draft) {
     window.require(["N/currentRecord"], (module) => { clearTimeout(timeout); resolve(module); });
   });
   const record = currentRecord?.get();
-  if (!record || record.id || record.getLineCount({ sublistId: "item" }) !== 0) {
-    return { error: "El formulario no está vacío. Abre una nota de crédito nueva." };
+  if (!record || (recordId ? String(record.id) !== recordId : record.id || record.getLineCount({ sublistId: "item" }) !== 0)) {
+    return { error: "El formulario de la nota de crédito no coincide con la solicitud." };
+  }
+  if (recordId && String(record.getValue({ fieldId: "tranid" })).trim().toUpperCase() !== draft.documentNumber) {
+    return { error: "El número del crédito abierto no coincide con el crédito de EVA." };
   }
   let inserted = 0;
   try {
-    record.setValue({ fieldId: "entity", value: Number(draft.customerId), forceSyncSourcing: true });
+    if (String(record.getValue({ fieldId: "entity" })) !== draft.customerId) {
+      record.setValue({ fieldId: "entity", value: Number(draft.customerId), forceSyncSourcing: true });
+    }
     const normalize = (value) => String(value ?? "").trim().replace(/\s*:\s*/g, ":").toLowerCase();
     if (normalize(record.getText({ fieldId: "location" })) !== normalize(draft.location)) {
       record.setText({ fieldId: "location", text: draft.location, forceSyncSourcing: true });
@@ -35,6 +41,11 @@ export async function prefillCreditMemo(draft) {
     record.setValue({ fieldId: "otherrefnum", value: draft.po });
     if (String(record.getValue({ fieldId: "otherrefnum" })) !== draft.po) {
       return { error: "NetSuite no conservó PO #. Revisa el encabezado." };
+    }
+    if (recordId) {
+      for (let line = record.getLineCount({ sublistId: "item" }) - 1; line >= 0; line--) {
+        record.removeLine({ sublistId: "item", line });
+      }
     }
     for (const line of draft.lines) {
       record.selectNewLine({ sublistId: "item" });

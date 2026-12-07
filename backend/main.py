@@ -318,16 +318,21 @@ async def sync_general_credit_report(
 
 @app.get("/v1/companies/{company_id}/credits/monthly-export")
 async def export_credit_month(company_id: UUID, request: Request, month: str, report: Literal["ph","midway"],
-                              credentials: HTTPAuthorizationCredentials = Security(bearer)):
+                              credentials: HTTPAuthorizationCredentials = Security(bearer),
+                              location: str | None = Query(None, max_length=250),
+                              ph_movement: Literal["all", "credit", "return"] = "all"):
     try:
         first = date.fromisoformat(month + "-01").isoformat()
     except ValueError as error:
         raise HTTPException(422, "Selecciona un mes válido.") from error
-    payload = await rpc(request, "credit_month_report", {"target_company": str(company_id), "target_month": first},
+    payload = await rpc(request, "credit_month_report", {
+        "target_company": str(company_id), "target_month": first, "target_location": location,
+    },
                         credentials.credentials)
-    workbook = await run_in_threadpool(build_credit_workbook, payload["rows"], report)
+    workbook = await run_in_threadpool(build_credit_workbook, payload["rows"], report, ph_movement)
+    suffix = {"credit": "-creditos", "return": "-retornos"}.get(ph_movement, "") if report == "ph" else ""
     return Response(workbook, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    headers={"Content-Disposition": f'attachment; filename="{report}-{first[:7]}.xlsx"'})
+                    headers={"Content-Disposition": f'attachment; filename="{report}{suffix}-{first[:7]}.xlsx"'})
 
 
 async def rpc(request: Request, command: str, data: dict, token: str, *, timeout: float = 15):

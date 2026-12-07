@@ -18,6 +18,7 @@ test("precarga un crédito nuevo, confirma el importe y nunca guarda el document
     getCurrentSublistText: ({ fieldId }) => line[fieldId],
     getCurrentSublistValue: ({ fieldId }) => fieldId === "amount" ? line.quantity * line.rate : line[fieldId],
     commitLine: () => committed.push(line),
+    removeLine: ({ line }) => committed.splice(line, 1),
     save: () => assert.fail("Save debe ser manual"),
   };
   globalThis.window = { require: (_modules, receive) => receive({ get: () => record }) };
@@ -33,6 +34,20 @@ test("precarga un crédito nuevo, confirma el importe y nunca guarda el document
     draft.lines[0].expectedAmount = "5.36";
     assert.match((await prefillCreditMemo(draft)).error, /0 de 1/);
     assert.equal(committed.length, 0);
+
+    globalThis.location.href = "https://5616726.app.netsuite.com/app/accounting/transactions/custcred.nl?id=802&e=T";
+    record.id = 802;
+    header.tranid = "CM902";
+    committed.push({ description: "Línea original" });
+    draft.documentNumber = "CM903";
+    assert.match((await prefillCreditMemo(draft, "802")).error, /no coincide/);
+    assert.deepEqual(committed, [{ description: "Línea original" }]);
+
+    draft.documentNumber = "CM902";
+    draft.lines[0].expectedAmount = "5.37";
+    assert.deepEqual(await prefillCreditMemo(draft, "802"), { inserted: 1 });
+    assert.equal(committed.length, 1);
+    assert.equal(committed[0].description, "Prueba ficticia");
   } finally {
     delete globalThis.window;
     delete globalThis.location;

@@ -31,8 +31,8 @@ async function withArchiveRun(company: string, history: boolean, stage: (run: Ru
   }
 }
 
-async function stageRange(company: string, run: Run, from: string, to: string, records: Transaction[]) {
-  for (const kind of kinds) {
+async function stageRange(company: string, run: Run, from: string, to: string, records: Transaction[], selection?: SyncKind) {
+  for (const kind of selection ? [selection] : kinds) {
     const result = await supabase!.rpc("stage_eva_transaction_archive", {
       target_company: company, target_run: run.id, document_kind: kind,
       first_day: from, last_day: to, records: records.filter((record) => record.kind === kind),
@@ -76,17 +76,18 @@ export function importTransactionArchive(company: string, records: Transaction[]
   });
 }
 
-function syncTransactionWindow(company: string, kind?: SyncKind, reference?: string, period?: SyncPeriod) {
+function syncTransactionWindow(company: string, kind?: SyncKind, reference?: string, period?: SyncPeriod, signal?: AbortSignal) {
   return withArchiveRun(company, false, async (run) => {
     async function fetchRange(from: string, to: string): Promise<void> {
       let records: Record<string, string>[];
       try {
         const report = await requestNetSuite<{ rows?: Record<string, string>[]; complete?: boolean }>({
           type: "eva-read-general-transactions-2474", from, to, kind, reference,
-        });
+        }, signal);
         if (!report.complete || !report.rows) throw new Error("NetSuite no verificó el reporte 2474 completo.");
         records = report.rows;
       } catch (error) {
+        signal?.throwIfAborted();
         const detail = error instanceof Error ? error.message : String(error);
         if (reference || from >= to || !/páginas?|contador TOTAL|cambió el total/i.test(detail)) throw new Error(`${from} → ${to}: ${detail}`);
         const middle = Date.parse(from) + Math.floor((Date.parse(to) - Date.parse(from)) / day / 2) * day;
@@ -104,9 +105,10 @@ function syncTransactionWindow(company: string, kind?: SyncKind, reference?: str
       if (reference && (documents.length !== 1 || documents[0].balance === null || (kind === "credit" && !documents[0].status))) {
         throw new Error(`NetSuite no confirmó el saldo de ${reference}.`);
       }
-      await stageRange(company, run, from, to, documents);
+      await stageRange(company, run, from, to, documents, kind);
     }
     await fetchRange(run.from, run.to);
+    signal?.throwIfAborted();
   }, kind ? { kind, reference, period } : undefined);
 }
 
@@ -114,8 +116,8 @@ export function syncRecentTransactionArchive(company: string) {
   return syncTransactionWindow(company);
 }
 
-export async function syncTransactionArchive(company: string, kind: SyncKind, reference?: string, verifyOlder = true, period?: SyncPeriod) {
-  const result = await syncTransactionWindow(company, kind, reference, period);
+export async function syncTransactionArchive(company: string, kind: SyncKind, reference?: string, verifyOlder = true, period?: SyncPeriod, signal?: AbortSignal) {
+  const result = await syncTransactionWindow(company, kind, reference, period, signal);
   let count = result.count;
   let unverified = 0;
   if (kind === "credit" && !reference && verifyOlder) {
@@ -123,8 +125,9 @@ export async function syncTransactionArchive(company: string, kind: SyncKind, re
     if (error) return { ...result, count, unverified, reconciliationError: error.message };
     for (const { number } of (data ?? []) as { number: string }[]) {
       try {
-        count += (await syncTransactionWindow(company, kind, number)).count;
+        count += (await syncTransactionWindow(company, kind, number, undefined, signal)).count;
       } catch {
+        signal?.throwIfAborted();
         unverified++;
       }
     }

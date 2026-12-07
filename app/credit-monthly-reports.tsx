@@ -6,9 +6,10 @@ import { Icon } from "./eva-icon";
 import styles from "./credit-workspace.module.css";
 
 type Cell = string | number | null;
+type PhMovement = "all" | "credit" | "return";
 type Category = "PH" | "GNA" | "Mix";
 export type MonthlyReportLine = { key: string; category: Category; cells: Cell[] };
-type MonthlyReport = { credits: number; rows: MonthlyReportLine[] };
+type MonthlyReport = { credits: number; locations: string[]; rows: MonthlyReportLine[] };
 const headings: Record<Category,string[]> = {
   PH: ["Sales Rep","Date","Document Number","Customer","Location: Name","Item: Name","Quantity","Description","Expired Date","Unit Price","Total"],
   GNA: ["UPC Code","Product Description","Ordered Cases","Delivered Cases","Lote","Exp Date","Billed Price","Total Claim"],
@@ -23,26 +24,35 @@ const expiryColumn = { PH: 8, GNA: 5, Mix: 5 };
 const midway = (category: Category) => category === "GNA" || category === "Mix";
 const todayMonth = () => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: "America/New_York" }).format(new Date()).slice(0,7);
 
-export function CreditMonthlyReports({ companyId, token, dashboard }: { companyId: string; token: string; dashboard: boolean }) {
+function locationKey(value: string) {
+  return (value.split(":").at(-1) ?? "").trim().toLowerCase().replace(/\s*-\s*/g, "-").replace(/\s+/g, " ");
+}
+
+export function CreditMonthlyReports({ companyId, token, dashboard, userLocation }: {
+  companyId: string; token: string; dashboard: boolean; userLocation?: string | null;
+}) {
+  const [selectedLocation, setSelectedLocation] = useState<string>();
+  const location = selectedLocation ?? userLocation?.trim() ?? "";
   const [month,setMonth] = useState(todayMonth);
+  const [phMovement, setPhMovement] = useState<PhMovement>("all");
   const [category,setCategory] = useState<Category>("PH");
-  const [current,setCurrent] = useState<{ month: string; data: MonthlyReport }>();
+  const [current,setCurrent] = useState<{ month: string; location: string; data: MonthlyReport }>();
   const [editing,setEditing] = useState<MonthlyReportLine>();
   const [revision,setRevision] = useState(0);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
-  const data = current?.month === month ? current.data : undefined;
+  const data = current?.month === month && current.location === location ? current.data : undefined;
   const targetMonth = month + "-01";
   useEffect(() => {
     const ctrl = new AbortController();
-    void supabase!.rpc("credit_month_report",{target_company:companyId,target_month:targetMonth}).abortSignal(ctrl.signal)
+    void supabase!.rpc("credit_month_report",{target_company:companyId,target_month:targetMonth,target_location:location || null}).abortSignal(ctrl.signal)
       .then(({data,error}) => {
         if (ctrl.signal.aborted) return;
         if (error) setError(error.message);
-        else setCurrent({month,data});
+        else setCurrent({month,location,data});
       });
     return () => ctrl.abort();
-  },[companyId,month,targetMonth,revision]);
+  },[companyId,month,targetMonth,location,revision]);
 
   useEffect(() => {
     function refresh(event: Event) {
@@ -70,18 +80,34 @@ export function CreditMonthlyReports({ companyId, token, dashboard }: { companyI
   async function download(report: "ph" | "midway") {
     setBusy(true); setError("");
     try {
-      const response = await fetch(`${api}/v1/companies/${companyId}/credits/monthly-export?month=${month}&report=${report}`, {
+      const params = new URLSearchParams({ month, report });
+      if (location) params.set("location", location);
+      if (report === "ph" && phMovement !== "all") params.set("ph_movement", phMovement);
+      const response = await fetch(`${api}/v1/companies/${companyId}/credits/monthly-export?${params}`, {
         headers:{Authorization:`Bearer ${token}`},
       });
       if (!response.ok) { const body = await response.json().catch(() => null); throw new Error(body?.detail || "No se pudo exportar Excel."); }
       const url = URL.createObjectURL(await response.blob());
-      const link = document.createElement("a"); link.href=url; link.download=`${report.toUpperCase()}-${month}.xlsx`; link.click();
+      const link = document.createElement("a"); link.href=url; const suffix = report === "ph" && phMovement !== "all"
+        ? phMovement === "credit" ? "-creditos" : "-retornos" : "";
+      link.download=`${report.toUpperCase()}${suffix}-${month}.xlsx`; link.click();
       window.setTimeout(() => URL.revokeObjectURL(url),1000);
     } catch (reason) { setError(message(reason)); }
     finally { setBusy(false); }
   }
 
-  const rows = data?.rows.filter((row) => row.category === category) ?? [];
+  const choices = new Map<string, string>();
+  for (const value of [location, userLocation, ...(current?.month === month ? current.data.locations : [])]) {
+    if (value?.trim() && !choices.has(locationKey(value))) choices.set(locationKey(value), value);
+  }
+  const locationOptions = [...choices.values()].sort((a, b) => a.localeCompare(b, "es", { numeric: true }));
+  const rows = data?.rows.filter((row) => {
+    if (row.category !== category) return false;
+    if (category !== "PH" || phMovement === "all") return true;
+    const item = String(row.cells[5] ?? "").replace(/\s+/g, " ").toLowerCase();
+    const credit = item.includes("inventory damage") || item.includes("inventory expired");
+    return credit === (phMovement === "credit");
+  }) ?? [];
   function changeMonth(value: string) {
     setMonth(value); setError(""); setEditing(undefined);
   }
@@ -103,6 +129,12 @@ export function CreditMonthlyReports({ companyId, token, dashboard }: { companyI
         <strong>{month.slice(0, 4)}</strong>
         <button type="button" className="secondary" disabled={busy || Number(month.slice(0, 4)) >= 9999} aria-label="Año siguiente" onClick={() => moveYear(1)}><Icon name="right" /></button>
       </div>
+      <label>Locación<select value={location} disabled={busy} onChange={(event) => {
+        setSelectedLocation(event.target.value); setError(""); setEditing(undefined);
+      }}>
+        <option value="">Todas las locaciones</option>
+        {locationOptions.map((value) => <option key={value} value={value}>{value}</option>)}
+      </select></label>
       {!dashboard && <>
         <label>Reporte<select value={category} disabled={busy} onChange={(event) => {
           setCategory(event.target.value as Category); setEditing(undefined);
@@ -115,6 +147,13 @@ export function CreditMonthlyReports({ companyId, token, dashboard }: { companyI
             <option value="Mix">Mix</option>
           </optgroup>
         </select></label>
+        {category === "PH" && <label>Tipo<select value={phMovement} disabled={busy} onChange={(event) => {
+          setPhMovement(event.target.value as PhMovement); setEditing(undefined);
+        }}>
+          <option value="all">Todos</option>
+          <option value="credit">Crédito</option>
+          <option value="return">Retorno</option>
+        </select></label>}
         <button type="button" className="secondary" disabled={!data || busy} onClick={() => void download(midway(category) ? "midway" : "ph")}>
           <Icon name="download" /> Exportar Excel {midway(category) ? "Midway" : "PH"}
         </button>
@@ -145,7 +184,7 @@ export function CreditMonthlyReports({ companyId, token, dashboard }: { companyI
           <td><button type="button" className="secondary" aria-label="Editar vencimiento o lote"
             onClick={() => { setError(""); setEditing(row); }}><Icon name="edit" /></button></td>
         </tr>)}</tbody>
-      </table></div> : <p>Sin registros de este tipo para el mes seleccionado.</p>}
+      </table></div> : <p>Sin registros para el mes y la locación seleccionados.</p>}
     </>}
   </section>;
 }

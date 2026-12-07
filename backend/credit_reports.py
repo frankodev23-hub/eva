@@ -6,6 +6,8 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from .general_credit_excel import COLUMNS
+
 HEADERS = {
     "PH": ("Sales Rep", "Date", "Document Number", "Customer", "Location: Name",
            "Item: Name", "Quantity", "Description", "Expired Date", "Unit Price", "Total"),
@@ -15,7 +17,16 @@ HEADERS = {
 HEADERS["Mix"] = HEADERS["GNA"]
 
 
-def build_credit_workbook(rows: list[dict], report: str) -> bytes:
+def _is_ph_credit(row: dict) -> bool:
+    cells = row["cells"]
+    item = " ".join(str(cells[5] or "").lower().split()) if len(cells) > 5 else ""
+    return "inventory damage" in item or "inventory expired" in item
+
+
+def build_credit_workbook(rows: list[dict], report: str, ph_movement: str = "all") -> bytes:
+    if report == "ph" and ph_movement != "all":
+        rows = [row for row in rows if row["category"] == "PH"
+                and _is_ph_credit(row) == (ph_movement == "credit")]
     workbook = Workbook()
     workbook.remove(workbook.active)
     for category in (("PH",) if report == "ph" else ("Mix", "GNA")):
@@ -57,6 +68,28 @@ def build_credit_workbook(rows: list[dict], report: str) -> bytes:
         for index, label in enumerate(headers, 1):
             sheet.column_dimensions[get_column_letter(index)].width = 42 if label in (
                 "Customer", "Description", "Product Description", "Item Name", "Sales Rep") else max(15, len(label) + 3)
+    groups = {"PH"} if report == "ph" else {"Mix", "GNA"}
+    source_rows = [row for row in rows if row["category"] in groups and row.get("netsuite")]
+    if source_rows:
+        detail = workbook.create_sheet("Detalle NetSuite")
+        detail.append(["Categoría", *[label.title() for label in COLUMNS], "Vencimiento EVA", "Lote EVA"])
+        for row_number, row in enumerate(source_rows, 2):
+            values = row["cells"]
+            expiry, lot = (values[8], None) if row["category"] == "PH" else (values[5], values[4])
+            source = [row["category"], *[row["netsuite"].get(key) for key in COLUMNS.values()], expiry, lot]
+            for index, value in enumerate(source, 1):
+                cell = detail.cell(row_number, index)
+                if isinstance(value, str):
+                    cell.value = ILLEGAL_CHARACTERS_RE.sub("", value)[:32767]
+                    cell.data_type = "s"
+                else:
+                    cell.value = value
+        for cell in detail[1]:
+            cell.fill = PatternFill("solid", fgColor="164B50")
+            cell.font = Font(color="FFFFFF", bold=True)
+            detail.column_dimensions[cell.column_letter].width = max(17, len(cell.value) + 2)
+        detail.freeze_panes = "A2"
+        detail.auto_filter.ref = detail.dimensions
     output = BytesIO()
     workbook.save(output)
     return output.getvalue()
