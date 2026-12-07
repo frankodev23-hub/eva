@@ -45,7 +45,8 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
   const [options, setOptions] = useState<FilterOptions>();
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
-  const [overdueDays, setOverdueDays] = useState(0);
+  const [customerTableSort, setCustomerTableSort] = useState<{ key: "name" | "route" | "location" | "phone" | "terms" | "overdue" | "salesrep"; direction: "asc" | "desc" }>({ key: "overdue", direction: "desc" });
+  const [overdueDays, setOverdueDays] = useState(1);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [history, setHistory] = useState<History[]>([]);
   const [detail, setDetail] = useState<Customer>();
@@ -126,6 +127,16 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
     return () => controller.abort();
   }, [id, shared, view, catalogRevision]);
 
+  const sortedCustomers = [...customers.slice(0, PAGE_SIZE)].sort((a, b) => {
+    const { key, direction } = customerTableSort;
+    const av = key === "name" ? customerName(a) : key === "route" ? fieldValue(a, "CAD Territory") : key === "location" ? fieldValue(a, "Customer Location") : key === "salesrep" ? fieldValue(a, "Sales Rep") : key === "phone" ? fieldValue(a, "Phone") : key === "terms" ? fieldValue(a, "Terms") : Number(a.overdue_cents || 0);
+    const bv = key === "name" ? customerName(b) : key === "route" ? fieldValue(b, "CAD Territory") : key === "location" ? fieldValue(b, "Customer Location") : key === "salesrep" ? fieldValue(b, "Sales Rep") : key === "phone" ? fieldValue(b, "Phone") : key === "terms" ? fieldValue(b, "Terms") : Number(b.overdue_cents || 0);
+    const compare = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv), "es", { numeric: true, sensitivity: "base" });
+    return direction === "asc" ? compare : -compare;
+  });
+  const toggleCustomerSort = (key: typeof customerTableSort.key) => setCustomerTableSort((current) => ({ key, direction: current.key === key && current.direction === "asc" ? "desc" : "asc" }));
+  const customerSortHeader = (label: string, key: typeof customerTableSort.key) => <th scope="col" aria-sort={customerTableSort.key === key ? customerTableSort.direction === "asc" ? "ascending" : "descending" : "none"}><button type="button" className="eva-sort-button" onClick={() => toggleCustomerSort(key)}>{label}<span aria-hidden="true">{customerTableSort.key === key ? customerTableSort.direction === "asc" ? " ↑" : " ↓" : " ↕"}</span></button></th>;
+
   async function run(operation: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -197,26 +208,26 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
         setOverdueDays(Number(event.target.value)); setPage(0);
       }}>{[[0,"Todos los clientes"],[1,"Con saldo vencido"],[8,"Más de 7 días"],[31,"Más de 30 días"],[61,"Más de 60 días"],[91,"Más de 90 días"]].map(([value,label]) =>
         <option key={value} value={value}>{label}</option>)}</select></label>}
-      {(search || query || overdueDays > 0 || Object.values(filters).some(Boolean)) && <button type="button" className="secondary" onClick={() => {
-        setQuery(""); setSearch(""); setFilters(emptyFilters); setOverdueDays(0); setPage(0);
+      {(search || query || overdueDays !== 1 || Object.values(filters).some(Boolean)) && <button type="button" className="secondary" onClick={() => {
+        setQuery(""); setSearch(""); setFilters(emptyFilters); setOverdueDays(1); setPage(0);
       }}><Icon name="close" /> Limpiar filtros</button>}
     </div>
     {paging && <Loading>Cargando clientes…</Loading>}
     <div className="table-scroll" aria-busy={paging}>
-      <table className={mode === "sales" ? "eva-mobile-records" : undefined}>
-        <thead><tr><th>Cliente</th><th>Ruta</th>{mode !== "sales" && <th>Locación</th>}<th>Teléfono</th><th>Términos</th>{mode === "sales" && <th>Saldo vencido</th>}{mode === "business" && <th>Sales Rep</th>}<th>Acciones</th>{mode !== "business" && <th>Seguimiento</th>}</tr></thead>
-        <tbody key={customers.map(({ internal_id }) => internal_id).join(",")} className="eva-page-enter">{customers.slice(0, PAGE_SIZE).map((customer) => <tr key={customer.internal_id}>
+      <table className="eva-mobile-records">
+        <thead><tr>{customerSortHeader("Cliente", "name")}{customerSortHeader("Ruta", "route")}{mode !== "sales" && customerSortHeader("Locación", "location")}{customerSortHeader("Teléfono", "phone")}{customerSortHeader("Términos", "terms")}{mode === "sales" && customerSortHeader("Saldo vencido", "overdue")}{mode === "business" && customerSortHeader("Sales Rep", "salesrep")}<th>Acciones</th>{mode !== "business" && <th>Seguimiento</th>}</tr></thead>
+        <tbody key={customers.map(({ internal_id }) => internal_id).join(",")} className="eva-page-enter">{sortedCustomers.map((customer) => <tr key={customer.internal_id}>
           <td data-label="Cliente">{customerName(customer)}</td>
           <td data-label="Ruta">{fieldValue(customer, "CAD Territory")}</td>
-          {mode !== "sales" && <td>{fieldValue(customer, "Customer Location")}</td>}
+          {mode !== "sales" && <td data-label="Locación">{fieldValue(customer, "Customer Location")}</td>}
           <td data-label="Teléfono">{fieldValue(customer, "Phone")}</td>
           <td data-label="Términos">{fieldValue(customer, "Terms")}</td>
           {mode === "sales" && <td data-label="Saldo vencido">{customer.overdue_count ? <>
             {new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(Number(customer.overdue_cents) / 100)}
             <br /><small>{customer.overdue_count} · Desde {customer.oldest_due}</small>
           </> : "—"}</td>}
-          {mode === "business" && <td>{fieldValue(customer, "Sales Rep")}</td>}
-          <td data-label="Ficha"><button className="link icon-button" aria-label="Ver ficha" title="Ver ficha" onClick={() => setDetail(customer)}><Icon name="view" /></button> {mode !== "sales" && netSuiteLink(customer)}</td>
+          {mode === "business" && <td data-label="Sales Rep">{fieldValue(customer, "Sales Rep")}</td>}
+          <td data-label="Acciones"><button className="link icon-button" aria-label="Ver ficha" title="Ver ficha" onClick={() => setDetail(customer)}><Icon name="view" /></button> {mode !== "sales" && netSuiteLink(customer)}</td>
           {mode !== "business" && <td data-label="Seguimiento"><button className="secondary" onClick={() => setFollowup({
             internal_id: customer.internal_id, name: customerName(customer),
             phone: fieldValue(customer, "Phone") === "—" ? null : fieldValue(customer, "Phone"),
