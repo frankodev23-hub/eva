@@ -66,7 +66,7 @@ export function CompactHistory({ incrementalActive }: { incrementalActive: boole
   const [timing, setTiming] = useState<Timing>();
   const [clock, setClock] = useState(Date.now);
   const controller = useRef<AbortController | null>(null);
-  const databasePlan = useRef<{ company: string; plan: string } | null>(null);
+  const databasePlan = useRef<{ company: string; plan: string; from: string; to: string } | null>(null);
   const pauseRequested = useRef(false);
 
   useEffect(() => () => controller.current?.abort(), []);
@@ -88,8 +88,8 @@ export function CompactHistory({ incrementalActive }: { incrementalActive: boole
     const plan = databasePlan.current;
     if (!plan) return;
     try {
-      setStatus(await rpc<Status>("ev_compact_history_control", {
-        target_company: plan.company, target_plan: plan.plan, should_pause: true,
+      setStatus(await rpc<Status>("ev_compact_history_control_range", {
+        target_company: plan.company, target_plan: plan.plan, window_from: plan.from, window_to: plan.to, should_pause: true,
       }));
       setNotice("Pausa solicitada. El avance confirmado está guardado.");
     } catch (reason) {
@@ -113,7 +113,7 @@ export function CompactHistory({ incrementalActive }: { incrementalActive: boole
         .select("id").eq("netsuite_account", "5616726").ilike("name", "cad import inc").single();
       if (companyError || !company) throw new Error("Empresa CAD no disponible.");
       const scope = { target_company: company.id };
-      const plans = await rpc<Plan[]>("ev_compact_history_queue", { ...scope, window_from: from, window_to: to });
+      const plans = await rpc<Plan[]>("ev_compact_history_queue_range", { ...scope, window_from: from, window_to: to });
       if (!plans.length) { setNotice("El rango ya está cubierto por la importación compacta."); return; }
       const started = Date.now();
       const totalDays = plans.reduce((sum, plan) => sum + Number(plan.pending_days), 0);
@@ -122,9 +122,9 @@ export function CompactHistory({ incrementalActive }: { incrementalActive: boole
       setTiming({ started, remaining: totalDays, completed });
       for (const plan of plans) {
         if (abort.signal.aborted || pauseRequested.current) break;
-        databasePlan.current = { company: company.id, plan: plan.plan_id };
-        const control = { ...scope, target_plan: plan.plan_id };
-        let state = await rpc<Status>("ev_compact_history_control", { ...control, should_pause: pauseRequested.current });
+        databasePlan.current = { company: company.id, plan: plan.plan_id, from, to };
+        const control = { ...scope, target_plan: plan.plan_id, window_from: from, window_to: to };
+        let state = await rpc<Status>("ev_compact_history_control_range", { ...control, should_pause: pauseRequested.current });
         while (!abort.signal.aborted) {
           setStatus(state);
           const block = state.next;
@@ -167,14 +167,14 @@ export function CompactHistory({ incrementalActive }: { incrementalActive: boole
             const detail = reason instanceof Error ? reason.message : String(reason);
             const resize = /MiB|límite de filas|CSV demasiado grande|30,000 filas|statement timeout|tiempo de ejecución|tiempo permitido|90 segundos/i.test(detail);
             if (!resize) throw new Error(`${phase}: ${detail}`);
-            state = await rpc<Status>("ev_compact_history_control", control);
+            state = await rpc<Status>("ev_compact_history_control_range", control);
             if (state.paused || state.next?.block_id !== block.block_id) continue;
             if (block.date_from === block.date_to) {
               throw new Error(`${phase}: ${block.source} del ${block.date_from} sigue pendiente. ${detail}`);
             }
             await rpc("ev_compact_history_split", { ...scope, target_block: block.block_id });
           }
-          state = await rpc<Status>("ev_compact_history_control", control);
+          state = await rpc<Status>("ev_compact_history_control_range", control);
         }
         if (state.paused) { pauseRequested.current = true; break; }
       }
@@ -190,7 +190,7 @@ export function CompactHistory({ incrementalActive }: { incrementalActive: boole
 
   return <section>
     <h2>Importación histórica compacta</h2>
-    <p>Sales Details, Sales Orders e Item Fulfillments. Mantén abierta esta página durante la carga.</p>
+    <p>Sales Details, Sales Orders e Item Fulfillments. Mantén abierta esta página durante la carga. Los bloques que cruzan el límite del rango se importan completos.</p>
     <form onSubmit={event => { event.preventDefault(); void start(); }}>
       <label>Desde <input type="date" value={from} onChange={event => setFrom(event.target.value)} required disabled={busy} /></label>{" "}
       <label>Hasta <input type="date" value={to} onChange={event => setTo(event.target.value)} required min={from || undefined} disabled={busy} /></label>{" "}

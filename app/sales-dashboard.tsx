@@ -1,7 +1,7 @@
 "use client";
 
 import { usePortalText } from "./account-menu";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "./client";
 import { DashboardPeriod } from "./dashboard-period";
 import { DashboardMetrics, Loading } from "./dashboard-ui";
@@ -10,6 +10,7 @@ import { Icon } from "./eva-icon";
 import { CompactSalesHistory } from "./compact-sales-history";
 import { WorkbenchChart } from "./workbench-chart";
 import { type SalesInvoice as Invoice } from "./netsuite-sync";
+import { SalesCustomerLink, SalesCustomerProvider } from "./sales-customer-link";
 import { SalesVisitBoard } from "./sales-visit-board";
 
 type Month = { month: string; updated_at: string | null; invoices: Invoice[]; source?: "archive" | "compact" };
@@ -34,6 +35,10 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const [viewEnd, setViewEnd] = useState(period);
   const [range, setRange] = useState("month");
   const [appliedRange, setAppliedRange] = useState<{ from: string; to: string }>();
+  const rangeDialog = useRef<HTMLDialogElement>(null);
+  const [draftFrom, setDraftFrom] = useState(period);
+  const [draftTo, setDraftTo] = useState(viewEnd);
+  function openRange() { setDraftFrom(period); setDraftTo(viewEnd); rangeDialog.current?.showModal(); }
   const [retry, setRetry] = useState(0);
   const [progress, setProgress] = useState("");
   const [cache, setCache] = useState<Month[]>([]);
@@ -53,6 +58,8 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const [customerLowSort, setCustomerLowSort] = useState<"amount-asc" | "amount-desc" | "name-asc" | "count-asc" | "count-desc">("amount-asc");
   const [routeSort, setRouteSort] = useState<"amount-desc" | "amount-asc" | "name-asc" | "count-desc" | "customers-desc">("amount-desc");
   const [page, setPage] = useState(0);
+  const [advanced, setAdvanced] = useState(false);
+  const [chartMode, setChartMode] = useState<"monthly" | "cumulative">("monthly");
   const minimumCents = minimum === "" ? -Infinity : Math.round(Number(minimum) * 100);
   const maximumCents = maximum === "" ? Infinity : Math.round(Number(maximum) * 100);
   const invalidAmount = minimumCents > maximumCents || (minimum !== "" && !Number.isFinite(minimumCents)) || (maximum !== "" && !Number.isFinite(maximumCents));
@@ -227,13 +234,19 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const rankedRoutes = [...routeStats].map(([name, stat]) => ({ name, ...stat }));
   const sortedRoutes = [...rankedRoutes].sort((a,b) => routeSort === "amount-asc" ? a.amount-b.amount : routeSort === "name-asc" ? a.name.localeCompare(b.name) : routeSort === "count-desc" ? b.count-a.count : routeSort === "customers-desc" ? b.customers.size-a.customers.size : b.amount-a.amount);
   const monthly = [...monthTotals].filter(([date]) => (!loading && !error) || cache.some(({ month }) => month === date)).sort(([a],[b]) => a.localeCompare(b));
-  const signedMonths = monthly.some(([, value]) => value < 0);
-  const monthlyScale = monthly.reduce((max, [, value]) => Math.max(max, Math.abs(value)), 1);
   const latestMonth = monthly.at(-1);
   const previousMonth = monthly.at(-2);
   const monthChange = latestMonth && previousMonth
     ? (previousMonth[1] === 0 ? null : ((latestMonth[1] - previousMonth[1]) / Math.abs(previousMonth[1])) * 100)
     : null;
+  const chartMonths = monthly.map(([date, value], index) => [date, chartMode === "monthly" ? value : monthly.slice(0, index + 1).reduce((sum, item) => sum + item[1], 0)] as const);
+  const chartSigned = chartMonths.some(([, value]) => value < 0);
+  const chartScale = chartMonths.reduce((max, [, value]) => Math.max(max, Math.abs(value)), 1);
+  const rank = (field: "seller" | "location") => {
+    const totals = new Map<string, number>();
+    for (const row of filtered) if (row[field]) totals.set(row[field], (totals.get(row[field]) ?? 0) + row.amount);
+    return [...totals].sort((a,b) => b[1]-a[1]).slice(0,8).map(([label,value]) => ({label,value}));
+  };
   const currentPage = Math.max(0, Math.min(page, Math.max(0, Math.ceil(visible.length / pageSize) - 1)));
   const clearFilters = () => { setSeller(""); setLocation(""); setRoute(""); setPayment(""); setCustomer(""); setMinimum(""); setMaximum(""); setQuery(""); setSort("date-desc"); setPage(0); };
   const toggleInvoiceSort = (key: "date" | "number" | "customer" | "route" | "payment" | "amount" | "seller" | "location") => {
@@ -241,8 +254,8 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
     setSort(next); setPage(0);
   };
 
-  return <section className="eva-dashboard">
-    <div className="eva-dashboard-heading"><h1>{personal ? t("Mis ventas", "My sales") : t("Ventas General", "Company sales")}</h1></div>
+  return <SalesCustomerProvider companyId={companyId} account={account ?? (cad ? "5616726" : null)} personal={personal}><section className="eva-dashboard eva-sales-pro">
+    <div className="eva-dashboard-heading"><h1>{personal ? t("Mis ventas", "My sales") : t("Ventas General", "Company sales")}</h1><span className="eva-sales-kicker">{t("Inteligencia comercial", "Sales intelligence")}</span></div>
     {cad && !personal && <nav className="eva-sales-nav" aria-label="Ventas">
       <button className="secondary" aria-pressed={tab === "sales"} onClick={() => setTab("sales")}><Icon name="sales" />{t("Facturación", "Invoicing")}</button>
       <button className="secondary" aria-pressed={tab === "visits"} onClick={() => setTab("visits")}><Icon name="route" />{t("Visitas", "Visits")}</button>
@@ -250,16 +263,21 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
     </nav>}
     {tab === "history" ? <CompactSalesHistory companyId={companyId} /> : tab === "visits" ? <SalesVisitBoard companyId={companyId} account={account} canEdit={canEditVisits} personal={personal} showSummary /> : <>
       <section className="card eva-sales-controls">
-        <h2>Filtros de ventas</h2>
+        <div className="eva-sales-toolbar"><h2>Filtros de ventas</h2><button type="button" className="secondary" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>{advanced ? "Ocultar filtros avanzados" : "Filtros avanzados"}</button></div>
         <div className="eva-sales-filter-grid">
-          <label>Período<select value={range} onChange={(event) => { setRange(event.target.value); if (management && event.target.value === "custom") setAppliedRange({ from: period, to: viewEnd }); setPage(0); }}>
+          <label>Período<select value={range} onChange={(event) => { if (event.target.value === "custom") openRange(); else { setRange(event.target.value); setPage(0); } }}>
             <option value="month">Este mes</option><option value="week">Últimos 7 días</option><option value="rolling">Últimos 30 días</option><option value="custom">Rango de meses</option>
           </select></label>
-          {range === "custom" && <fieldset className="eva-sales-months"><legend>Rango de resultados</legend>
-            <div role="group" aria-label="Desde"><span>Desde</span><DashboardPeriod value={period} onChange={(value) => { setPeriod(value); if (value > viewEnd) setViewEnd(value); setPage(0); }} /></div>
-            <div role="group" aria-label="Hasta"><span>Hasta</span><DashboardPeriod value={viewEnd} onChange={(value) => { setViewEnd(value); if (value < period) setPeriod(value); setPage(0); }} /></div>
-            {management && <button type="button" onClick={() => { setAppliedRange({ from: period, to: viewEnd }); setRetry((value) => value + 1); }}>Consultar rango</button>}
-          </fieldset>}
+          {range === "custom" && <button type="button" className="secondary" onClick={openRange}>{period} — {viewEnd} · Editar</button>}
+          <dialog ref={rangeDialog} className="eva-sales-lookup eva-range-dialog" aria-label="Seleccionar rango de meses">
+            <div className="eva-sales-toolbar"><h2>Rango de meses</h2><button type="button" className="secondary" onClick={() => rangeDialog.current?.close()} aria-label="Cerrar">×</button></div>
+            <div className="eva-range-grid">
+              <div role="group" aria-label="Desde"><strong>Desde</strong><DashboardPeriod value={draftFrom} onChange={setDraftFrom} /></div>
+              <div role="group" aria-label="Hasta"><strong>Hasta</strong><DashboardPeriod value={draftTo} onChange={setDraftTo} /></div>
+            </div>
+            {draftFrom > draftTo && <p role="alert">El inicio debe ser anterior o igual al final.</p>}
+            <div className="eva-range-actions"><button type="button" className="secondary" onClick={() => rangeDialog.current?.close()}>Cancelar</button><button type="button" disabled={draftFrom > draftTo} onClick={() => { setPeriod(draftFrom); setViewEnd(draftTo); setAppliedRange({from:draftFrom,to:draftTo}); setRange("custom"); setPage(0); setRetry(value => value+1); rangeDialog.current?.close(); }}>Consultar rango</button></div>
+          </dialog>
           {personal && <label>Cliente<select value={customer} onChange={(event) => { setCustomer(event.target.value); setPage(0); }}>
             <option value="">Todos los clientes</option>{customers.map((name) => <option key={name}>{name}</option>)}
           </select></label>}
@@ -275,15 +293,16 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
           {!personal && <label>Locación<select value={location} onChange={(event) => { setLocation(event.target.value); setPage(0); }}>
             <option value="">Todas</option>{options("location").map((name) => <option key={name}>{name}</option>)}
           </select></label>}
-          <label>Importe mínimo (USD)<input type="number" min="0" step="0.01" value={minimum} aria-invalid={invalidAmount} onChange={(event) => { setMinimum(event.target.value); setPage(0); }} /></label>
-          <label>Importe máximo (USD)<input type="number" min="0" step="0.01" value={maximum} aria-invalid={invalidAmount} onChange={(event) => { setMaximum(event.target.value); setPage(0); }} /></label>
-          <label>Ordenar por<select value={sort} onChange={(event) => { setSort(event.target.value); setPage(0); }}>
+          <label hidden={!advanced}>Importe mínimo (USD)<input type="number" min="0" step="0.01" value={minimum} aria-invalid={invalidAmount} onChange={(event) => { setMinimum(event.target.value); setPage(0); }} /></label>
+          <label hidden={!advanced}>Importe máximo (USD)<input type="number" min="0" step="0.01" value={maximum} aria-invalid={invalidAmount} onChange={(event) => { setMaximum(event.target.value); setPage(0); }} /></label>
+          <label hidden={!advanced}>Ordenar por<select value={sort} onChange={(event) => { setSort(event.target.value); setPage(0); }}>
             <option value="date-desc">Fecha: más reciente</option><option value="date-asc">Fecha: más antigua</option>
             <option value="amount-desc">Importe: mayor a menor</option><option value="amount-asc">Importe: menor a mayor</option><option value="customer-asc">Cliente: A–Z</option><option value="customer-desc">Cliente: Z–A</option><option value="number-asc">Factura: ascendente</option><option value="number-desc">Factura: descendente</option>
           </select></label>
           <label>Buscar cliente o factura<input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} /></label>
           {(seller || location || route || payment || customer || minimum || maximum || query || sort !== "date-desc") && <button type="button" className="secondary" onClick={clearFilters}>Limpiar filtros</button>}
         </div>
+        <div className="eva-sales-chips">{([ [seller,setSeller], [location,setLocation], [route,setRoute], [payment,setPayment], [customer,setCustomer], [minimum,setMinimum], [maximum,setMaximum], [query,setQuery] ] as const).map(([value,set], index) => value && <button key={index} type="button" className="secondary" onClick={() => { set(""); setPage(0); }}>{["Vendedor", "Locación", "Ruta", "Pago", "Cliente", "Mín.", "Máx.", "Búsqueda"][index]}: {value} ×</button>)}</div>
         {invalidAmount && <p role="alert">Revisa el rango: el importe mínimo no puede superar el máximo y ambos deben ser números válidos.</p>}
       </section>
       {loading && <Loading>{progress || "Consultando ventas…"}</Loading>}
@@ -303,13 +322,13 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
       ]} />
       <div className="eva-workbench-pair eva-sales-charts">
         <section className="card">
-          <h2>{t("Facturación mensual", "Monthly invoicing")}</h2>
+          <div className="eva-sales-toolbar"><h2>{t("Evolución de facturación", "Revenue trend")}</h2><div className="eva-sales-toggle"><button type="button" className="secondary" aria-pressed={chartMode === "monthly"} onClick={() => setChartMode("monthly")}>Mensual</button><button type="button" className="secondary" aria-pressed={chartMode === "cumulative"} onClick={() => setChartMode("cumulative")}>Acumulada</button></div></div>
           {filtered.length > 0 && <div className="eva-sales-chart-scroll">
-            <ol className="eva-sales-columns" data-signed={signedMonths}>
-              {monthly.map(([date, value]) => <li key={date}>
+            <ol className="eva-sales-columns" data-signed={chartSigned}>
+              {chartMonths.map(([date, value]) => <li key={date}>
                 <strong title={formatCents(value)} aria-label={formatCents(value)}>{compactMoney.format(value / 100)}</strong>
                 <div className="eva-sales-column-track" aria-hidden="true">
-                  <span data-negative={value < 0} style={{ height: `${(signedMonths ? 50 : 100) * Math.abs(value) / monthlyScale}%` }} />
+                  <span data-negative={value < 0} style={{ height: `${(chartSigned ? 50 : 100) * Math.abs(value) / chartScale}%` }} />
                 </div>
                 <span>{monthLabel.format(new Date(date + "T00:00Z"))}</span>
               </li>)}
@@ -320,28 +339,29 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
         </section>
         <section className="card">
           <WorkbenchChart title={t("Principales clientes del período", "Top customers for the period")} format={formatCents}
-            items={periodRanking.map(([label, value]) => ({ label, value }))} />
+            items={periodRanking.map(([label, value]) => ({ label, value }))} renderLabel={(label) => <SalesCustomerLink name={label} />} />
         </section>
       </div>
+      {!personal && <div className="eva-sales-rankings"><section className="card"><WorkbenchChart title="Ventas por vendedor" items={rank("seller")} format={formatCents} onSelect={(label) => { setSeller(seller === label ? "" : label); setPage(0); }} /></section><section className="card"><WorkbenchChart title="Ventas por locación" items={rank("location")} format={formatCents} onSelect={(label) => { setLocation(location === label ? "" : label); setPage(0); }} /></section></div>}
       {personal && <div className="eva-report-grid">
         <section className="card eva-report-card"><h2>Clientes · volumen histórico</h2>
           <p className="muted">Acumulado desde la primera compra guardada en EVA, respetando los filtros activos.</p>
-          <WorkbenchChart format={formatCents} title="Top 10 clientes por facturación" items={[...rankedCustomers].sort((a,b)=>b.amount-a.amount).slice(0,10).map((row)=>({label:row.name,value:row.amount}))} />
+          <WorkbenchChart format={formatCents} title="Top 10 clientes por facturación" renderLabel={(label) => <SalesCustomerLink name={label} />} items={[...rankedCustomers].sort((a,b)=>b.amount-a.amount).slice(0,10).map((row)=>({label:row.name,value:row.amount}))} />
           <div className="table-scroll"><table className="eva-mobile-records"><thead><tr>
             <SortHeader label="Cliente" active={customerSort === "name-asc"} direction="asc" onClick={() => setCustomerSort("name-asc")} />
             <SortHeader label="Compras" active={customerSort.startsWith("amount-")} direction={customerSort === "amount-asc" ? "asc" : "desc"} onClick={() => setCustomerSort(customerSort === "amount-desc" ? "amount-asc" : "amount-desc")} />
             <SortHeader label="Facturas" active={customerSort === "count-desc"} direction="desc" onClick={() => setCustomerSort("count-desc")} />
             <SortHeader label="Primera compra" active={customerSort === "first-asc"} direction="asc" onClick={() => setCustomerSort("first-asc")} />
             <SortHeader label="Última compra" active={customerSort === "last-desc"} direction="desc" onClick={() => setCustomerSort("last-desc")} />
-          </tr></thead><tbody>{sortedCustomers.slice(0,10).map((row) => <tr key={row.name}><td data-label="Cliente">{row.name}</td><td data-label="Compras">{money.format(row.amount/100)}</td><td data-label="Facturas">{row.count}</td><td data-label="Primera compra">{row.first}</td><td data-label="Última compra">{row.last}</td></tr>)}
+          </tr></thead><tbody>{sortedCustomers.slice(0,10).map((row) => <tr key={row.name}><td data-label="Cliente"><SalesCustomerLink name={row.name} /></td><td data-label="Compras">{money.format(row.amount/100)}</td><td data-label="Facturas">{row.count}</td><td data-label="Primera compra">{row.first}</td><td data-label="Última compra">{row.last}</td></tr>)}
             {!sortedCustomers.length && <tr><td colSpan={5}>Sin datos históricos.</td></tr>}</tbody></table></div>
           <h3>Clientes con menor volumen</h3>
-          <WorkbenchChart format={formatCents} title="10 clientes con menor facturación" items={[...rankedCustomers].sort((a,b)=>a.amount-b.amount).slice(0,10).map((row)=>({label:row.name,value:row.amount}))} />
+          <WorkbenchChart format={formatCents} title="10 clientes con menor facturación" renderLabel={(label) => <SalesCustomerLink name={label} />} items={[...rankedCustomers].sort((a,b)=>a.amount-b.amount).slice(0,10).map((row)=>({label:row.name,value:row.amount}))} />
           <div className="table-scroll"><table className="eva-mobile-records"><thead><tr>
             <SortHeader label="Cliente" active={customerLowSort === "name-asc"} direction="asc" onClick={() => setCustomerLowSort("name-asc")} />
             <SortHeader label="Compras acumuladas" active={customerLowSort.startsWith("amount-")} direction={customerLowSort === "amount-asc" ? "asc" : "desc"} onClick={() => setCustomerLowSort(customerLowSort === "amount-asc" ? "amount-desc" : "amount-asc")} />
             <SortHeader label="Facturas" active={customerLowSort.startsWith("count-")} direction={customerLowSort === "count-asc" ? "asc" : "desc"} onClick={() => setCustomerLowSort(customerLowSort === "count-asc" ? "count-desc" : "count-asc")} />
-          </tr></thead><tbody>{[...rankedCustomers].sort((a,b)=>customerLowSort === "name-asc" ? a.name.localeCompare(b.name) : customerLowSort === "amount-desc" ? b.amount-a.amount : customerLowSort === "count-asc" ? a.count-b.count : customerLowSort === "count-desc" ? b.count-a.count : a.amount-b.amount).slice(0,10).map((row) => <tr key={`low-${row.name}`}><td data-label="Cliente">{row.name}</td><td data-label="Compras acumuladas">{money.format(row.amount/100)}</td><td data-label="Facturas">{row.count}</td></tr>)}
+          </tr></thead><tbody>{[...rankedCustomers].sort((a,b)=>customerLowSort === "name-asc" ? a.name.localeCompare(b.name) : customerLowSort === "amount-desc" ? b.amount-a.amount : customerLowSort === "count-asc" ? a.count-b.count : customerLowSort === "count-desc" ? b.count-a.count : a.amount-b.amount).slice(0,10).map((row) => <tr key={`low-${row.name}`}><td data-label="Cliente"><SalesCustomerLink name={row.name} /></td><td data-label="Compras acumuladas">{money.format(row.amount/100)}</td><td data-label="Facturas">{row.count}</td></tr>)}
             {!rankedCustomers.length && <tr><td colSpan={3}>Sin datos históricos.</td></tr>}</tbody></table></div>
         </section>
         <section className="card eva-report-card"><h2>Rutas · rendimiento</h2>
@@ -355,9 +375,9 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
             {!sortedRoutes.length && <tr><td colSpan={4}>Sin datos para estas rutas.</td></tr>}</tbody></table></div>
         </section>
       </div>}
-      <section className="card"><h2>{t("Facturas", "Invoices")}</h2>
+      <section className="card"><div className="eva-sales-toolbar"><h2>{t("Facturas", "Invoices")}</h2><span className="muted">{visible.length.toLocaleString()} registros</span></div>
         {visible.length ? <>
-          <div className="table-scroll"><table className={personal ? "eva-mobile-records" : undefined}>
+          <div className="table-scroll"><table className="eva-mobile-records eva-sales-table">
             <thead><tr>
               <SortHeader label="Factura" active={sort.startsWith("number-")} direction={sort === "number-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("number")} />
               <SortHeader label="Fecha" active={sort.startsWith("date-")} direction={sort === "date-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("date")} />
@@ -368,7 +388,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
             <tbody key={currentPage} className="eva-page-enter">{visible.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map((row) =>
               <tr key={JSON.stringify([row.number,row.date,row.customer])}>
                 <td data-label="Factura">{personal ? <strong>{row.number}</strong> : <a href={transactionLink(row.number,row.id)} target="_blank" rel="noreferrer">{row.number}</a>}</td>
-                <td data-label="Fecha">{row.date}</td><td data-label="Cliente">{row.customer}</td>
+                <td data-label="Fecha">{row.date}</td><td data-label="Cliente"><SalesCustomerLink name={row.customer} /></td>
                 {!personal && <><td data-label="Vendedor">{row.seller || "—"}</td><td data-label="Locación">{row.location || "—"}</td></>}
                 {personal && <><td data-label="Ruta">{saleRoute(row) || "—"}</td><td data-label="Pago registrado">{paymentLabels[salePayment(row)] || salePayment(row) || "No registrado"}</td></>}
                 <td data-label="Importe">{money.format(row.amount/100)}</td>
@@ -380,5 +400,5 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
       </section>
       </>}
     </>}
-  </section>;
+  </section></SalesCustomerProvider>;
 }

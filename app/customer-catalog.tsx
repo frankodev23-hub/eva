@@ -222,7 +222,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
         <thead><tr>{customerSortHeader("Cliente", "name")}{customerSortHeader("Ruta", "route")}{mode !== "sales" && customerSortHeader("Locación", "location")}{customerSortHeader("Teléfono", "phone")}{customerSortHeader("Términos", "terms")}{mode === "sales" && customerSortHeader("Saldo vencido", "overdue")}{mode === "business" && customerSortHeader("Sales Rep", "salesrep")}<th>Acciones</th>{mode !== "business" && <th>Seguimiento</th>}</tr></thead>
         <tbody key={customers.map(({ internal_id }) => internal_id).join(",")} className="eva-page-enter">{sortedCustomers.map((customer) => <tr key={customer.internal_id}>
           <td data-label="Cliente"><button type="button" className="link eva-record-select"
-            aria-pressed={highlighted?.internal_id === customer.internal_id} onClick={() => setHighlightedCustomer(customer.internal_id)}>
+            title="Abrir ficha en EVA" onClick={() => { setHighlightedCustomer(customer.internal_id); setDetail(customer); }}>
             {customerName(customer)}
           </button></td>
           <td data-label="Ruta">{fieldValue(customer, "CAD Territory")}</td>
