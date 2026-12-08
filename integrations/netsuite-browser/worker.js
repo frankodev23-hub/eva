@@ -1,3 +1,5 @@
+import { buildEvUrl, validateEvCsv } from "./ev-csv.mjs";
+import { readEvCsv } from "./read-ev-csv.mjs";
 import { readReceivablesPage } from "./read-receivables.mjs";
 import { buildCreditPriceSearch, readCreditPricePage } from "./credit-price-search.mjs";
 import { prefillCreditMemo, readCreditItem } from "./credit-memo.mjs";
@@ -317,6 +319,29 @@ async function hasNetSuiteSession() {
   return probe?.result === true;
 }
 
+// Diagnostic only: no persistence or changes to existing reports.
+let evBusy = false;
+async function diagnoseEv(request, signal) {
+  const url = buildEvUrl(request.report, request.mode, request.from, request.to);
+  if (evBusy) throw new Error("Ya hay una descarga EV en curso.");
+  evBusy = true;
+  try {
+    const tabs = await chrome.tabs.query({url: `${NETSUITE_ORIGIN}/*`});
+    const tab = tabs.find(t => t.id != null);
+    if (!tab) throw new Error("Abre NetSuite e inicia sesión.");
+    const id = crypto.randomUUID();
+    const cancel = () => { void chrome.scripting.executeScript({target:{tabId:tab.id},args:[id],func:id=>globalThis.evaEvDownloads?.get(id)?.abort()}).catch(()=>{}); };
+    signal.throwIfAborted();
+    signal.addEventListener("abort",cancel,{once:true});
+    try {
+      const [execution] = await chrome.scripting.executeScript({target:{tabId:tab.id},func:readEvCsv,args:[url,id]});
+      signal.throwIfAborted();
+      if (typeof execution?.result?.text !== "string") throw new Error("No se recibió CSV.");
+      return {report:request.report, ...validateEvCsv(request.report,execution.result.text), bytes:execution.result.bytes};
+    } finally {signal.removeEventListener("abort",cancel);}
+  } finally {evBusy=false;}
+}
+
 const activeDownloads = new Map();
 
 chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
@@ -341,6 +366,9 @@ chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
     void run(controller.signal).then(respond).catch((error) => respond({ error: error.message }))
       .finally(() => { if (scopedId) activeDownloads.delete(scopedId); });
     return true;
+  }
+  if (path === "/business" && request?.type === "eva-diagnose-ev-csv") {
+    return download(signal => diagnoseEv(request, signal));
   }
   if (["/business", "/employee"].includes(path) &&
       ["eva-credit-history", "eva-credit-history-2869", "eva-credit-draft", "eva-credit-draft-dated", "eva-credit-item"].includes(request?.type)) {
