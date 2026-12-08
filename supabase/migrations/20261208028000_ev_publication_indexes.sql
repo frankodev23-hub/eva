@@ -1,0 +1,13 @@
+begin;
+create index if not exists ev_customers_company_run on eva_sync.customers(company_id,run_id);
+create index if not exists ev_invoices_company_run on eva_sync.invoices(company_id,run_id);
+create index if not exists ev_credit_memos_company_run on eva_sync.credit_memos(company_id,run_id);
+create index if not exists ev_payments_company_run on eva_sync.payments(company_id,run_id);
+create index if not exists ev_sales_details_company_run on eva_sync.sales_details(company_id,run_id);
+create index if not exists ev_items_company_run on eva_sync.items(company_id,run_id);
+create index if not exists ev_inventory_company_run on eva_sync.inventory(company_id,run_id);
+create index if not exists ev_customer_balances_company_run on eva_sync.customer_balances(company_id,run_id);
+create index if not exists ev_payment_applications_company_run on eva_sync.payment_applications(company_id,run_id);
+create index if not exists ev_sales_orders_company_run on eva_sync.sales_orders(company_id,run_id);
+create index if not exists ev_item_fulfillments_company_run on eva_sync.item_fulfillments(company_id,run_id);
+commit;
