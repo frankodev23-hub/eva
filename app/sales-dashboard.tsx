@@ -7,14 +7,17 @@ import { DashboardPeriod } from "./dashboard-period";
 import { DashboardMetrics, Loading } from "./dashboard-ui";
 import { transactionLink } from "./document-links";
 import { Icon } from "./eva-icon";
+import { CompactSalesHistory } from "./compact-sales-history";
+import { WorkbenchChart } from "./workbench-chart";
 import { type SalesInvoice as Invoice } from "./netsuite-sync";
 import { SalesVisitBoard } from "./sales-visit-board";
 
-type Month = { month: string; updated_at: string; invoices: Invoice[] };
+type Month = { month: string; updated_at: string | null; invoices: Invoice[]; source?: "archive" | "compact" };
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const today = () => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: "America/New_York" }).format(new Date());
 const monthLabel = new Intl.DateTimeFormat("es", { month: "short", year: "numeric", timeZone: "UTC" });
 const pageSize = 25;
+const compactMoney = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 });
 const paymentLabels: Record<string, string> = {
   cash: "Efectivo", check: "Cheque", transfer: "Transferencia", invoice: "Factura",
   pending: "Pendiente", unpaid: "No pagó", other: "Otro",
@@ -25,27 +28,18 @@ function SortHeader({ label, active, direction, onClick }: { label: string; acti
     <button type="button" className="eva-sort-button" onClick={onClick}>{label}<span aria-hidden="true">{active ? direction === "asc" ? " ↑" : " ↓" : " ↕"}</span></button>
   </th>;
 }
-function ReportBars({ title, items, format = (value: number) => money.format(value / 100) }: { title: string; items: { label: string; value: number }[]; format?: (value: number) => string }) {
-  const max = Math.max(1, ...items.map((item) => Math.abs(item.value)));
-  return <section className="eva-report-chart" aria-label={title}>
-    <h3>{title}</h3>
-    {items.length ? <ol>{items.map((item, index) => <li key={`${item.label}-${index}`}>
-      <span className="eva-report-chart-label" title={item.label}>{item.label}</span>
-      <span className="eva-report-chart-track"><span style={{ width: `${Math.max(1, Math.abs(item.value) / max * 100)}%` }} /></span>
-      <strong>{format(item.value)}</strong>
-    </li>)}</ol> : <p className="muted">Sin datos para mostrar.</p>}
-  </section>;
-}
-
-export function SalesDashboard({ companyId, cad, revision = 0, personal = false, account = null, canEditVisits = true }: { companyId: string; cad: boolean; revision?: number; personal?: boolean; account?: string | null; canEditVisits?: boolean }) {
+export function SalesDashboard({ companyId, cad, revision = 0, personal = false, account = null, canEditVisits = true, management = false }: { companyId: string; cad: boolean; revision?: number; personal?: boolean; account?: string | null; canEditVisits?: boolean; management?: boolean }) {
   const t = usePortalText();
   const [period, setPeriod] = useState(() => today().slice(0, 7));
   const [viewEnd, setViewEnd] = useState(period);
   const [range, setRange] = useState("month");
+  const [appliedRange, setAppliedRange] = useState<{ from: string; to: string }>();
+  const [retry, setRetry] = useState(0);
+  const [progress, setProgress] = useState("");
   const [cache, setCache] = useState<Month[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<"sales" | "visits">(cad || personal ? "sales" : "visits");
+  const [tab, setTab] = useState<"sales" | "visits" | "history">(cad || personal ? "sales" : "visits");
   const [seller, setSeller] = useState("");
   const [location, setLocation] = useState("");
   const [route, setRoute] = useState("");
@@ -65,8 +59,10 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const businessDay = today();
   const rolling = new Date(businessDay + "T00:00:00Z");
   rolling.setUTCDate(rolling.getUTCDate() - (range === "week" ? 6 : 29));
-  const firstMonth = range === "custom" ? period + "-01" : range === "month" ? businessDay.slice(0,7) + "-01" : rolling.toISOString().slice(0,10);
-  const [year, month] = viewEnd.split("-").map(Number);
+  const customFrom = management && appliedRange ? appliedRange.from : period;
+  const customTo = management && appliedRange ? appliedRange.to : viewEnd;
+  const firstMonth = range === "custom" ? customFrom + "-01" : range === "month" ? businessDay.slice(0,7) + "-01" : rolling.toISOString().slice(0,10);
+  const [year, month] = customTo.split("-").map(Number);
   const endOfMonth = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
   const lastDate = range !== "custom" || endOfMonth > businessDay ? businessDay : endOfMonth;
   // Seller dashboards load the stored archive from the beginning so customer lifetime totals are real,
@@ -76,16 +72,79 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
 
   useEffect(() => {
     if (!cad) return;
-    let active = true;
-    setLoading(true);
-    void supabase!.rpc(personal ? "read_eva_seller_sales_archive" : "read_eva_sales_archive", { target_company: companyId, first_day: archiveStart, last_day: archiveEnd }).then(({ data, error }) => {
-      if (!active) return;
-      if (error) setError(error.message);
-      else { setError(""); setCache(data as Month[]); }
-      setLoading(false);
+    const controller = new AbortController();
+    setLoading(true); setError(""); setCache([]); setProgress("");
+    async function readReport() {
+      const { data, error } = await supabase!.rpc("read_eva_sales_reporting", {
+        target_company: companyId, first_day: archiveStart, last_day: archiveEnd,
+      }).abortSignal(controller.signal);
+      if (error) throw new Error(error.message);
+      return data as { months: Month[]; pending: string[] };
+    }
+    async function load() {
+      if (!management) {
+        const rpcName = personal ? "read_eva_seller_sales_archive" : "read_eva_sales_archive";
+        const { data, error } = await supabase!.rpc(rpcName, {
+          target_company: companyId, first_day: archiveStart, last_day: archiveEnd,
+        }).abortSignal(controller.signal);
+        if (controller.signal.aborted) return;
+        if (error) throw new Error(error.message);
+        setCache((data ?? []) as Month[]);
+        return;
+      }
+
+      const initial = await readReport();
+      if (controller.signal.aborted) return;
+      setCache(initial.months);
+      if (!initial.pending.length) return;
+
+      let next = 0;
+      let settled = 0;
+      const failures: string[] = [];
+      setProgress(`Preparando ${initial.pending.length} meses nuevos o modificados`);
+      async function worker() {
+        while (!controller.signal.aborted && next < initial.pending.length) {
+          const month = initial.pending[next++];
+          try {
+            let spanDays = 5;
+            let finished = false;
+            for (let step = 0; step < 64 && !controller.signal.aborted && !finished; step++) {
+              const { data, error } = await supabase!.rpc("step_eva_sales_reporting_month", {
+                target_company: companyId, target_month: month, span_days: spanDays,
+              }).abortSignal(controller.signal);
+              if (controller.signal.aborted) return;
+              if (error) {
+                if (spanDays > 1 && (error.code === "57014" || /statement timeout/i.test(error.message))) {
+                  spanDays = Math.max(1, Math.floor(spanDays / 2));
+                  continue;
+                }
+                throw new Error(error.message);
+              }
+              finished = data === true;
+            }
+            if (!finished && !controller.signal.aborted) throw new Error("La preparación sigue pendiente. Puedes reanudarla.");
+          } catch (reason) {
+            if (!controller.signal.aborted) failures.push(`${month.slice(0, 7)} · ${reason instanceof Error ? reason.message : String(reason)}`);
+          }
+          if (!controller.signal.aborted) setProgress(`${++settled}/${initial.pending.length} meses preparados`);
+        }
+      }
+      await Promise.all([worker(), worker()]);
+      if (controller.signal.aborted) return;
+      const updated = await readReport();
+      if (controller.signal.aborted) return;
+      setCache(updated.months);
+      if (updated.pending.length) {
+        setError(failures.join(" · ") || "Se importaron datos adicionales durante la consulta. Vuelve a consultar para incluirlos.");
+      }
+    }
+    void load().catch((reason: unknown) => {
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason));
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
     });
-    return () => { active = false; };
-  }, [companyId, archiveStart, archiveEnd, cad, revision, personal]);
+    return () => controller.abort();
+  }, [companyId, archiveStart, archiveEnd, cad, revision, personal, management, retry]);
 
   const allInvoices = useMemo(() => cache.flatMap(({ invoices }) => invoices)
     .filter((row) => row.date >= "2020-01-01" && row.date <= businessDay), [cache, businessDay]);
@@ -121,6 +180,13 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
     if (sort === "date-asc") return a.date.localeCompare(b.date);
     return b.date.localeCompare(a.date) || a.number.localeCompare(b.number);
   });
+  const periodCustomers = new Map<string, number>();
+  for (const row of filtered) {
+    const name = row.customer || t("Cliente sin nombre", "Unnamed customer");
+    periodCustomers.set(name, (periodCustomers.get(name) ?? 0) + row.amount);
+  }
+  const periodRanking = [...periodCustomers].sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const formatCents = (value: number) => money.format(value / 100);
   const total = filtered.reduce((sum, row) => sum + row.amount, 0);
   const monthTotals = new Map<string, number>();
   const monthCursor = new Date(Date.UTC(Number(firstMonth.slice(0, 4)), Number(firstMonth.slice(5, 7)) - 1, 1));
@@ -160,7 +226,9 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   }
   const rankedRoutes = [...routeStats].map(([name, stat]) => ({ name, ...stat }));
   const sortedRoutes = [...rankedRoutes].sort((a,b) => routeSort === "amount-asc" ? a.amount-b.amount : routeSort === "name-asc" ? a.name.localeCompare(b.name) : routeSort === "count-desc" ? b.count-a.count : routeSort === "customers-desc" ? b.customers.size-a.customers.size : b.amount-a.amount);
-  const monthly = [...monthTotals].sort(([a],[b]) => a.localeCompare(b));
+  const monthly = [...monthTotals].filter(([date]) => (!loading && !error) || cache.some(({ month }) => month === date)).sort(([a],[b]) => a.localeCompare(b));
+  const signedMonths = monthly.some(([, value]) => value < 0);
+  const monthlyScale = monthly.reduce((max, [, value]) => Math.max(max, Math.abs(value)), 1);
   const latestMonth = monthly.at(-1);
   const previousMonth = monthly.at(-2);
   const monthChange = latestMonth && previousMonth
@@ -175,30 +243,22 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
 
   return <section className="eva-dashboard">
     <div className="eva-dashboard-heading"><h1>{personal ? t("Mis ventas", "My sales") : t("Ventas General", "Company sales")}</h1></div>
-    {!personal && tab === "sales" && <div className="row"><label>{t("Buscar cliente o factura", "Find a customer or invoice")}<input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} /></label></div>}
-    {cad && !personal && <nav className="row" aria-label="Ventas">
+    {cad && !personal && <nav className="eva-sales-nav" aria-label="Ventas">
       <button className="secondary" aria-pressed={tab === "sales"} onClick={() => setTab("sales")}><Icon name="sales" />{t("Facturación", "Invoicing")}</button>
       <button className="secondary" aria-pressed={tab === "visits"} onClick={() => setTab("visits")}><Icon name="route" />{t("Visitas", "Visits")}</button>
+      <button type="button" className="secondary" aria-pressed={tab === "history"} onClick={() => setTab("history")}><Icon name="folder" />{t("Histórico compacto", "Compact history")}</button>
     </nav>}
-    {tab === "visits" ? <SalesVisitBoard companyId={companyId} account={account} canEdit={canEditVisits} personal={personal} showSummary /> : <>
-      {loading && <Loading>Recuperando ventas guardadas…</Loading>}
-      {error && <p role="alert">{error}</p>}
-      {!loading && !cache.length && <p className="muted" role="status">{t("No hay ventas sincronizadas para este período.", "No synchronized sales for this period.")}</p>}
-      <DashboardMetrics items={[
-        { label: "Ventas facturadas", icon: "sales", value: cache.length ? money.format(total / 100) : "—" },
-        { label: "Facturas", icon: "invoice", value: cache.length ? filtered.length.toLocaleString("es") : "—" },
-        { label: "Clientes", icon: "people", value: cache.length ? new Set(filtered.map((row) => row.customer)).size.toLocaleString("es") : "—" },
-        { label: "Factura promedio", icon: "wallet", value: filtered.length ? money.format(total / filtered.length / 100) : "—" },
-      ]} />
-      <section className="card">
-        <h2>Filtros combinables</h2>
-        <div className="row">
-          <label>Período<select value={range} onChange={(event) => { setRange(event.target.value); setPage(0); }}>
+    {tab === "history" ? <CompactSalesHistory companyId={companyId} /> : tab === "visits" ? <SalesVisitBoard companyId={companyId} account={account} canEdit={canEditVisits} personal={personal} showSummary /> : <>
+      <section className="card eva-sales-controls">
+        <h2>Filtros de ventas</h2>
+        <div className="eva-sales-filter-grid">
+          <label>Período<select value={range} onChange={(event) => { setRange(event.target.value); if (management && event.target.value === "custom") setAppliedRange({ from: period, to: viewEnd }); setPage(0); }}>
             <option value="month">Este mes</option><option value="week">Últimos 7 días</option><option value="rolling">Últimos 30 días</option><option value="custom">Rango de meses</option>
           </select></label>
-          {range === "custom" && <fieldset className="row"><legend>Rango de resultados</legend>
-            <label>Desde<DashboardPeriod value={period} onChange={(value) => { setPeriod(value); if (value > viewEnd) setViewEnd(value); setPage(0); }} /></label>
-            <label>Hasta<DashboardPeriod value={viewEnd} onChange={(value) => { setViewEnd(value); if (value < period) setPeriod(value); setPage(0); }} /></label>
+          {range === "custom" && <fieldset className="eva-sales-months"><legend>Rango de resultados</legend>
+            <div role="group" aria-label="Desde"><span>Desde</span><DashboardPeriod value={period} onChange={(value) => { setPeriod(value); if (value > viewEnd) setViewEnd(value); setPage(0); }} /></div>
+            <div role="group" aria-label="Hasta"><span>Hasta</span><DashboardPeriod value={viewEnd} onChange={(value) => { setViewEnd(value); if (value < period) setPeriod(value); setPage(0); }} /></div>
+            {management && <button type="button" onClick={() => { setAppliedRange({ from: period, to: viewEnd }); setRetry((value) => value + 1); }}>Consultar rango</button>}
           </fieldset>}
           {personal && <label>Cliente<select value={customer} onChange={(event) => { setCustomer(event.target.value); setPage(0); }}>
             <option value="">Todos los clientes</option>{customers.map((name) => <option key={name}>{name}</option>)}
@@ -221,24 +281,52 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
             <option value="date-desc">Fecha: más reciente</option><option value="date-asc">Fecha: más antigua</option>
             <option value="amount-desc">Importe: mayor a menor</option><option value="amount-asc">Importe: menor a mayor</option><option value="customer-asc">Cliente: A–Z</option><option value="customer-desc">Cliente: Z–A</option><option value="number-asc">Factura: ascendente</option><option value="number-desc">Factura: descendente</option>
           </select></label>
-          {(personal || query) && <label>Buscar cliente o factura<input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} /></label>}
+          <label>Buscar cliente o factura<input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} /></label>
           {(seller || location || route || payment || customer || minimum || maximum || query || sort !== "date-desc") && <button type="button" className="secondary" onClick={clearFilters}>Limpiar filtros</button>}
         </div>
         {invalidAmount && <p role="alert">Revisa el rango: el importe mínimo no puede superar el máximo y ambos deben ser números válidos.</p>}
       </section>
-      <section className="card eva-dashboard-chart"><h2>Comparativa de facturación mensual</h2>
-        {monthly.length ? monthly.map(([key,value]) => {
-          const max = Math.max(1, ...monthly.map(([,amount]) => amount));
-          return <div className="eva-chart-row" key={key}><span>{monthLabel.format(new Date(key + "T00:00Z"))}</span>
-            <progress aria-label={monthLabel.format(new Date(key + "T00:00Z"))} value={Math.max(0,value)} max={max} />
-            <strong>{money.format(value / 100)}</strong></div>;
-        }) : <p className="muted">No hay datos para comparar con estos filtros.</p>}
-        {latestMonth && previousMonth && <p className="muted">Comparación {monthLabel.format(new Date(latestMonth[0] + "T00:00Z"))} vs. {monthLabel.format(new Date(previousMonth[0] + "T00:00Z"))}: <strong>{monthChange === null ? "Sin base de comparación" : `${monthChange >= 0 ? "+" : ""}${monthChange.toFixed(1)}%`}</strong></p>}
-      </section>
+      {loading && <Loading>{progress || "Consultando ventas…"}</Loading>}
+      {error && <div className="eva-feedback" role="alert">
+        <strong>{/statement timeout/i.test(error) ? "La consulta excedió el tiempo de espera." : "No se pudo consultar el período."}</strong>
+        <p>{error}</p><button type="button" className="secondary" onClick={() => setRetry((value) => value + 1)}>Reintentar</button>
+      </div>}
+      {!loading && !error && !cache.length && <p className="eva-feedback" role="status">No hay ventas guardadas para este período.</p>}
+      {cache.some(({ source }) => source === "compact") && <p className="muted">Los importes históricos USD corresponden a la suma de líneas disponibles.</p>}
+      {(loading || error) && cache.length > 0 && <p role="status">Resultados parciales. Los totales incluyen únicamente los meses consultados correctamente.</p>}
+      {cache.length > 0 && <>
+      <DashboardMetrics items={[
+        { label: "Ventas facturadas", icon: "sales", value: cache.length ? money.format(total / 100) : "—" },
+        { label: "Facturas", icon: "invoice", value: cache.length ? filtered.length.toLocaleString("es") : "—" },
+        { label: "Clientes", icon: "people", value: cache.length ? new Set(filtered.map((row) => row.customer)).size.toLocaleString("es") : "—" },
+        { label: "Factura promedio", icon: "wallet", value: filtered.length ? money.format(total / filtered.length / 100) : "—" },
+      ]} />
+      <div className="eva-workbench-pair eva-sales-charts">
+        <section className="card">
+          <h2>{t("Facturación mensual", "Monthly invoicing")}</h2>
+          {filtered.length > 0 && <div className="eva-sales-chart-scroll">
+            <ol className="eva-sales-columns" data-signed={signedMonths}>
+              {monthly.map(([date, value]) => <li key={date}>
+                <strong title={formatCents(value)} aria-label={formatCents(value)}>{compactMoney.format(value / 100)}</strong>
+                <div className="eva-sales-column-track" aria-hidden="true">
+                  <span data-negative={value < 0} style={{ height: `${(signedMonths ? 50 : 100) * Math.abs(value) / monthlyScale}%` }} />
+                </div>
+                <span>{monthLabel.format(new Date(date + "T00:00Z"))}</span>
+              </li>)}
+            </ol>
+          </div>}
+          {!filtered.length && <p className="muted">Sin datos para estos filtros.</p>}
+          {filtered.length > 0 && latestMonth && previousMonth && <p className="muted">{t("Variación entre los dos últimos meses visibles", "Change across the last two visible months")}: <strong>{monthChange === null ? t("Sin base de comparación", "No comparison baseline") : `${monthChange >= 0 ? "+" : ""}${monthChange.toFixed(1)}%`}</strong></p>}
+        </section>
+        <section className="card">
+          <WorkbenchChart title={t("Principales clientes del período", "Top customers for the period")} format={formatCents}
+            items={periodRanking.map(([label, value]) => ({ label, value }))} />
+        </section>
+      </div>
       {personal && <div className="eva-report-grid">
         <section className="card eva-report-card"><h2>Clientes · volumen histórico</h2>
           <p className="muted">Acumulado desde la primera compra guardada en EVA, respetando los filtros activos.</p>
-          <ReportBars title="Top 10 clientes por facturación" items={[...rankedCustomers].sort((a,b)=>b.amount-a.amount).slice(0,10).map((row)=>({label:row.name,value:row.amount}))} />
+          <WorkbenchChart format={formatCents} title="Top 10 clientes por facturación" items={[...rankedCustomers].sort((a,b)=>b.amount-a.amount).slice(0,10).map((row)=>({label:row.name,value:row.amount}))} />
           <div className="table-scroll"><table className="eva-mobile-records"><thead><tr>
             <SortHeader label="Cliente" active={customerSort === "name-asc"} direction="asc" onClick={() => setCustomerSort("name-asc")} />
             <SortHeader label="Compras" active={customerSort.startsWith("amount-")} direction={customerSort === "amount-asc" ? "asc" : "desc"} onClick={() => setCustomerSort(customerSort === "amount-desc" ? "amount-asc" : "amount-desc")} />
@@ -248,7 +336,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
           </tr></thead><tbody>{sortedCustomers.slice(0,10).map((row) => <tr key={row.name}><td data-label="Cliente">{row.name}</td><td data-label="Compras">{money.format(row.amount/100)}</td><td data-label="Facturas">{row.count}</td><td data-label="Primera compra">{row.first}</td><td data-label="Última compra">{row.last}</td></tr>)}
             {!sortedCustomers.length && <tr><td colSpan={5}>Sin datos históricos.</td></tr>}</tbody></table></div>
           <h3>Clientes con menor volumen</h3>
-          <ReportBars title="10 clientes con menor facturación" items={[...rankedCustomers].sort((a,b)=>a.amount-b.amount).slice(0,10).map((row)=>({label:row.name,value:row.amount}))} />
+          <WorkbenchChart format={formatCents} title="10 clientes con menor facturación" items={[...rankedCustomers].sort((a,b)=>a.amount-b.amount).slice(0,10).map((row)=>({label:row.name,value:row.amount}))} />
           <div className="table-scroll"><table className="eva-mobile-records"><thead><tr>
             <SortHeader label="Cliente" active={customerLowSort === "name-asc"} direction="asc" onClick={() => setCustomerLowSort("name-asc")} />
             <SortHeader label="Compras acumuladas" active={customerLowSort.startsWith("amount-")} direction={customerLowSort === "amount-asc" ? "asc" : "desc"} onClick={() => setCustomerLowSort(customerLowSort === "amount-asc" ? "amount-desc" : "amount-asc")} />
@@ -257,7 +345,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
             {!rankedCustomers.length && <tr><td colSpan={3}>Sin datos históricos.</td></tr>}</tbody></table></div>
         </section>
         <section className="card eva-report-card"><h2>Rutas · rendimiento</h2>
-          <ReportBars title="Top 10 rutas por facturación" items={[...rankedRoutes].sort((a,b)=>b.amount-a.amount).slice(0,10).map((row)=>({label:row.name,value:row.amount}))} />
+          <WorkbenchChart format={formatCents} title="Top 10 rutas por facturación" items={[...rankedRoutes].sort((a,b)=>b.amount-a.amount).slice(0,10).map((row)=>({label:row.name,value:row.amount}))} />
           <div className="table-scroll"><table className="eva-mobile-records"><thead><tr>
             <SortHeader label="Ruta" active={routeSort === "name-asc"} direction="asc" onClick={() => setRouteSort("name-asc")} />
             <SortHeader label="Facturación" active={routeSort.startsWith("amount-")} direction={routeSort === "amount-asc" ? "asc" : "desc"} onClick={() => setRouteSort(routeSort === "amount-desc" ? "amount-asc" : "amount-desc")} />
@@ -290,6 +378,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
             <button className="secondary" disabled={(currentPage+1)*pageSize>=visible.length} onClick={() => setPage(currentPage+1)}>Siguiente<Icon name="right" /></button></div>
         </> : !loading && <p>{cache.length ? "Sin facturas para estos filtros." : "No hay facturas guardadas en EVA para este período."}</p>}
       </section>
+      </>}
     </>}
   </section>;
 }

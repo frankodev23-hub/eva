@@ -75,7 +75,15 @@ test("el puente acepta Business, consulta desde el inicio de NetSuite y cierra s
   const closed = [];
   let searchUrl;
   globalThis.chrome = {
-    runtime: { onMessageExternal: { addListener(callback) { listener = callback; } } },
+    runtime: {
+      onMessageExternal: { addListener(callback) { listener = callback; } },
+      onStartup: { addListener() {} },
+      onInstalled: { addListener() {} },
+    },
+    alarms: {
+      onAlarm: { addListener() {} },
+      async get() { return { periodInMinutes: 0.5 }; },
+    },
     tabs: {
       async query({ url }) {
         assert.equal(url, "https://5616726.app.netsuite.com/*");

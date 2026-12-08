@@ -156,6 +156,9 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
     });
   }
 
+  const [highlightedCustomer, setHighlightedCustomer] = useState<string>();
+  const highlighted = sortedCustomers.find((customer) => customer.internal_id === highlightedCustomer);
+
   function netSuiteLink(customer: Customer) {
     return savedAccount && <a target="_blank" rel="noopener noreferrer"
       href={`https://${savedAccount}.app.netsuite.com/app/common/entity/custjob.nl?id=${encodeURIComponent(customer.internal_id)}&whence=`}>
@@ -213,11 +216,15 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
       }}><Icon name="close" /> Limpiar filtros</button>}
     </div>
     {paging && <Loading>Cargando clientes…</Loading>}
+    <div className={highlighted ? "eva-workbench-pair eva-workbench-directory" : undefined}>
     <div className="table-scroll" aria-busy={paging}>
       <table className="eva-mobile-records">
         <thead><tr>{customerSortHeader("Cliente", "name")}{customerSortHeader("Ruta", "route")}{mode !== "sales" && customerSortHeader("Locación", "location")}{customerSortHeader("Teléfono", "phone")}{customerSortHeader("Términos", "terms")}{mode === "sales" && customerSortHeader("Saldo vencido", "overdue")}{mode === "business" && customerSortHeader("Sales Rep", "salesrep")}<th>Acciones</th>{mode !== "business" && <th>Seguimiento</th>}</tr></thead>
         <tbody key={customers.map(({ internal_id }) => internal_id).join(",")} className="eva-page-enter">{sortedCustomers.map((customer) => <tr key={customer.internal_id}>
-          <td data-label="Cliente">{customerName(customer)}</td>
+          <td data-label="Cliente"><button type="button" className="link eva-record-select"
+            aria-pressed={highlighted?.internal_id === customer.internal_id} onClick={() => setHighlightedCustomer(customer.internal_id)}>
+            {customerName(customer)}
+          </button></td>
           <td data-label="Ruta">{fieldValue(customer, "CAD Territory")}</td>
           {mode !== "sales" && <td data-label="Locación">{fieldValue(customer, "Customer Location")}</td>}
           <td data-label="Teléfono">{fieldValue(customer, "Phone")}</td>
@@ -234,6 +241,17 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
           })} aria-label="Hablar con EVA" title="Hablar con EVA"><Icon name="message" /></button></td>}
         </tr>)}</tbody>
       </table>
+    </div>
+    {highlighted && <aside className="eva-record-detail" aria-label={t("Detalle del cliente", "Customer details")}>
+      <h3>{customerName(highlighted)}</h3>
+      <dl className="eva-document-fields">
+        {(["Phone", "Terms", "CAD Territory", "Customer Location", "Sales Rep"] as const).map((field, index) => <div key={field}>
+          <dt>{[t("Teléfono", "Phone"), t("Términos", "Terms"), t("Ruta", "Route"), t("Locación", "Location"), t("Vendedor", "Sales rep")][index]}</dt>
+          <dd>{fieldValue(highlighted, field)}</dd>
+        </div>)}
+      </dl>
+      <button type="button" className="secondary" onClick={() => setDetail(highlighted)}><Icon name="view" />{t("Abrir ficha", "Open customer record")}</button>
+    </aside>}
     </div>
     {loaded && customers.length === 0 && <p className="muted">No hay clientes para esta búsqueda.</p>}
     {(page > 0 || customers.length > PAGE_SIZE) && <div className="row">

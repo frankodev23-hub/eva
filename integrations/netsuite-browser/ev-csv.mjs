@@ -457,9 +457,15 @@ export const reports = {
 export function buildEvUrl(name, mode, from, to) {
   if (!Object.hasOwn(reports, name)) throw new Error('Reporte EV desconocido.');
   const report = reports[name];
-  const url = new URL('https://5616726.app.netsuite.com/app/common/search/searchresults.nl');
+  const url = new URL('https://5616726.app.netsuite.com/app/common/search/searchresults.csv');
   url.searchParams.set('searchid', String(report.id));
-  url.searchParams.set('csv', 'CSV');
+  url.searchParams.set('csv', 'Export');
+  url.searchParams.set('OfficeXML', 'F');
+  url.searchParams.set('searchtype', ['customers','customerBalances'].includes(name) ? 'Customer' : ['items','inventory'].includes(name) ? 'Item' : 'Transaction');
+  if (name === 'customers' || name === 'items') {
+    const prefix = name === 'customers' ? 'Entity_LASTMODIFIEDDATE' : 'Item_LASTMODIFIEDDATE';
+    url.searchParams.set(prefix+'range','ALL'); url.searchParams.set(prefix,'ALL'); url.searchParams.set(prefix+'modi','WITHIN');
+  }
   if (report.snapshot) {
     if (mode !== 'all') throw new Error('Este reporte requiere una descarga completa.');
     return url.href;

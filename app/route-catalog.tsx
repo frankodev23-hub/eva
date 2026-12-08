@@ -125,9 +125,12 @@ export function RouteCatalogAdmin({ companyId, fleetOnly = false, initialKind }:
     finally { setSaving(false); }
   }
   const types = { ...labels, seller: "Vendedor" };
+  const [selectedKey, setSelectedKey] = useState("");
+  const entryKey = (entry: CatalogEntry) => JSON.stringify([entry.kind, entry.label, entry.territory]);
   const visible = entries.filter((entry) => entry.kind === filterKind &&
     (!filterTerritory || entry.territory === filterTerritory) &&
     entry.label.toLowerCase().includes(filterText.trim().toLowerCase()));
+  const selected = visible.find((entry) => entryKey(entry) === selectedKey);
   return <section className="card">
     <div className="billing-route-heading">
       <h2><Icon name={fleetOnly ? "truck" : "route"} /> {fleetOnly ? t("Choferes y vehículos", "Drivers and vehicles") : t("Catálogo de rutas", "Route catalog")}</h2>
@@ -151,15 +154,26 @@ export function RouteCatalogAdmin({ companyId, fleetOnly = false, initialKind }:
       <button type="button" className="secondary" disabled={saving} onClick={() => { setEditing(undefined); setEditError(""); }}>Cancelar</button>
       {editError && <p role="alert">{editError}</p>}
     </form>}
+    <div className={selected ? "eva-workbench-pair eva-workbench-directory" : undefined}>
     <div className="table-scroll"><table aria-label={t("Catálogo de rutas", "Route catalog")}>
       <thead><tr><th scope="col">{t("Nombre", "Name")}</th><th scope="col">{t("Territorio", "Territory")}</th>{fleetOnly && filterKind === "vehicle" && <th>Acciones</th>}</tr></thead>
-      <tbody>{visible.map((entry) => <tr key={JSON.stringify([entry.kind, entry.label, entry.territory])}>
-        <td>{entry.label}</td><td>{entry.territory || "Sin asignar"}</td>
+      <tbody>{visible.map((entry) => <tr key={entryKey(entry)}>
+        <td><button type="button" className="link eva-record-select" aria-pressed={selected === entry} onClick={() => setSelectedKey(entryKey(entry))}>{entry.label}</button></td><td>{entry.territory || "Sin asignar"}</td>
         {fleetOnly && entry.kind === "vehicle" && <td><button type="button" className="secondary" disabled={saving}
           onClick={() => { setEditing(entry); setEditError(""); }}><Icon name="edit" /> Editar</button></td>}
       </tr>)}
       {!visible.length && <tr><td colSpan={fleetOnly && filterKind === "vehicle" ? 3 : 2}>{t("Sin registros.", "No records.")}</td></tr>}</tbody>
     </table></div>
+    {selected && <aside className="eva-record-detail">
+      <h3>{selected.label}</h3>
+      <dl className="eva-document-fields">
+        <div><dt>{t("Tipo", "Type")}</dt><dd>{types[selected.kind]}</dd></div>
+        <div><dt>{t("Territorio", "Territory")}</dt><dd>{selected.territory || t("Sin asignar", "Unassigned")}</dd></div>
+      </dl>
+      {fleetOnly && selected.kind === "vehicle" && <button type="button" className="secondary" disabled={saving}
+        onClick={() => { setEditing(selected); setEditError(""); }}><Icon name="edit" />{t("Editar vehículo", "Edit vehicle")}</button>}
+    </aside>}
+    </div>
   </section>;
 }
 

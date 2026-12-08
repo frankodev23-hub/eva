@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./styles.css";
 import "./theme.css";
+import "./operations-ui.css";
 import { InstallProvider } from "./install-app";
 import { DialogDismissal } from "./dialog-dismissal";
 

@@ -37,6 +37,7 @@ export function Notifications({ company }: { company: string }) {
   const [pending, setPending] = useState<Task[]>([]);
   const [history, setHistory] = useState<Task[]>([]);
   const [completed, setCompleted] = useState(false);
+  const [selectedId, setSelectedId] = useState<string>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string>();
   const requestNumber = useRef(0);
@@ -94,28 +95,43 @@ export function Notifications({ company }: { company: string }) {
   }
 
   const tasks = completed ? history : pending;
+  const selected = tasks.find(({ id }) => id === selectedId);
   return <section className="card notification-panel" aria-label={t("Notificaciones", "Notifications")}>
     <div className="eva-dashboard-heading"><h2><Icon name="bell" /> {t("Notificaciones", "Notifications")}</h2>
       <span className="notification-count">{pending.length}{pending.length === 100 ? "+" : ""} {t("pendientes", "pending")}</span>
     </div>
-    <div className="row">
+    <div className="eva-button-group" role="group" aria-label={t("Estado de la tarea", "Task status")}>
       <button type="button" className="secondary" aria-pressed={!completed} onClick={() => setCompleted(false)}>{t("Pendientes", "Pending")}</button>
       <button type="button" className="secondary" aria-pressed={completed} onClick={() => setCompleted(true)}>{t("Completadas", "Completed")}</button>
     </div>
-    {error && <p role="alert">{error}</p>}
-    <div className="table-scroll"><table><thead><tr>
+    {error && <p className="eva-feedback" role="alert">{error}</p>}
+    <div className={selected ? "eva-workbench-pair eva-workbench-directory" : undefined}>
+    <div className="table-scroll"><table className="eva-mobile-records"><thead><tr>
       <th scope="col">{t("Cliente", "Customer")}</th><th scope="col">{t("Mensaje", "Message")}</th>
       <th scope="col">{t("Vencimiento", "Due")}</th><th scope="col">{t("Acciones", "Actions")}</th>
     </tr></thead><tbody>
-    {!tasks.length && <tr><td colSpan={4}>{completed ? t("Sin tareas completadas.", "No completed tasks.") : t("Sin tareas pendientes.", "No pending tasks.")}</td></tr>}
+    {!tasks.length && <tr><td colSpan={4} className="eva-empty-cell">{completed ? t("Sin tareas completadas.", "No completed tasks.") : t("Sin tareas pendientes.", "No pending tasks.")}</td></tr>}
     {tasks.map((task) => <tr key={task.id}>
-      <th scope="row">{task.customer_name}</th><td className="preserve-lines">{task.body}</td>
-      <td className={task.due_at && new Date(task.due_at) <= new Date() && !task.completed_at ? "task-overdue" : undefined}>
+      <th scope="row"><button type="button" className="link eva-record-select" aria-pressed={selected?.id === task.id}
+        onClick={() => setSelectedId(task.id)}>{task.customer_name}</button></th><td className="preserve-lines" data-label={t("Mensaje", "Message")}>{task.body}</td>
+      <td data-label={t("Vencimiento", "Due")} className={task.due_at && new Date(task.due_at) <= new Date() && !task.completed_at ? "task-overdue" : undefined}>
         {task.due_at ? new Date(task.due_at).toLocaleString(t("es-US", "en-US")) : "—"}</td>
-      <td><div className="row">
+      <td data-label={t("Acciones", "Actions")}><div className="row">
         {task.attachment_path && <button className="secondary" onClick={() => void attachment(task)}>{task.attachment_name || t("Descargar adjunto", "Download attachment")}</button>}
         {!task.completed_at && <button disabled={Boolean(busy)} onClick={() => void complete(task.id)}><Icon name="done" />{t("Completar", "Complete")}</button>}
       </div></td>
     </tr>)}</tbody></table></div>
+    {selected && <aside className="eva-record-detail" aria-label={t("Detalle del aviso", "Notification details")}>
+      <div className="eva-dashboard-heading"><h3>{selected.customer_name}</h3>
+        <button type="button" className="secondary" aria-label={t("Cerrar detalle", "Close details")} onClick={() => setSelectedId(undefined)}><Icon name="close" /></button>
+      </div>
+      <p className="preserve-lines">{selected.body}</p>
+      {selected.due_at && <p>{t("Vence el", "Due")} <time dateTime={selected.due_at}>{new Date(selected.due_at).toLocaleString(t("es-US", "en-US"))}</time></p>}
+      <div className="row">
+        {selected.attachment_path && <button type="button" className="secondary" onClick={() => void attachment(selected)}><Icon name="download" />{t("Descargar adjunto", "Download attachment")}</button>}
+        {!selected.completed_at && <button type="button" disabled={Boolean(busy)} onClick={() => void complete(selected.id)}><Icon name="done" />{t("Completar", "Complete")}</button>}
+      </div>
+    </aside>}
+    </div>
   </section>;
 }

@@ -19,6 +19,7 @@ from .general_credit_excel import parse_general_credit_csv, parse_general_credit
 from .customer_excel import MAX_UPLOAD, customers_modified_between, parse_customers
 from .followup import router as followup_router
 from .route_sheet import router as route_sheet_router
+from .ev_import import router as ev_import_router
 
 load_dotenv(".env.local")
 
@@ -37,6 +38,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="EVA", lifespan=lifespan)
 app.include_router(followup_router)
 app.include_router(route_sheet_router)
+app.include_router(ev_import_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[os.getenv("EVA_WEB_ORIGIN", "http://localhost:3000")],
@@ -320,7 +322,8 @@ async def sync_general_credit_report(
 async def export_credit_month(company_id: UUID, request: Request, month: str, report: Literal["ph","midway"],
                               credentials: HTTPAuthorizationCredentials = Security(bearer),
                               location: str | None = Query(None, max_length=250),
-                              ph_movement: Literal["all", "credit", "return"] = "all"):
+                              ph_movement: Literal["all", "credit", "return"] = "all",
+                              category: Literal["GNA", "Mix"] | None = None):
     try:
         first = date.fromisoformat(month + "-01").isoformat()
     except ValueError as error:
@@ -329,7 +332,7 @@ async def export_credit_month(company_id: UUID, request: Request, month: str, re
         "target_company": str(company_id), "target_month": first, "target_location": location,
     },
                         credentials.credentials)
-    workbook = await run_in_threadpool(build_credit_workbook, payload["rows"], report, ph_movement)
+    workbook = await run_in_threadpool(build_credit_workbook, payload["rows"], report, ph_movement, category)
     suffix = {"credit": "-creditos", "return": "-retornos"}.get(ph_movement, "") if report == "ph" else ""
     return Response(workbook, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{report}{suffix}-{first[:7]}.xlsx"'})
