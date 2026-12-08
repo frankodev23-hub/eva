@@ -10,7 +10,7 @@ export function requestNetSuite<T>(payload: object, signal?: AbortSignal): Promi
     const runtime = (globalThis as { chrome?: { runtime?: Runtime } }).chrome?.runtime;
     const origin = globalThis.location?.origin;
     if (!runtime?.sendMessage) {
-      reject(new Error(`EVA no puede contactar la extensión CAD 1.9.29 desde ${origin ?? "esta página"}. Comprueba que esté activa y configurada para este origen.`));
+      reject(new Error(`EVA no puede contactar la extensión EVA CAD desde ${origin ?? "esta página"}. Comprueba que esté activa y configurada para este origen.`));
       return;
     }
     if (signal?.aborted) { reject(signal.reason); return; }
@@ -24,7 +24,7 @@ export function requestNetSuite<T>(payload: object, signal?: AbortSignal): Promi
       signal?.removeEventListener("abort", cancel);
       if (runtime.lastError || !reply || typeof reply !== "object") {
         const detail = runtime.lastError?.message;
-        reject(new Error(`Sin respuesta de CAD 1.9.29 en ${origin ?? "esta página"}.${detail ? ` Chrome: ${detail}` : ""}`));
+        reject(new Error(`Sin respuesta de EVA CAD en ${origin ?? "esta página"}.${detail ? ` Chrome: ${detail}` : ""}`));
       } else if ("error" in reply && typeof reply.error === "string") {
         reject(new Error(reply.error));
       } else {
