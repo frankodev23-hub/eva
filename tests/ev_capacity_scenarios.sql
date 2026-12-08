@@ -1,5 +1,5 @@
 DO $$
-DECLARE s record; f text; typ text; expr text; hcols text; lcols text; hexprs text; lexprs text; checks text; header_fields text[]; line_fields text[]; n bigint; docs bigint; bad bigint; b bigint; hb bigint; lb bigint; db bigint; results jsonb := '[]'; total numeric := 0; total_reused numeric := 0; total_half numeric := 0; is_header boolean; is_num boolean; sample_company uuid := '32a84624-e9e4-45da-af42-e9446f8f45a9';
+DECLARE s record; f text; typ text; expr text; hcols text; lcols text; hexprs text; lexprs text; checks text; header_fields text[]; line_fields text[]; n bigint; docs bigint; bad bigint; b bigint; hb bigint; lb bigint; db bigint; results jsonb := '[]'; total numeric := 0; total_reused numeric := 0; total_half numeric := 0; is_header boolean; is_num boolean; sample_company uuid := current_setting('eva.test_company_id')::uuid;
 BEGIN
  PERFORM set_config('lock_timeout','5s',true);
  FOR s IN SELECT * FROM (VALUES ('salesDetails','sales_details','internal_id',7623374::bigint),('salesOrders','sales_orders','sales_order_id',7480566::bigint),('fulfillments','item_fulfillments','fulfillment_id',6546009::bigint)) v(source,table_name,id_field,historical_rows) LOOP

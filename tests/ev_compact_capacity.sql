@@ -1,5 +1,5 @@
 DO $$
-DECLARE s record; cols text; exprs text; n bigint; b bigint; bad bigint; f text; typ text; expr text; sample_company uuid := '32a84624-e9e4-45da-af42-e9446f8f45a9';
+DECLARE s record; cols text; exprs text; n bigint; b bigint; bad bigint; f text; typ text; expr text; sample_company uuid := current_setting('eva.test_company_id')::uuid;
 BEGIN
  PERFORM set_config('lock_timeout','5s',true);
  CREATE TEMP TABLE ev_capacity_result(source text, sample_rows bigint, bytes bigint, bytes_per_row numeric, historical_rows bigint, projected_gib numeric) ON COMMIT DROP;
