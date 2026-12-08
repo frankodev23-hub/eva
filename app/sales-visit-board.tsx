@@ -6,6 +6,7 @@ import { message, supabase } from "./client";
 import { CustomerDialog, type Customer } from "./customer-catalog";
 import { Loading } from "./dashboard-ui";
 import { Icon } from "./eva-icon";
+import { WorkbenchChart } from "./workbench-chart";
 import styles from "./sales-visit-board.module.css";
 
 type Stop = { customer_id: string; customer_name: string; seller: string; route: string; location: string };
@@ -138,6 +139,11 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
       <div><Icon name="wallet" /> Cobrado <strong>{new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(
         visible.reduce((total, visit) => total + Number(visit.amount ?? 0), 0))}</strong></div>
     </div>}
+    {showSummary && !loading && !error && visible.length > 0 && <section className="card">
+      <WorkbenchChart title={t("Volumen de visitas por fecha", "Visits by date")}
+        items={days.map((day) => ({ label: dateFormat.format(new Date(day + "T00:00Z")),
+          value: visible.filter((visit) => visit.visit_date === day).length })).filter(({ value }) => value > 0)} />
+    </section>}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     {loading ? <Loading>Cargando visitas…</Loading> : <div key={start + end} className={`${styles.days} eva-page-enter`}>
       {days.map((day) => {

@@ -1,33 +1,77 @@
+.management {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(15rem, 1fr);
+  align-items: start;
+  gap: 1rem;
+}
+
+.management > section { min-width: 0; margin: 0; }
+.directory { margin-block-end: 1rem; }
+.filters {
+  display: grid;
+  grid-template-columns: minmax(0, 22rem) minmax(9rem, 12rem);
+  gap: .65rem;
+  margin: .4rem 0 .85rem;
+}
 .form {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: end;
-  gap: .75rem;
+  gap: .8rem;
   padding: .5rem 0;
 }
-
-.roleFields {
-  display: grid;
-  grid-template-columns: minmax(10rem, .8fr) minmax(0, 2fr);
-  align-items: end;
-  gap: .75rem;
-  flex: 1 0 100%;
+.form > button { grid-column: 1 / -1; justify-self: start; }
+.form > .permissions { grid-column: 1 / -1; }
+.filters label, .form label { min-width: 0; }
+.filters :is(input,select), .form label > :is(input:not([type="checkbox"]),select) {
+  width: 100%;
+  min-width: 0;
 }
-
+.roleFields { display: contents; }
 .permissions {
+  grid-column: 1 / -1;
   min-width: 0;
   margin: 0;
-  padding: .35rem .5rem;
-  border: 1px solid var(--border, #adb5cb);
-  border-radius: .5rem;
+  padding: .6rem;
+  border: 1px solid var(--border);
+  border-radius: .65rem;
 }
-
 .permissions legend { padding-inline: .25rem; font-weight: 600; font-size: .85rem; }
-.options { display: flex; flex-wrap: wrap; gap: .35rem .85rem; }
-.form .options label { display: inline-flex; align-items: center; gap: .35rem; min-height: 1.65rem; }
+.options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .35rem; }
+.form .options label {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: 42px;
+  padding: .35rem .45rem;
+  border: 1px solid var(--border);
+  border-radius: .45rem;
+  overflow-wrap: anywhere;
+}
+.options label:has(input:checked) { background: var(--accent-soft); color: var(--accent-ink); }
 .form .options input { width: 1rem; height: 1rem; min-height: 0; padding: 0; margin: 0; flex: 0 0 auto; }
-.options small { opacity: .8; }
+.options small { color: var(--muted); }
+.invitation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+  padding: .65rem 0;
+  border-top: 1px solid var(--border);
+}
+.invitation > span { flex: 1 1 16rem; overflow-wrap: anywhere; }
+.roleList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  list-style: none;
+  padding: 0;
+}
+.roleList li { border-radius: .5rem; padding: .25rem .45rem; background: var(--soft); overflow-wrap: anywhere; }
 
-@media (max-width: 700px) {
-  .roleFields { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 900px) {
+  .management { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .filters, .form { grid-template-columns: minmax(0, 1fr); }
 }

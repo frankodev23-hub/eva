@@ -9,6 +9,7 @@ import { Loading } from "./dashboard-ui";
 import { DeliveryResults } from "./driver-workspace";
 import { SalesVisitBoard } from "./sales-visit-board";
 import { Icon } from "./eva-icon";
+import { WorkbenchChart } from "./workbench-chart";
 import { type CustomerBalance, type OpenInvoice, type Snapshot } from "./netsuite-sync";
 import styles from "./receivables-dashboard.module.css";
 
@@ -162,11 +163,10 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0 }
           </li>)}</ul>}
           {!selected && !visible.some((item) => age(item) > 0) && <p className={styles.muted}>{t("Sin vencimientos verificados.", "No verified overdue invoices.")}</p>}
         </section>
-        <section className={styles.card}><h2>{t("Antigüedad del saldo", "Aging")}</h2>
-          {aging.map(({ label, rows }, index) => <div className={styles.aging} key={label}>
-            <span>{label}</span><strong>{metric(sum(rows))}</strong>
-            <progress className={styles[`age${index}`]} aria-label={label} value={sum(rows)} max={sum(invoices) || 1} />
-          </div>)}
+        <section className={styles.card}>
+          <WorkbenchChart title={t("Antigüedad del saldo", "Balance aging")}
+            items={snapshot ? aging.map(({ label, rows }) => ({ label, value: sum(rows) })) : []}
+            format={metric} empty={t("Sin cartera sincronizada.", "No synced portfolio.")} />
         </section>
       </aside>
     </div>

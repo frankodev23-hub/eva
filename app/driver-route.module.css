@@ -33,3 +33,18 @@
   .week button { min-height: 38px; }
   .stops { grid-template-columns: minmax(0,1fr); }
 }
+
+.stop[data-next="true"] {
+  --mark: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.nextLabel { display: block; margin-bottom: .25rem; color: var(--accent-ink); font-size: .75rem; font-weight: 700; }
+.stop[data-next="true"] button[data-register] { background: var(--action); color: var(--on-action); }
+.stop .actions button, .controls button, .controls input { min-height: 44px; }
+.stop .actions button { min-width: 44px; }
+@media (max-width: 405px) {
+  .stop { grid-template-columns: minmax(0,1fr); }
+  .actions { justify-content: flex-end; }
+  .controls { flex-wrap: wrap; }
+}

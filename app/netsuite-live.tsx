@@ -67,7 +67,15 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   const [invoiceTerritory, setInvoiceTerritory] = useState(territory || "");
   const [sellerFilter, setSellerFilter] = useState("");
   const [routeFilter, setRouteFilter] = useState("");
+  const [query, setQuery] = useState("");
+  const [selectedKey, setSelectedKey] = useState("");
+  const [pane, setPane] = useState<"inbox" | "detail" | "routes">("inbox");
+  const paneHeading = useRef<HTMLHeadingElement>(null);
+  const inboxHeading = useRef<HTMLHeadingElement>(null);
+  const routeHeading = useRef<HTMLHeadingElement>(null);
+  const normalizedQuery = key(query.trim());
   const filteredMatches = matches.filter((row) =>
+    (!normalizedQuery || key(`${row.customer} ${row.document}`).includes(normalizedQuery)) &&
     (!invoiceTerritory || key(row.assignment?.location || "") === key(invoiceTerritory)) &&
     (documentType === "all" || row.kind === documentType) &&
     (!sellerFilter || key(row.assignment?.seller || "") === key(sellerFilter)) &&
@@ -479,10 +487,29 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
     finally { setExporting(false); }
   }
 
-  return <div className="billing-split billing-workbench">
+  const selected = filteredMatches.find((row) => row.key === selectedKey);
+  const selectedAdded = selected && assignedRows.some((entry) => entry.addedBy === user && sameDocument(entry, selected));
+
+  function showPane(next: typeof pane) {
+    setPane(next);
+    if (window.matchMedia("(max-width: 1279px)").matches) {
+      const heading = next === "detail" ? paneHeading : next === "routes" ? routeHeading : inboxHeading;
+      requestAnimationFrame(() => heading.current?.focus());
+    }
+  }
+
+  return <div className="billing-workbench eva-billing-d" data-pane={pane}>
     <h2 id="billing-heading"><Icon name="invoice" /> {t("Facturación", "Billing")}</h2>
-    <h2 id="route-heading"><Icon name="calendar" /> {t("Hojas de ruta", "Route sheets")}</h2>
-    <section className="billing-pane billing-results billing-compact" aria-label="Documentos de facturación">
+    <div className="eva-billing-switch eva-button-group" role="group" aria-label={t("Vista de facturación", "Billing view")}>
+      <button type="button" className="secondary" aria-controls="eva-billing-inbox" aria-pressed={pane === "inbox"} onClick={() => showPane("inbox")}>{t("Bandeja", "Inbox")}</button>
+      <button type="button" className="secondary" aria-controls="eva-billing-detail" aria-pressed={pane === "detail"} disabled={!selected} onClick={() => showPane("detail")}>{t("Detalle", "Details")}</button>
+      <button type="button" className="secondary" aria-controls="billing-route-day" aria-pressed={pane === "routes"} onClick={() => showPane("routes")}>{t("Hoja de ruta", "Route sheet")}</button>
+    </div>
+    <section id="eva-billing-inbox" className="billing-pane billing-compact eva-billing-inbox" aria-labelledby="eva-inbox-title">
+    <h3 id="eva-inbox-title" ref={inboxHeading} tabIndex={-1}><Icon name="invoice" /> {t("Bandeja de documentos", "Document inbox")}</h3>
+    <label className="eva-billing-search">{t("Buscar cliente o documento", "Search customers or documents")}
+      <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} />
+    </label>
     <div className="billing-search">
       <div className="row billing-periods" role="group" aria-label={t("Período", "Period")}>
         <button type="button" className="secondary" aria-pressed={period === "today"} onClick={() => setPeriod("today")}>{t("Hoy", "Today")}</button>
@@ -494,50 +521,66 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
         <label>{t("Hasta", "To")}<input type="date" value={range.to} onChange={(event) => setRange({ ...range, to: event.target.value })} /></label>
       </div>}
     </div>
-    <div className="table-scroll">
-      <table aria-label="Documentos abiertos en EVA">
-        <thead><tr><th colSpan={8}><div className="billing-head-filters">
-      <label>{t("Tipo", "Type")}<select value={documentType} onChange={(event) => setDocumentType(event.target.value)}>
-        <option value="all">{t("Facturas y créditos", "Invoices and credits")}</option><option value="INVOICE">{t("Facturas", "Invoices")}</option><option value="CREDIT">{t("Créditos", "Credits")}</option>
-      </select></label>
-      <label>{t("Territorio", "Territory")}<select value={invoiceTerritory} onChange={(event) => setInvoiceTerritory(event.target.value)}>
-        <option value="">{t("Todos los territorios", "All territories")}</option>
-        {invoiceTerritories.map((name) =>
-          <option key={name} value={name}>{name}</option>)}
-      </select></label>
-        </div></th></tr><tr><th>{t("Acción", "Action")}</th><th>{t("Cliente", "Customer")}</th><th>{t("Documento", "Document")}</th>
-          <th>{t("Fecha", "Date")}</th><th>{t("Saldo", "Balance")}</th>
-          <th>{t("Ruta", "Route")}<select aria-label={t("Filtrar ruta", "Filter route")} value={routeFilter} onChange={(event) => setRouteFilter(event.target.value)}>
-            <option value="">{t("Todas", "All")}</option>{resultRoutes.map((name) => <option key={name}>{name}</option>)}
-          </select></th>
-          <th>{t("Vendedor", "Sales rep")}<select aria-label={t("Filtrar vendedor", "Filter sales rep")} value={sellerFilter} onChange={(event) => setSellerFilter(event.target.value)}>
-            <option value="">{t("Todos", "All")}</option>{resultSellers.map((name) => <option key={name}>{name}</option>)}
-          </select></th><th>{t("Comentarios", "Comments")}</th></tr></thead>
-        <tbody>{filteredMatches.map((row) => {
-          const added = assignedRows.some((entry) => entry.addedBy === user && sameDocument(entry, row));
-          return <tr key={row.key} data-route-added={added || undefined}>
-            <td><button type="button" className="secondary"
-              disabled={exporting || !readyToPersist || row.unavailable === "Saldo no disponible"}
-              aria-label={`Agregar ${row.document} a ${draft.name}`} title={t("Agregar a la hoja de ruta", "Add to route sheet")}
-              onClick={() => addToRoute(row)}><Icon name="plus" /></button>
-              {added && <span className="billing-added-label">{t("Agregado", "Added")}</span>}</td>
-            <td>{row.customer}</td><td>{row.invoiceId && /^[1-9]\d{0,17}$/.test(row.invoiceId)
-              ? <a href={`https://5616726.app.netsuite.com/app/accounting/transactions/${row.kind === "CREDIT" ? "custcred" : "custinvc"}.nl?id=${row.invoiceId}`}
-                  target="_blank" rel="noopener noreferrer">{row.document}</a>
-              : row.document}</td><td>{displayRouteDate(row.date)}</td><td>{row.unavailable === "Saldo no disponible" ? "—" : money.format(row.amount)}
-              {row.unavailable && <small className="billing-balance-label">{row.unavailable}</small>}</td>
-            <td>{row.assignment?.route.trim() || "—"}</td>
-            <td title={row.assignment?.seller}>{row.assignment?.seller.trim().split(/\s+/)[0] || "—"}</td>
-            <td>{row.comments || "—"}</td>
-          </tr>;
-        })}
-        {!filteredMatches.length && <tr><td colSpan={8}>{busy ? "Consultando…" : "Sin documentos disponibles."}</td></tr>}
-        </tbody>
-      </table>
-    </div>
-    {error && <p role="alert">{error}</p>}
+    <details className="eva-billing-filters">
+      <summary>{t("Filtros de documentos", "Document filters")}</summary>
+      <div className="eva-billing-filter-grid">
+        <label>{t("Tipo", "Type")}<select value={documentType} onChange={(event) => setDocumentType(event.target.value)}>
+          <option value="all">{t("Facturas y créditos", "Invoices and credits")}</option>
+          <option value="INVOICE">{t("Facturas", "Invoices")}</option>
+          <option value="CREDIT">{t("Créditos", "Credits")}</option>
+        </select></label>
+        <label>{t("Territorio", "Territory")}<select value={invoiceTerritory} onChange={(event) => setInvoiceTerritory(event.target.value)}>
+          <option value="">{t("Todos los territorios", "All territories")}</option>
+          {invoiceTerritories.map((name) => <option key={name}>{name}</option>)}
+        </select></label>
+        <label>{t("Ruta", "Route")}<select value={routeFilter} onChange={(event) => setRouteFilter(event.target.value)}>
+          <option value="">{t("Todas", "All")}</option>{resultRoutes.map((name) => <option key={name}>{name}</option>)}
+        </select></label>
+        <label>{t("Vendedor", "Sales rep")}<select value={sellerFilter} onChange={(event) => setSellerFilter(event.target.value)}>
+          <option value="">{t("Todos", "All")}</option>{resultSellers.map((name) => <option key={name}>{name}</option>)}
+        </select></label>
+      </div>
+    </details>
+    <p role="status" className="muted">{busy ? t("Consultando…", "Loading…") :
+      filteredMatches.length ? `${filteredMatches.length} ${t("documentos", "documents")}` : t("Sin documentos para estos filtros.", "No documents match these filters.")}</p>
+    {error && <p className="eva-feedback" role="alert">{error}</p>}
+    {filteredMatches.length > 0 && <ul className="eva-billing-list">
+      {filteredMatches.map((row) => <li key={row.key}>
+        <button className="secondary eva-billing-document" type="button" aria-pressed={selected?.key === row.key}
+          onClick={() => { setSelectedKey(row.key); showPane("detail"); }}>
+          <strong>{row.document}</strong>
+          <strong>{row.unavailable === "Saldo no disponible" ? "—" : money.format(row.amount)}</strong>
+          <span>{row.customer}</span><small>{displayRouteDate(row.date)}</small>
+        </button>
+      </li>)}
+    </ul>}
+    </section>
+    <section id="eva-billing-detail" className="billing-pane eva-billing-detail" aria-labelledby="eva-document-title">
+      <h3 id="eva-document-title" ref={paneHeading} tabIndex={-1}><Icon name="view" /> {t("Detalle del documento", "Document details")}</h3>
+      {!selected ? <p className="muted">{t("Selecciona un documento de la bandeja.", "Select a document from the inbox.")}</p> : <>
+        <h4>{selected.document}</h4>
+        <dl className="eva-document-fields">
+          <div><dt>{t("Cliente", "Customer")}</dt><dd>{selected.customer}</dd></div>
+          <div><dt>{t("Fecha", "Date")}</dt><dd>{displayRouteDate(selected.date)}</dd></div>
+          <div><dt>{t("Saldo", "Balance")}</dt><dd>{selected.unavailable === "Saldo no disponible" ? "—" : money.format(selected.amount)}</dd></div>
+          {selected.unavailable && <div><dt>{t("Estado", "Status")}</dt><dd>{selected.unavailable}</dd></div>}
+          <div><dt>{t("Ruta", "Route")}</dt><dd>{selected.assignment?.route.trim() || "—"}</dd></div>
+          <div><dt>{t("Vendedor", "Sales rep")}</dt><dd>{selected.assignment?.seller.trim() || "—"}</dd></div>
+          {selected.comments && <div><dt>{t("Comentarios", "Comments")}</dt><dd>{selected.comments}</dd></div>}
+        </dl>
+        {selected.invoiceId && /^[1-9]\d{0,17}$/.test(selected.invoiceId) &&
+          <a href={`https://5616726.app.netsuite.com/app/accounting/transactions/${selected.kind === "CREDIT" ? "custcred" : "custinvc"}.nl?id=${selected.invoiceId}`}
+            target="_blank" rel="noopener noreferrer">{t("Abrir en NetSuite", "Open in NetSuite")}</a>}
+        <div className="eva-billing-assign">
+          <small>{draft.name}</small>
+          <button type="button" disabled={exporting || !readyToPersist || selected.unavailable === "Saldo no disponible"}
+            onClick={() => addToRoute(selected)}><Icon name="plus" />{t("Agregar a la hoja de ruta", "Add to route sheet")}</button>
+          {selectedAdded && <small role="status">{t("Agregado a una hoja de ruta", "Added to a route sheet")}</small>}
+        </div>
+      </>}
     </section>
     <section id="billing-route-day" className="billing-pane billing-compact" aria-labelledby="route-heading">
+    <h3 id="route-heading" ref={routeHeading} tabIndex={-1}><Icon name="calendar" /> {t("Hoja de ruta", "Route sheet")}</h3>
     <div className="route-workbench-heading">
       <div className="row route-day-controls">
         <label><input aria-label="Fecha de ruta" title="Fecha de ruta" type="date" value={book.date} disabled={exporting}

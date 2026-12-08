@@ -55,6 +55,6 @@ export function LocationSettings({ companyId, locations }: { companyId: string; 
       <label>{t("Dirección", "Address")}<input name="address" maxLength={500} defaultValue={existing?.address} /></label>
       <button disabled={busy}><Icon name="save" />{t("Guardar", "Save")}</button>
     </form>}
-    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    {error && <p className="eva-feedback" role="alert">{error}</p>}{notice && <p className="eva-feedback" role="status">{notice}</p>}
   </section>;
 }

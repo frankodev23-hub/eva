@@ -6,6 +6,7 @@ import { supabase, message } from "./client";
 import { CustomerDialog, customerName, type Customer } from "./customer-catalog";
 import type { DriverFinanceStop } from "./customer-finances";
 import { Icon } from "./eva-icon";
+import { WorkbenchChart } from "./workbench-chart";
 import { useTeamDriverCatalog } from "./route-catalog";
 import routeStyles from "./driver-route.module.css";
 import styles from "./sales-visit-board.module.css";
@@ -117,8 +118,19 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
         <Icon name="route" /> <span>{link === null ? "Conductor sin vincular en Equipo." : "Sin rutas para este día."}</span>
         {previousRoute && <button type="button" className="secondary" onClick={() => changeDay(previousRoute)}>Ver ruta anterior</button>}
       </div>}
+    {current && !current.error && recorded && !recorded.error && routes.size > 0 && <section className="card">
+      <WorkbenchChart title="Paradas por registrar y registradas"
+        items={[...routes.values()].reduce((counts, stops) => {
+          for (const stop of stops) {
+            const index = deliveries.get(JSON.stringify([stop.sheet_id, stop.row_key]))?.outcome ? 1 : 0;
+            counts[index].value++;
+          }
+          return counts;
+        }, [{ label: "Por registrar", value: 0 }, { label: "Registradas", value: 0 }])} />
+    </section>}
     {[...routes].map(([sheet, stops]) => {
       const lastRecorded = stops.findLastIndex(({row_key}) => deliveries.get(JSON.stringify([sheet,row_key]))?.outcome);
+      const nextStop = stops.findIndex(({row_key}) => !deliveries.get(JSON.stringify([sheet,row_key]))?.outcome);
       return <section key={sheet} className={routeStyles.group}>
         <h3><Icon name="route" /> {stops[0].route || "Hoja de ruta"} <small>{stops.length}</small></h3>
         <div className={routeStyles.stops}>
@@ -132,8 +144,9 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
             const missed = !delivery?.outcome && index < lastRecorded;
             const state = delivery?.outcome ?? (missed ? "missed" : "pending");
             const status = missed ? "Falta registrar esta parada" : outcomes[delivery?.outcome as keyof typeof outcomes] ?? "Pendiente";
-            return <article className={routeStyles.stop} key={stop.row_key} data-state={state}>
+            return <article className={routeStyles.stop} key={stop.row_key} data-state={state} data-next={index === nextStop}>
               <div className={routeStyles.stopInfo}>
+                {index === nextStop && <small className={routeStyles.nextLabel}>Próxima parada</small>}
                 <h4 title={name}><span className={routeStyles.marker} role="img" aria-label={status} title={status} />{name}</h4>
                 <p title={address}><Icon name="mapPin" />{address || "Dirección sin registrar"}</p>
               </div>

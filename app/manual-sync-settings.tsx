@@ -49,12 +49,12 @@ export function ManualSyncSettings({ companyId, roles }: {
     }
   }
 
-  return <section className="card">
-    <h3>{t("Actualización manual de NetSuite", "Manual NetSuite updates")}</h3>
-    {error && <p role="alert">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
+  return <section className="card eva-settings-wide eva-sync-settings">
+    <h2>{t("Actualización manual de NetSuite", "Manual NetSuite updates")}</h2>
+    {error && <p className="eva-feedback" role="alert">{error}</p>}
+    {notice && <p className="eva-feedback" role="status">{notice}</p>}
     <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
-      <fieldset disabled={!settings || busy}>
+      <fieldset className="eva-sync-editor" disabled={!settings || busy}>
         <label>{t("Rol", "Role")}
           <select value={role} onChange={(event) => {
             const id = event.target.value;
@@ -69,12 +69,12 @@ export function ManualSyncSettings({ companyId, roles }: {
         </label>
         {enabled && <fieldset>
           <legend>{t("Datos que puede actualizar", "Data this role can refresh")}</legend>
-          {netSuiteSyncReports.map(({ id, es, en }) => <label key={id}>
+          <div className="eva-sync-options">{netSuiteSyncReports.map(({ id, es, en }) => <label key={id}>
             <input type="checkbox" checked={selection.includes(id)} onChange={(event) => {
               setSelection(event.target.checked ? [...selection, id] : selection.filter((report) => report !== id));
             }} />
             {t(es, en)}
-          </label>)}
+          </label>)}</div>
         </fieldset>}
         <button type="submit" className="secondary" disabled={enabled && !selection.length}>{t("Guardar permisos", "Save permissions")}</button>
       </fieldset>

@@ -598,8 +598,13 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
     finally { setBusy(false); }
   }
 
-  return <section className="card">
-    <h2>{t("Créditos y Retornos", "Credits and returns")}</h2>
+  return <section className={styles.workspace}>
+    <div className={styles.workspaceHeading}>
+      <h1><Icon name="invoice" />{t("Créditos y Retornos", "Credits and returns")}</h1>
+      {section !== "draft" && <button type="button" disabled={busy} onClick={() => {
+        if (section === "saved") startDraft(); else setSection("draft");
+      }}><Icon name="plus" />{draftId && section !== "saved" ? t("Volver al crédito", "Return to credit") : t("Nuevo crédito", "New credit")}</button>}
+    </div>
     <dialog ref={workflowDialog} className={`${styles.productDialog} ${styles.confirmation} ${styles.workflowConfirmation}`}
       aria-labelledby={`${tabsId}-workflow-title`} aria-describedby={`${tabsId}-workflow-description`}
       onCancel={() => setConfirmation(undefined)}>
@@ -647,8 +652,8 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
           document.getElementById(`${tabsId}-${next}`)?.focus();
         }} aria-label={tab === "draft" && draftId ? "Editar crédito" : label}><Icon name={icon} /><span className={styles.fullTab}>{tab === "draft" && draftId ? "Editar crédito" : label}</span><span className={styles.shortTab}>{tab === "draft" && draftId ? "Editar" : short}</span></button>)}
     </div>
-    <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${section}`}>
-    {section === "dashboard" || section === "reports" ? <CreditMonthlyReports key={section} companyId={companyId} token={token} dashboard={section === "dashboard"} userLocation={userLocation} /> : section === "catalog" ? <CreditProductCatalog key={catalogVersion} companyId={companyId} /> : section === "saved" ? <section className={styles.saved} aria-label="Créditos guardados">
+    <div className={styles.workspacePanel} role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${section}`}>
+    {section === "dashboard" || section === "reports" ? <CreditMonthlyReports companyId={companyId} token={token} dashboard={section === "dashboard"} userLocation={userLocation} onOpenReports={() => setSection("reports")} onOpenSaved={() => setSection("saved")} /> : section === "catalog" ? <CreditProductCatalog key={catalogVersion} companyId={companyId} /> : section === "saved" ? <section className={styles.saved} aria-label="Créditos guardados">
       {error && <p role="alert">{error}</p>}
       <div className={styles.reportToolbar}>
       <label>Cliente o PO<input type="search" value={savedQuery} maxLength={100} onChange={(event) => { setSavedQuery(event.target.value); setSavedPage(0); }} /></label>

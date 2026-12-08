@@ -4,6 +4,7 @@ import { AccountMenu, PortalLanguage, usePortalText } from "./account-menu";
 import { FollowupDialog } from "./followup";
 import { ThemeButton } from "./theme-button";
 import { Icon } from "./eva-icon";
+import { WorkbenchChart } from "./workbench-chart";
 
 import type { Session } from "@supabase/supabase-js";
 import Link from "next/link";
@@ -22,12 +23,11 @@ import { Loading } from "./dashboard-ui";
 import { SalesDashboard } from "./sales-dashboard";
 import { SalesVisitBoard } from "./sales-visit-board";
 import { ReceivablesDashboard } from "./receivables-dashboard";
-import receivablesStyles from "./receivables-dashboard.module.css";
 import { CreditWorkspace } from "./credit-workspace";
 import teamStyles from "./team-editor.module.css";
 import { RouteCatalogAdmin, useTeamDriverCatalog } from "./route-catalog";
 import { NotificationBell, Notifications } from "./notifications";
-import { Fragment, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 type Company = { id: string; name: string; netsuite_account: string | null };
 type PortalMode = "business" | "registration";
@@ -45,14 +45,16 @@ type BusinessStats = {
 };
 type Pending = { company_id: string; company_name: string; expires_at: string };
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, children, className = "" }: { title: string; children: ReactNode; className?: string }) {
   const icons = { Empleados: "people", "Invitar empleado": "plus", Roles: "settings", "Tus invitaciones": "bell", "Acceso Business": "grid" } as const;
   const icon = icons[title as keyof typeof icons];
-  return <section className="card"><h2 className="eva-section-heading">{icon && <Icon name={icon} />}{title}</h2>{children}</section>;
+  return <section className={`card ${className}`}><h2 className="eva-section-heading">{icon && <Icon name={icon} />}{title}</h2>{children}</section>;
 }
 
 export function Portal({ mode }: { mode: PortalMode }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const main = useRef<HTMLElement>(null);
   const [language, setLanguage] = useState<"es" | "en">("es");
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
@@ -72,31 +74,42 @@ export function Portal({ mode }: { mode: PortalMode }) {
   useEffect(() => {
     if (!navigation) return;
     function closeAfterSelection(event: MouseEvent) {
-      if (event.target instanceof Element && event.target.closest(".business-navigation button")) setMenuOpen(false);
+      if (event.target instanceof Element && event.target.closest(".business-navigation button") &&
+          window.matchMedia("(max-width: 760px)").matches) {
+        setMenuOpen(false);
+        main.current?.focus();
+      }
     }
     navigation.addEventListener("click", closeAfterSelection);
     return () => navigation.removeEventListener("click", closeAfterSelection);
   }, [navigation]);
   return <PortalLanguage.Provider value={language}>
-    <header className={`portal-header ${receivablesStyles.portalHeader}`}>
+    <div className="eva-workspace-shell" data-authenticated={!!session}>
+    <a className="eva-skip-link" href="#eva-main">{language === "en" ? "Skip to content" : "Ir al contenido"}</a>
+    <header className="portal-header eva-topbar" data-authenticated={!!session}>
       <div className="portal-brand"><EvaBrand /><span ref={setBranding} /></div>
-      {session && <button type="button" className="secondary eva-menu-toggle" aria-label={language === "es" ? "Menú" : "Menu"}
+      {session && <button ref={menuButton} type="button" className="secondary eva-menu-toggle" aria-label={language === "es" ? "Menú" : "Menu"}
         aria-controls="eva-portal-menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
         <Icon name={menuOpen ? "close" : "menu"} />
       </button>}
       <div id="eva-portal-menu" className="eva-portal-menu" data-session={!!session} data-open={menuOpen}
-        onKeyDown={(event) => { if (event.key === "Escape") setMenuOpen(false); }}>
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.defaultPrevented || !menuOpen) return;
+          setMenuOpen(false);
+          menuButton.current?.focus();
+        }}>
       <div className="eva-search-slot" ref={setSearchSlot} />
       <div className="portal-navigation" ref={setNavigation} />
       <div className="session"><div className="eva-header-actions" ref={setSyncSlot} />
         {session ? <AccountMenu key={session.user.id} userId={session.user.id} email={session.user.email ?? ""} profile={session.user.user_metadata} setLanguage={setLanguage} /> : <ThemeButton />}
       </div></div></header>
-    <main>
+    <main id="eva-main" ref={main} tabIndex={-1} className="eva-portal-content">
       {!supabase ? <p role="alert">Configura las variables públicas de Supabase para iniciar EVA.</p>
         : !ready ? <Loading>Cargando sesión…</Loading>
         : session ? <Workspace key={session.user.id} session={session} mode={mode} branding={branding} navigation={navigation} searchSlot={searchSlot} syncSlot={syncSlot} />
         : <Login mode={mode} />}
     </main>
+    </div>
   </PortalLanguage.Provider>;
 }
 
@@ -283,7 +296,10 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   const [panel, setPanel] = useState<BusinessPanel>("dashboard");
   const [invitationRevision, setInvitationRevision] = useState(0);
   const [historyDriver, setHistoryDriver] = useState("");
+  const [settingsPane, setSettingsPane] = useState<"netsuite" | "locations" | "fleet">();
   const [editingMember, setEditingMember] = useState<string>();
+  const [teamSearch, setTeamSearch] = useState("");
+  const [teamStatus, setTeamStatus] = useState("all");
   const [employeePanel, setEmployeePanel] = useState<"billing" | "credits" | "customers" | "receivables" | "agenda" | "notifications" | "visits" | "deliveries" | "seller-route" | "seller-deliveries">();
   const [accessData, setAccessData] = useState<{ current: Member | null; roles: Role[]; departments: { id: string; name: string }[] }>();
   const [data, setData] = useState<{ locations: CustomerLocation[]; salesReps: SalesRep[]; members: Member[]; invitations: Invitation[]; driverLinks: { user_id: string; route_label: string }[] }>();
@@ -437,9 +453,8 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       return <>
         {personal && searchSlot ? createPortal(<GlobalSearch key={id} company={company} sellerOnly />, searchSlot) : search}
         {syncSlot && createPortal(<>{syncControl}{personal && <NotificationBell company={id} onOpen={() => setEmployeePanel("notifications")} />}</>, syncSlot)}
-        {personal && navigation && createPortal(<div className="eva-seller-mobile-menu">{sellerMenu}</div>, navigation)}
-        <div className={personal ? "eva-seller-layout eva-field-workspace" : undefined}>
-          {personal && <aside className="eva-seller-sidebar">{sellerMenu}</aside>}
+        {personal && navigation && createPortal(sellerMenu, navigation)}
+        <div className={personal ? "eva-field-workspace" : undefined}>
           <div className="eva-field-content">
             {showNotices ? <Notifications company={id} /> : showRoute ?
               <SalesVisitBoard companyId={id} account={company.netsuite_account} personal canEdit showSummary /> : showDeliveries ?
@@ -515,22 +530,28 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     target_driver_label: String(input.get("driver_label") || ""),
   });
 
+  const hasNetSuiteSettings = company.netsuite_account === "5616726";
+  const activeSettingsPane = settingsPane ?? (hasNetSuiteSettings ? "netsuite" : "locations");
+  const visibleMembers = members.filter((member) =>
+    member.email.toLowerCase().includes(teamSearch.trim().toLowerCase()) &&
+    (teamStatus === "all" || member.active === (teamStatus === "active")));
+
   return <>
     {master}
     {search}
       {chatEntry}
     {navigation && createPortal(<nav className="business-navigation" aria-label="Control de empresa">
-      <button className="secondary" aria-current={panel === "dashboard" ? "page" : undefined} onClick={() => setPanel("dashboard")}><Icon name="grid" />Dashboard</button>
+      <button className="secondary" aria-current={panel === "dashboard" ? "page" : undefined} onClick={() => setPanel("dashboard")}><Icon name="grid" />{t("Inicio", "Home")}</button>
       <button className="secondary" aria-current={panel === "customers" ? "page" : undefined} onClick={() => setPanel("customers")}><Icon name="people" />{t("Clientes", "Customers")}</button>
       {company.netsuite_account === "5616726" && <button className="secondary" aria-current={panel === "receivables" ? "page" : undefined}
         onClick={() => setPanel("receivables")}><Icon name="invoice" />{t("Cobranzas", "Receivables")}</button>}
       <button className="secondary" aria-current={panel === "sales" ? "page" : undefined}
         onClick={() => setPanel("sales")}><Icon name="sales" />{t("Ventas General", "Company sales")}</button>
-      <button className="secondary" onClick={() => setPanel("drivers")}><Icon name="truck" />{t("Conductores", "Drivers")}</button>
-      <button className="secondary" onClick={() => setPanel("sellers")}><Icon name="people" />{t("Vendedores", "Sales reps")}</button>
-      <button className="secondary" onClick={() => setPanel("billing")}><Icon name="invoice" />{t("Facturación", "Billing")}</button>
-      {company.netsuite_account === "5616726" && <button className="secondary" onClick={() => setPanel("credits")}><Icon name="invoice" />{t("Créditos y Retornos", "Credits and returns")}</button>}
-      <button className="secondary" onClick={() => setPanel("notifications")}><Icon name="bell" />{t("Avisos", "Notifications")}</button>
+      <button className="secondary" aria-current={panel === "drivers" ? "page" : undefined} onClick={() => setPanel("drivers")}><Icon name="truck" />{t("Conductores", "Drivers")}</button>
+      <button className="secondary" aria-current={panel === "sellers" ? "page" : undefined} onClick={() => setPanel("sellers")}><Icon name="people" />{t("Vendedores", "Sales reps")}</button>
+      <button className="secondary" aria-current={panel === "billing" ? "page" : undefined} onClick={() => setPanel("billing")}><Icon name="invoice" />{t("Facturación", "Billing")}</button>
+      {company.netsuite_account === "5616726" && <button className="secondary" aria-current={panel === "credits" ? "page" : undefined} onClick={() => setPanel("credits")}><Icon name="invoice" />{t("Créditos y Retornos", "Credits and returns")}</button>}
+      <button className="secondary" aria-current={panel === "notifications" ? "page" : undefined} onClick={() => setPanel("notifications")}><Icon name="bell" />{t("Avisos", "Notifications")}</button>
       <button className="secondary" aria-current={panel === "team" ? "page" : undefined} onClick={() => setPanel("team")}><Icon name="people" />{t("Equipo", "Team")}</button>
       <button className="secondary" aria-current={panel === "route-catalog" ? "page" : undefined} onClick={() => setPanel("route-catalog")}><Icon name="route" />{t("Catálogo de rutas", "Routes")}</button>
       <button className="secondary" aria-current={panel === "config" ? "page" : undefined}
@@ -541,8 +562,11 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       setAdminError(""); void loadTeam().catch((reason) => setAdminError(message(reason)));
     }}>Reintentar</button></div> : <p role="status">Cargando datos de esta sección…</p>)}
     {panel === "drivers" && data && <>
+      <div className="eva-page-heading"><h1>{t("Conductores", "Drivers")}</h1></div>
+      <div className="eva-workbench-pair">
       <DriverAssignments companyId={id} drivers={drivers} onChange={load} onViewRoutes={setHistoryDriver} />
       <DriverRouteHistory key={historyDriver} companyId={id} initialDriver={historyDriver} />
+      </div>
       <RouteCatalogAdmin companyId={id} fleetOnly initialKind="vehicle" />
     </>}
     {panel === "sellers" && <SalesVisitBoard companyId={id} canEdit showSummary />}
@@ -550,32 +574,64 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     {panel === "credits" && <CreditWorkspace key={id} companyId={id} token={session.access_token}
         userLocation={current?.customer_location} />}
     {panel === "notifications" && <Notifications company={id} />}
-    {panel === "sales" && <SalesDashboard key={id} revision={syncRevision} companyId={id} cad={company.netsuite_account === "5616726"} />}
+    {panel === "sales" && <SalesDashboard key={id} revision={syncRevision} management companyId={id} cad={company.netsuite_account === "5616726"} />}
     {panel === "dashboard" && <BusinessDashboard key={syncRevision} company={company.id} onNavigate={setPanel} />}
     {panel === "customers" && <CustomerCatalog key={id} catalogRevision={syncRevision} company={company} token={session.access_token} user={session.user.id} mode="business" />}
     {panel === "config" && data && <>
-      {company.netsuite_account === "5616726" && <>
-        <ManualSyncSettings companyId={id} roles={[
-          ...Object.entries(operationalLabels).map(([id, label]) => ({ id, label })),
-          ...roles.filter((role) => role.access_level === "employee").map(({ id, name }) => ({ id, label: `${displayRoleName(name)} (rol)` })),
-        ]} />
-        <TransactionLookup key={`${id}:invoice`} companyId={id} kind="invoice" />
-        <TransactionLookup key={`${id}:credit`} companyId={id} kind="credit" />
-        <TransactionLookup key={`${id}:other`} companyId={id} kind="other" />
-      </>}
-      <RouteCatalogAdmin companyId={id} fleetOnly />
-      <LocationSettings companyId={id} locations={locations.map(({ location }) => location)} />
-      <DriverAssignments key={id} companyId={id} drivers={drivers} onChange={load} />
+      <header className="eva-page-heading"><h1>{t("Configuración", "Settings")}</h1></header>
+      <div className="eva-button-group" role="group" aria-label={t("Secciones de configuración", "Settings sections")}>
+        {hasNetSuiteSettings && <button type="button" className="secondary" aria-pressed={activeSettingsPane === "netsuite"}
+          onClick={() => setSettingsPane("netsuite")}><Icon name="refresh" />NetSuite</button>}
+        <button type="button" className="secondary" aria-pressed={activeSettingsPane === "locations"}
+          onClick={() => setSettingsPane("locations")}><Icon name="mapPin" />{t("Locaciones", "Locations")}</button>
+        <button type="button" className="secondary" aria-pressed={activeSettingsPane === "fleet"}
+          onClick={() => setSettingsPane("fleet")}><Icon name="truck" />{t("Flota", "Fleet")}</button>
+      </div>
+      {hasNetSuiteSettings && <div hidden={activeSettingsPane !== "netsuite"}>
+        <div className="eva-settings-grid">
+          <ManualSyncSettings companyId={id} roles={[
+            ...Object.entries(operationalLabels).map(([id, label]) => ({ id, label })),
+            ...roles.filter((role) => role.access_level === "employee").map(({ id, name }) => ({ id, label: `${displayRoleName(name)} (rol)` })),
+          ]} />
+          <TransactionLookup key={`${id}:invoice`} companyId={id} kind="invoice" />
+          <TransactionLookup key={`${id}:credit`} companyId={id} kind="credit" />
+          <TransactionLookup key={`${id}:other`} companyId={id} kind="other" />
+        </div>
+      </div>}
+      <div hidden={activeSettingsPane !== "locations"}>
+        <LocationSettings companyId={id} locations={locations.map(({ location }) => location)} />
+      </div>
+      <div hidden={activeSettingsPane !== "fleet"}>
+        <div className="eva-workbench-pair">
+          <RouteCatalogAdmin companyId={id} fleetOnly />
+          <DriverAssignments key={id} companyId={id} drivers={drivers} onChange={load} />
+        </div>
+      </div>
     </>}
     {panel === "route-catalog" && <RouteCatalogAdmin key={company.id} companyId={company.id} />}
     {panel === "team" && data && <>
-    {error && <p role="alert">{error}</p>}
-    {status && <p role="status">{status}</p>}
-    <Section title="Empleados">
+    <header className="eva-page-heading"><h1>{t("Equipo", "Team")}</h1></header>
+    {error && <p className="eva-feedback" role="alert">{error}</p>}
+    {status && <p className="eva-feedback" role="status">{status}</p>}
+    <div className="eva-workbench-pair eva-workbench-directory">
+    <Section title="Empleados" className={teamStyles.directory}>
+      <div className={teamStyles.filters}>
+        <label>{t("Buscar empleado", "Find an employee")}
+          <input type="search" placeholder={t("Correo del empleado", "Employee email")} value={teamSearch}
+            onChange={(event) => setTeamSearch(event.target.value)} />
+        </label>
+        <label>{t("Estado", "Status")}
+          <select value={teamStatus} onChange={(event) => setTeamStatus(event.target.value)}>
+            <option value="all">{t("Todos", "All")}</option>
+            <option value="active">{t("Activos", "Active")}</option>
+            <option value="inactive">{t("Desactivados", "Inactive")}</option>
+          </select>
+        </label>
+      </div>
       <div className="table-scroll"><table className="team-table eva-mobile-records">
         <thead><tr><th scope="col">Empleado</th><th scope="col">Roles</th><th scope="col">Asignación</th><th scope="col">Estado</th><th scope="col">Acción</th></tr></thead>
         <tbody>
-        {members.map((member) => {
+        {visibleMembers.map((member) => {
           const role = findRole(member.role_id);
           const editable = assignable.some((item) => item.id === member.role_id);
           const editing = editingMember === member.user_id;
@@ -606,18 +662,20 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
           </Fragment>;
         })}
       </tbody></table></div>
+      {!visibleMembers.length && <p role="status" className="muted">{t("No se encontraron empleados.", "No employees found.")}</p>}
     </Section>
+    <div className="eva-workbench-stack">
     <Section title="Invitar empleado">
       <p className="muted">La persona invitada debe entrar con ese correo para aceptar.</p>
 
       <form className={teamStyles.form} key={invitationRevision} onSubmit={(event) => formAction(event, "invite_employee_with_assignment", (input) => ({
         ...assignmentValues(input), employee_email: input.get("email"),
       }), "Invitación registrada. Disponible durante siete días.")}>
-        <label>Correo<input name="email" type="email" maxLength={254} required /></label>
+        <label>Correo<input name="email" type="email" autoComplete="off" maxLength={254} required /></label>
         <AssignmentFields companyId={id} roles={assignable} locations={locations} salesReps={salesReps} />
         <button disabled={busy}><Icon name="plus" />Crear invitación</button>
       </form>
-      {invitations.map((item) => <div className="row invite" key={item.email}>
+      {invitations.map((item) => <div className={teamStyles.invitation} key={item.email}>
         <span>{item.email} · {[...new Set([displayRoleName(findRole(item.role_id)?.name), ...item.operational_roles.map((key) => operationalLabels[key]), ...item.additional_role_ids.map((roleId) => displayRoleName(findRole(roleId)?.name)).filter(Boolean)])].join(", ")} · {(item.driver_label || assignmentText(findRole(item.role_id)?.name, item))} · {new Date(item.expires_at) > new Date() ? "Pendiente" : "Vencida"}</span>
         {assignable.some((role) => role.id === item.role_id) && <>
           <button className="secondary" disabled={busy} onClick={() => void change("invite_employee_with_assignment", {
@@ -631,7 +689,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       </div>)}
     </Section>
     <Section title="Roles">
-        <ul>{roles.map((role) => <li key={role.id}>{displayRoleName(role.name)}</li>)}</ul>
+        <ul className={teamStyles.roleList}>{roles.map((role) => <li key={role.id}>{displayRoleName(role.name)}</li>)}</ul>
         <form className="row" onSubmit={(event) => formAction(event, "add_company_role", (input) => ({
           role_name: input.get("name"),
         }), "Rol creado.")}>
@@ -639,6 +697,8 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
           <button disabled={busy}><Icon name="plus" />Agregar rol</button>
         </form>
       </Section>
+    </div>
+    </div>
     </>}
   </>;
 }
@@ -646,6 +706,8 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
 function BusinessDashboard({ company, onNavigate }: {
   company: string; onNavigate: (panel: BusinessPanel) => void;
 }) {
+  const t = usePortalText();
+  const locale = t("es-US", "en-US");
   const [stats, setStats] = useState<BusinessStats>();
   const [error, setError] = useState("");
   useEffect(() => {
@@ -660,36 +722,36 @@ function BusinessDashboard({ company, onNavigate }: {
   }, [company]);
 
   if (error) return <p role="alert">{error}</p>;
-  if (!stats) return <Loading>Cargando indicadores…</Loading>;
+  if (!stats) return <Loading>{t("Cargando indicadores…", "Loading metrics…")}</Loading>;
 
   const metrics = [
-    { label: "Clientes", icon: "people", value: stats.customers, target: "customers" },
-    { label: "Empleados activos", icon: "grid", value: stats.employees, target: "team" },
-    { label: "Vendedores activos", icon: "sales", value: stats.sales, target: "sales" },
-    { label: "Conductores activos", icon: "truck", value: stats.drivers, target: "team" },
+    { label: t("Clientes", "Customers"), icon: "people", value: stats.customers, target: "customers" },
+    { label: t("Empleados activos", "Active employees"), icon: "grid", value: stats.employees, target: "team" },
+    { label: t("Vendedores activos", "Active sales reps"), icon: "sales", value: stats.sales, target: "sellers" },
+    { label: t("Conductores activos", "Active drivers"), icon: "truck", value: stats.drivers, target: "drivers" },
   ] as const;
   return <>
-    <div className="eva-dashboard-heading"><h1>Panel principal</h1></div>
-    <section aria-label="Indicadores de la empresa" className="business-metrics">
+    <div className="eva-dashboard-heading"><h1>{t("Inicio", "Home")}</h1></div>
+    <section aria-label={t("Indicadores de la empresa", "Company metrics")} className="business-metrics">
       {metrics.map(({ label, icon, value, target }) => <button className="card business-metric" key={label}
         onClick={() => onNavigate(target)}>
-        <span className="metric-icon"><Icon name={icon} /></span><span>{label}</span><strong>{value.toLocaleString("es")}</strong>
+        <span className="metric-icon"><Icon name={icon} /></span><span>{label}</span><strong>{value.toLocaleString(locale)}</strong>
       </button>)}
     </section>
-    <div className="columns business-sections">
-      <Section title="Estado del equipo">
-        <dl className="business-totals">
-          <div><dt>Invitaciones pendientes</dt><dd>{stats.pending}</dd></div>
-          <div><dt>Cuentas inactivas</dt><dd>{stats.inactive}</dd></div>
-          <div><dt>Vendedores sin representante asignado</dt><dd>{stats.sales_unassigned}</dd></div>
-        </dl>
-        <button className="secondary" onClick={() => onNavigate("team")}><Icon name="people" />Administrar equipo</button>
+    <div className="eva-workbench-pair business-sections">
+      <Section title={t("Pendientes del equipo", "Team to-dos")}>
+        <WorkbenchChart title={t("Cuentas y asignaciones", "Accounts and assignments")} items={[
+          { label: t("Invitaciones pendientes", "Pending invitations"), value: stats.pending },
+          { label: t("Cuentas inactivas", "Inactive accounts"), value: stats.inactive },
+          { label: t("Vendedores sin asignar", "Unassigned sales reps"), value: stats.sales_unassigned },
+        ]} />
+        <button className="secondary" onClick={() => onNavigate("team")}><Icon name="people" />{t("Administrar equipo", "Manage team")}</button>
       </Section>
-      <Section title="Actualización de clientes">
+      <Section title={t("Actualización de clientes", "Customer updates")}>
         {stats.last_import ? <p><strong>{stats.last_import.name}</strong><br />
-          <time dateTime={stats.last_import.date}>{new Date(stats.last_import.date).toLocaleString("es")}</time></p>
-          : <p className="muted">Sin importaciones registradas.</p>}
-        <button className="secondary" onClick={() => onNavigate("customers")}><Icon name="people" />Administrar clientes</button>
+          <time dateTime={stats.last_import.date}>{new Date(stats.last_import.date).toLocaleString(locale)}</time></p>
+          : <p className="muted">{t("Sin importaciones registradas.", "No imports recorded.")}</p>}
+        <button className="secondary" onClick={() => onNavigate("customers")}><Icon name="people" />{t("Administrar clientes", "Manage customers")}</button>
       </Section>
     </div>
   </>;

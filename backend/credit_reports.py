@@ -12,7 +12,7 @@ HEADERS = {
     "PH": ("Sales Rep", "Date", "Document Number", "Customer", "Location: Name",
            "Item: Name", "Quantity", "Description", "Expired Date", "Unit Price", "Total"),
     "GNA": ("UPC Code", "Product Description", "Ordered Cases", "Delivered Cases",
-            "Lote", "Exp Date", "Billed Price", "Total Claim"),
+            "Lote", "Exp Date", "Billed Price", "LOCACION", "Total Claim"),
 }
 HEADERS["Mix"] = HEADERS["GNA"]
 
@@ -23,13 +23,15 @@ def _is_ph_credit(row: dict) -> bool:
     return "inventory damage" in item or "inventory expired" in item
 
 
-def build_credit_workbook(rows: list[dict], report: str, ph_movement: str = "all") -> bytes:
+def build_credit_workbook(rows: list[dict], report: str, ph_movement: str = "all", category: str | None = None) -> bytes:
     if report == "ph" and ph_movement != "all":
         rows = [row for row in rows if row["category"] == "PH"
                 and _is_ph_credit(row) == (ph_movement == "credit")]
+    groups = ("PH",) if report == "ph" else ((category,) if category else ("Mix", "GNA"))
+    rows = [row for row in rows if row["category"] in groups]
     workbook = Workbook()
     workbook.remove(workbook.active)
-    for category in (("PH",) if report == "ph" else ("Mix", "GNA")):
+    for category in groups:
         sheet = workbook.create_sheet("General" if category == "PH" else category)
         headers = HEADERS[category]
         sheet.append(headers)
@@ -56,7 +58,7 @@ def build_credit_workbook(rows: list[dict], report: str, ph_movement: str = "all
                     cell.data_type = "s"
                 else:
                     cell.value = raw
-                if headers[index-1] in ("Unit Price", "Total", "Billed Price", "Total Claim"):
+                if headers[index-1] in ("Unit Price", "Total", "Billed Price", "LOCACION", "Total Claim"):
                     cell.number_format = '"$"#,##0.00;-"$"#,##0.00'
         sheet.freeze_panes = "A2"
         sheet.auto_filter.ref = sheet.dimensions
@@ -68,7 +70,6 @@ def build_credit_workbook(rows: list[dict], report: str, ph_movement: str = "all
         for index, label in enumerate(headers, 1):
             sheet.column_dimensions[get_column_letter(index)].width = 42 if label in (
                 "Customer", "Description", "Product Description", "Item Name", "Sales Rep") else max(15, len(label) + 3)
-    groups = {"PH"} if report == "ph" else {"Mix", "GNA"}
     source_rows = [row for row in rows if row["category"] in groups and row.get("netsuite")]
     if source_rows:
         detail = workbook.create_sheet("Detalle NetSuite")
