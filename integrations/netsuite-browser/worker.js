@@ -1,3 +1,4 @@
+import { installBackground } from "./ev-background.mjs";
 import { buildEvUrl, validateEvCsv } from "./ev-csv.mjs";
 import { readEvCsv } from "./read-ev-csv.mjs";
 import { readReceivablesPage } from "./read-receivables.mjs";
@@ -322,6 +323,7 @@ async function hasNetSuiteSession() {
 // Diagnostic only: no persistence or changes to existing reports.
 let evBusy = false;
 async function diagnoseEv(request, signal) {
+  const started = Date.now();
   const url = buildEvUrl(request.report, request.mode, request.from, request.to);
   if (evBusy) throw new Error("Ya hay una descarga EV en curso.");
   evBusy = true;
@@ -336,12 +338,14 @@ async function diagnoseEv(request, signal) {
     try {
       const [execution] = await chrome.scripting.executeScript({target:{tabId:tab.id},func:readEvCsv,args:[url,id]});
       signal.throwIfAborted();
+      if (execution?.result?.error) throw new Error(execution.result.error);
       if (typeof execution?.result?.text !== "string") throw new Error("No se recibió CSV.");
-      return {report:request.report, ...validateEvCsv(request.report,execution.result.text), bytes:execution.result.bytes};
+      return {report:request.report, ...validateEvCsv(request.report,execution.result.text), ...(request.type === "eva-stage-ev-csv" ? {csv:execution.result.text} : {}), bytes:execution.result.bytes, charset:execution.result.charset, durationMs:Date.now()-started};
     } finally {signal.removeEventListener("abort",cancel);}
   } finally {evBusy=false;}
 }
 
+const backgroundCommand = installBackground(diagnoseEv);
 const activeDownloads = new Map();
 
 chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
@@ -353,6 +357,17 @@ chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
   }
   if (!allowedOrigins.has(callingUrl.origin) || (sender.frameId ?? 0) !== 0) return false;
   const path = callingUrl.pathname.replace(/\/$/, "");
+  if (path === "/business/ev-import" && ["eva-background-status","eva-background-start","eva-background-pause","eva-background-clear"].includes(request?.type)) {
+    // The hosted historical import needs to read and pause the local scheduler.
+    // Starting it still requires the localhost backend and local authorization.
+    if (callingUrl.origin !== "http://localhost:3000" &&
+        !["eva-background-status","eva-background-pause"].includes(request.type)) {
+      respond({ error: "Activa o limpia el programador incremental desde http://localhost:3000/business/ev-import." });
+      return false;
+    }
+    void backgroundCommand(request).then(respond).catch(error => respond({error:error.message}));
+    return true;
+  }
   const scopedId = /^[0-9a-f-]{36}$/i.test(request?.requestId ?? "")
     ? `${callingUrl.origin}/${sender.tab?.id}/${request.requestId}` : null;
   if (request?.type === "eva-cancel-download") {
@@ -367,7 +382,10 @@ chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
       .finally(() => { if (scopedId) activeDownloads.delete(scopedId); });
     return true;
   }
-  if (path === "/business" && request?.type === "eva-diagnose-ev-csv") {
+  if (path === "/business/ev-import" && request?.type === "eva-stage-ev-csv") {
+    return download(signal => diagnoseEv(request, signal));
+  }
+  if (["", "/business"].includes(path) && request?.type === "eva-diagnose-ev-csv") {
     return download(signal => diagnoseEv(request, signal));
   }
   if (["/business", "/employee"].includes(path) &&
@@ -385,7 +403,7 @@ chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
     void readGeneralDocuments("1900-01-01", "2099-12-31", undefined, undefined, false).then(respond).catch((error) => respond({ error: error.message }));
     return true;
   }
-  if (["/business", "/employee"].includes(path) && request?.type === "eva-has-netsuite-tab") {
+  if (["", "/business", "/employee"].includes(path) && request?.type === "eva-has-netsuite-tab") {
     void hasNetSuiteSession().then((available) => respond({ available, verifiedSession: true }))
       .catch((error) => respond({ error: error.message }));
     return true;
