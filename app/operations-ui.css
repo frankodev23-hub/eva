@@ -436,3 +436,43 @@
 .eva-sales-columns[data-signed="true"] .eva-sales-column-track span[data-negative="true"] { bottom: auto; top: 50%; background: var(--alert-ink); border-radius: 0 0 .3rem .3rem; }
 @media (min-width: 1051px) { .eva-sales-charts { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); } }
 .eva-sales-columns { grid-auto-columns: minmax(3.55rem, 1fr); }
+
+/* Sales workspace: scoped to avoid changing other EVA dashboards. */
+.eva-sales-pro { gap: .85rem; }
+.eva-sales-pro .eva-sales-toolbar { display:flex; align-items:center; justify-content:space-between; gap:.65rem; flex-wrap:wrap; margin-bottom:.65rem; }
+.eva-sales-pro .eva-sales-toolbar h2 { margin:0; }
+.eva-sales-kicker { color:var(--muted); font-size:.8rem; letter-spacing:.04em; }
+.eva-sales-pro .eva-sales-filter-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr)); }
+.eva-sales-pro .eva-sales-filter-grid [hidden] { display:none; }
+.eva-sales-pro .eva-sales-months { grid-column:1/-1; width:fit-content; max-width:100%; background:transparent; }
+.eva-sales-pro .eva-sales-months > div { flex:0 1 14rem; }
+.eva-sales-pro .eva-sales-months select { min-height:2rem; }
+.eva-sales-chips { display:flex; flex-wrap:wrap; gap:.35rem; }
+.eva-sales-chips:not(:empty) { margin-top:.65rem; }
+.eva-sales-chips button { font-size:.75rem; padding:.25rem .55rem; min-height:1.7rem; border-radius:2rem; }
+.eva-sales-toggle { display:flex; gap:.25rem; }
+.eva-sales-toggle button[aria-pressed=true] { background:var(--accent); color:var(--surface); }
+.eva-sales-pro .eva-sales-columns { grid-auto-columns:minmax(4.5rem,1fr); }
+.eva-sales-pro .eva-sales-column-track span { width:min(60%,3.5rem); inset-inline:0; margin-inline:auto; }
+.eva-sales-pro .eva-sales-column-track { background:repeating-linear-gradient(to top,var(--border) 0 1px,transparent 1px 25%); }
+.eva-sales-pro .eva-sales-columns li { grid-template-rows:auto 10rem auto; }
+.eva-sales-rankings { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.8rem; }
+.eva-sales-rankings .card { margin:0; min-width:0; }
+.eva-sales-customer-link { display:inline; padding:0; min-height:0; border:0; background:none; color:var(--accent-ink); text-align:start; text-decoration:underline; text-underline-offset:3px; font:inherit; cursor:pointer; }
+.eva-sales-customer-link:hover { color:var(--accent); }
+.eva-sales-pro .eva-sales-table td:last-child { text-align:right; font-variant-numeric:tabular-nums; font-weight:650; }
+.eva-sales-pro .eva-sales-table tbody tr:nth-child(even) { background:var(--soft); }
+.eva-sales-pro .eva-sales-table tbody tr:hover { background:var(--accent-soft); }
+.eva-sales-lookup { width:min(95vw,36rem); max-height:80vh; overflow:auto; background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:.8rem; padding:1.2rem; }
+.eva-sales-lookup::backdrop { background:#0007; }
+.eva-sales-match { display:block; width:100%; text-align:start; margin:.35rem 0; }
+@media(max-width:750px) { .eva-sales-rankings { grid-template-columns:1fr; } .eva-sales-pro .eva-sales-months { width:100%; } }
+
+.eva-range-dialog { width:min(94vw,38rem); margin:auto; }
+.eva-range-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; margin:1rem 0; }
+.eva-range-grid > div { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.4fr); gap:.5rem; }
+.eva-range-grid strong { grid-column:1/-1; }
+.eva-range-grid select { width:100%; }
+.eva-range-actions { display:flex; justify-content:flex-end; gap:.5rem; }
+.eva-sales-customer-status { position:fixed; bottom:1rem; right:1rem; z-index:1000; padding:1rem; background:var(--surface,#fff); color:var(--text); border:1px solid var(--border,#ccc); border-radius:.7rem; box-shadow:0 4px 24px #0002; }
+@media(max-width:550px){.eva-range-grid{grid-template-columns:1fr;}}

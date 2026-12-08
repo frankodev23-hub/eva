@@ -46,6 +46,7 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
       });
       return () => controller.abort();
     }
+    setErrors({}); setAuthorized(undefined); setCached([]);
     let current = true;
     void Promise.all([
       supabase!.rpc("can_read_customer_finances", { target_company: companyId, target_customer: customerId }),
@@ -85,14 +86,14 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
   if (authorized === false && !errors.general) return <small>{t("Saldos fuera de tu asignación.", "Balances outside your assignment.")}</small>;
   return <div className={compact ? styles.compactFinances : styles.finances} aria-busy={authorized === undefined}>
     <div className={styles.balance}><Icon name="wallet" /><div>{t("Balance general", "Net balance")}
-      <strong>{balance}</strong></div></div>
+      <strong>{pending ? dots : balance}</strong></div></div>
     {kinds.map((kind) => {
       const snapshot = cached.find((row) => row.kind === kind);
       const docs = snapshot?.documents ?? [];
       const total = docs.reduce((sum, document) => sum + document.cents, 0);
       return <section className={kind === "credits" ? styles.creditCard : styles.invoiceCard} key={kind}>
         <span><Icon name={kind === "credits" ? "wallet" : "invoice"} /> {labels[kind]}{snapshot && ` · ${docs.length}`}</span>
-        <strong>{snapshot ? money.format(total / 100) : "—"}</strong>
+        <strong>{pending ? dots : snapshot ? money.format(total / 100) : "—"}</strong>
         {docs.length > 0 && <ul>{docs.map((document) => <li className={styles.documentRow} key={document.number}>
           {internalOnly ? <span>{document.number}</span> : <a href={transactionLink(document.number, document.id)} target="_blank" rel="noreferrer">{document.number}</a>}
           {!compact && <span>{money.format(document.cents / 100)}</span>}
@@ -102,10 +103,10 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
     })}
     <div className={styles.financeTools}>
       {errors.general && <div className="row"><small role="alert">{errors.general}</small>
-        {driverStop && <button type="button" className="secondary" onClick={() => setRevision((value) => value + 1)}>
+        <button type="button" className="secondary" onClick={() => setRevision((value) => value + 1)}>
           <Icon name="refresh" /> Reintentar
-        </button>}</div>}
-      {!cached.length && authorized && <small>{t("Sin consulta guardada.", "No saved report.")}</small>}
+        </button></div>}
+      {!cached.length && authorized && !errors.general && <small>{t("Sin consulta guardada.", "No saved report.")}</small>}
       {!compact && cached.map((snapshot) => <small key={snapshot.kind}>{labels[snapshot.kind]} · <time dateTime={snapshot.queried_at}>
         {new Date(snapshot.queried_at).toLocaleString("es-US", { timeZone: "America/New_York" })}
       </time></small>)}
