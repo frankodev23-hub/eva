@@ -9,16 +9,18 @@ import styles from "./customer-catalog.module.css";
 
 export type DriverFinanceStop = { day: string; sheet: string; row: string };
 
-type Kind = "invoices" | "credits";
+type Kind = "invoices" | "credits" | "unappliedPayments";
 type Document = { number: string; cents: number; id?: string };
 type Snapshot = { kind: Kind; documents: Document[]; queried_at: string };
-const kinds: Kind[] = ["invoices", "credits"];
+const baseKinds: Kind[] = ["invoices", "credits"];
 
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
 export function CustomerFinances({ companyId, customerId, compact = false, internalOnly = false, driverStop }: { companyId: string; customerId: string; compact?: boolean; internalOnly?: boolean; driverStop?: DriverFinanceStop }) {
   const t = usePortalText();
-  const labels = { invoices: t("Facturas abiertas", "Open invoices"), credits: t("Créditos disponibles", "Available credits") };
+  const kinds: Kind[] = driverStop ? baseKinds : [...baseKinds, "unappliedPayments"];
+  const labels = { unappliedPayments: t("Pagos no aplicados (provisional)", "Unapplied payments (provisional)"), invoices: t("Facturas abiertas", "Open invoices"), credits: t("Créditos disponibles", "Available credits") };
+  const [reconciliation,setReconciliation] = useState<{official:number; calculated:number; difference:number}|null>(null);
   const [cached, setCached] = useState<Snapshot[]>([]);
   const [authorized, setAuthorized] = useState<boolean>();
   const [revision, setRevision] = useState(0);
@@ -46,18 +48,20 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
       });
       return () => controller.abort();
     }
-    setErrors({}); setAuthorized(undefined); setCached([]);
+    setErrors({}); setAuthorized(undefined); setCached([]); setReconciliation(null);
     let current = true;
     void Promise.all([
       supabase!.rpc("can_read_customer_finances", { target_company: companyId, target_customer: customerId }),
       supabase!.rpc("load_customer_financial_summary", { target_company: companyId, target_customer: customerId }),
-    ]).then(([access, result]) => {
+      supabase!.rpc("ev_customer_reconciliation", {target_company:companyId,target_customer:customerId}),
+    ]).then(([access, result, reconciliation]) => {
       if (!current) return;
       if (access.error || result.error) {
         const failure = access.error ?? result.error;
         setErrors({ general: `Supabase · ${failure?.code || "sin código"} · ${failure?.message}` });
       }
       setAuthorized(access.data === true);
+      if (!reconciliation.error) setReconciliation(reconciliation.data);
       if (result.data) {
         setCached(result.data as Snapshot[]);
         if (!access.error) setErrors({});
@@ -67,7 +71,7 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
   }, [companyId, customerId, revision, day, sheet, row]);
 
   const hasBalance = kinds.every((kind) => cached.some((snapshot) => snapshot.kind === kind));
-  const balance = hasBalance ? money.format(cached.reduce((total, snapshot) =>
+  const balance = reconciliation?.official != null ? money.format(reconciliation.official) : hasBalance ? money.format(cached.reduce((total, snapshot) =>
     total + snapshot.documents.reduce((sum, document) => sum + document.cents, 0), 0) / 100) : "—";
 
   const pending = authorized === undefined && !errors.general;
@@ -78,7 +82,7 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
       const snapshot = cached.find((row) => row.kind === kind);
       const docs = snapshot?.documents ?? [];
       return <div className={`${styles.searchAmount} ${kind === "credits" ? styles.searchCredit : styles.searchInvoice}`} key={kind}>
-        <small>{kind === "invoices" ? t("Facturas", "Invoices") : t("Créditos", "Credits")}</small>
+        <small>{kind === "invoices" ? t("Facturas", "Invoices") : kind === "credits" ? t("Créditos", "Credits") : labels[kind]}</small>
         <b>{pending ? dots : snapshot ? money.format(docs.reduce((sum, item) => sum + item.cents, 0) / 100) : "—"}</b>
       </div>;
     })}
@@ -101,6 +105,7 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
         {errors[kind] && <small role="alert">{errors[kind]}</small>}
       </section>;
     })}
+    {reconciliation?.difference != null && <small> {t("Diferencia provisional", "Provisional difference")}: {money.format(reconciliation.difference)} · {t("Calculado", "Calculated")}: {money.format(reconciliation.calculated)}</small>}
     <div className={styles.financeTools}>
       {errors.general && <div className="row"><small role="alert">{errors.general}</small>
         <button type="button" className="secondary" onClick={() => setRevision((value) => value + 1)}>

@@ -1,3 +1,4 @@
+import {parseUnapplied} from './ev-csv.mjs';
 import {nextSource,nextDue,financialSources} from './ev-scheduler.mjs';
 export function installBackground(download) {
  const key='evBackground', authKey='evBackgroundAuth', alarm='ev-sync-pilot';
@@ -15,6 +16,16 @@ export function installBackground(download) {
  holder=crypto.randomUUID();const base={target_company:a.company};
  await rpc(a,'ev_stage_authorize',base);
  leased=await rpc(a,'ev_scheduler_lease',{...base,holder});if(!leased){await record(source,false,started,`${source}: espera — turno ocupado; reintento automático`);return;} step('ventana');
+ if(source==='unappliedPayments'){
+ step('descarga 2886 (1/2)');const first=await download({type:'eva-stage-ev-csv',report:source,mode:'all'},AbortSignal.timeout(110000));
+ const rows=parseUnapplied(first.csv);if(pauseRequested)return;
+ step('descarga 2886 (2/2)');const second=await download({type:'eva-stage-ev-csv',report:source,mode:'all'},AbortSignal.timeout(110000));
+ const canonical=r=>JSON.stringify(r.sort((a,b)=>a.payment_id.localeCompare(b.payment_id)));
+ if(canonical(rows)!==canonical(parseUnapplied(second.csv)))throw Error('Capturas 2886 diferentes; se conserva el snapshot anterior');
+ if(pauseRequested||!(await read()).enabled)return;
+ step('publicación 2886');const p=await rpc(a,'ev_replace_unapplied',{...base,holder,rows});
+ await record(source,true,started,`${source}: publicado; ${p.rows} pagos (provisional) [${detail()}]`);return;
+ }
  const w=await rpc(a,'ev_recovery_window',{...base,target_source:source});
  if(pauseRequested) return;
  step('recuperación');
@@ -39,7 +50,7 @@ export function installBackground(download) {
  step('publicación');
  const p=await rpc(a,'ev_publish_recovery',{...base,target_source:source,target_run:output.run_id,holder});
  await record(source,true,started,(p.empty_window?`${source}: sincronizado; sin movimientos (provisional)`:`${source}: publicado; nuevos ${p.new_rows}; modificados ${p.modified_rows}; idénticos ${p.unchanged_rows}`)+` [${detail()}]`);
- }catch(e){if(source)await record(source,false,started,`${source}: ERROR — ${e.message} [${detail()}]`);}finally{if(leased)await rpc(a,'ev_scheduler_lease',{target_company:a.company,holder,release_lease:true}).catch(()=>{});clearInterval(pulse);running=false;}}
+ }catch(e){if(source)console.warn('[EVA sync]',source,phase,e.message);if(source)await record(source,false,started,`${source}: ERROR — ${e.message} [${detail()}]`);}finally{if(leased)await rpc(a,'ev_scheduler_lease',{target_company:a.company,holder,release_lease:true}).catch(()=>{});clearInterval(pulse);running=false;}}
  async function record(source,ok,started,line){await mutate(s=>({...s,due:{...s.due,[source]:nextDue(source,Date.now(),ok)},log:[...s.log.slice(-99),`${new Date().toISOString()} — ${Math.round((Date.now()-started)/1000)}s — ${line}`]}));}
  async function ensure(){const existing=await chrome.alarms.get(alarm);if(existing?.periodInMinutes!==0.5)await chrome.alarms.create(alarm,{periodInMinutes:0.5});}
  chrome.alarms.onAlarm.addListener(x=>{if(x.name===alarm)void tick();});chrome.runtime.onStartup.addListener(()=>{void ensure();});chrome.runtime.onInstalled.addListener(()=>{void ensure();});void ensure();
