@@ -476,3 +476,22 @@
 .eva-range-actions { display:flex; justify-content:flex-end; gap:.5rem; }
 .eva-sales-customer-status { position:fixed; bottom:1rem; right:1rem; z-index:1000; padding:1rem; background:var(--surface,#fff); color:var(--text); border:1px solid var(--border,#ccc); border-radius:.7rem; box-shadow:0 4px 24px #0002; }
 @media(max-width:550px){.eva-range-grid{grid-template-columns:1fr;}}
+
+/* Personal seller workspace: scoped, does not alter management or other roles. */
+.eva-field-workspace .eva-field-content { display:grid; gap:1rem; min-width:0; }
+.eva-field-workspace .card { border-radius:14px; padding:clamp(.85rem,1.5vw,1.35rem); box-shadow:0 3px 14px #00000008; }
+.eva-field-workspace :is(select,input:not([type=checkbox]),textarea) { border-radius:9px; min-height:2.65rem; }
+.eva-field-workspace button.secondary { border-radius:9px; min-height:2.4rem; }
+.eva-field-workspace button[aria-pressed=true] { outline:2px solid var(--accent); outline-offset:-2px; }
+.eva-field-workspace :is(button,input,select):focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.eva-personal-sales .eva-sales-filter-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); align-items:end; gap:.8rem; }
+.eva-personal-sales .eva-sales-filter-grid label { display:grid; gap:.35rem; font-weight:600; }
+.eva-personal-sales .eva-sales-filter-grid label[hidden] { display:none; }
+.eva-field-workspace .eva-followup-calendar .calendar-grid { gap:.35rem; }
+.eva-field-workspace .eva-followup-calendar .calendar-day { min-height:clamp(2.6rem,5vw,4.5rem); border:1px solid var(--border); border-radius:9px; }
+.eva-field-workspace .eva-calendar-options { display:flex; align-items:center; flex-wrap:wrap; gap:.75rem; }
+.eva-field-workspace .table-scroll { border:1px solid var(--border); border-radius:10px; }
+.eva-field-workspace .table-scroll tbody tr:nth-child(even) { background:var(--soft); }
+.eva-field-workspace .table-scroll tbody tr:hover { background:var(--accent-soft); }
+.eva-field-workspace .eva-feedback { padding:1rem; border-radius:10px; }
+@media(max-width:650px) { .eva-personal-sales .eva-sales-filter-grid { grid-template-columns:1fr; } .eva-field-workspace .eva-followup-calendar .calendar-day { min-height:2.5rem; } }
