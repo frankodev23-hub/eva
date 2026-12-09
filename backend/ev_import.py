@@ -34,11 +34,21 @@ def parse_rows(text, source=None, mode=None):
     headers = [h.strip().lstrip('\ufeff').strip() for h in next(reader, [])]
     if not headers or len(headers) != len(set(headers)) or any(not h for h in headers):
         raise ValueError('Encabezados inválidos.')
+    if source == 'payments':
+        expected = set(EMPTY_HEADERS['payments'])
+        actual = set(headers)
+        if not expected <= actual or actual - expected - {'amount_remaining', 'amount_paid'}:
+            raise ValueError('Payments: encabezados incompatibles.')
     rows = []
     for row in reader:
         if len(row) != len(headers):
             raise ValueError('Fila CSV incompleta.')
-        rows.append(dict(zip(headers, row)))
+        record = dict(zip(headers, row))
+        if source == 'payments':
+            # Keep the established staging contract; these NetSuite fields are not authoritative for unapplied payments.
+            record.pop('amount_remaining', None)
+            record.pop('amount_paid', None)
+        rows.append(record)
         if len(rows) > 30000:
             raise ValueError('Máximo 30,000 filas por prueba.')
     if not rows:
@@ -46,7 +56,7 @@ def parse_rows(text, source=None, mode=None):
             raise ValueError('CSV vacío: no se reemplaza staging.')
         expected = set(EMPTY_HEADERS[source])
         actual = set(headers)
-        if not expected <= actual or actual - expected - ({'rate'} if source == 'salesDetails' else set()):
+        if not expected <= actual or actual - expected - ({'rate'} if source == 'salesDetails' else {'amount_remaining', 'amount_paid'} if source == 'payments' else set()):
             raise ValueError('CSV vacío con encabezados inesperados.')
     return rows
 

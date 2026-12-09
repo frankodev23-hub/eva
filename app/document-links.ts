@@ -1,6 +1,7 @@
 const origin = "https://5616726.app.netsuite.com";
 
 export function transactionLink(number: string, id?: string) {
+  if (/^PYMT\d+$/i.test(number) && id && /^[1-9]\d{0,17}$/.test(id)) return `${origin}/app/accounting/transactions/custpymt.nl?id=${id}`;
   const credit = /^CM\d{1,18}$/i.test(number);
   if (!credit && !/^INV\d{1,18}$/i.test(number)) return undefined;
   const kind = credit ? "CustCred" : "CustInvc";

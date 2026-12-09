@@ -453,6 +453,7 @@ export const reports = {
     "snapshot": false
   }
 };
+reports.unappliedPayments = {id:2886, keys:["payment_id"], headers:["payment_id", "payment_number", "customer_name", "customer_id", "payment_total", "applied_amount", "unapplied_amount", "payment_date", "last_modified_at"], snapshot:true};
 reports.openInvoices = {...reports.invoices, id:2883, snapshot:true};
 reports.openCreditMemos = {...reports.creditMemos, id:2884, snapshot:true};
 
@@ -469,7 +470,7 @@ export function buildEvUrl(name, mode, from, to) {
     const prefix = name === 'customers' ? 'Entity_LASTMODIFIEDDATE' : 'Item_LASTMODIFIEDDATE';
     url.searchParams.set(prefix+'range','ALL'); url.searchParams.set(prefix,'ALL'); url.searchParams.set(prefix+'modi','WITHIN');
   }
-  if (['openInvoices','openCreditMemos'].includes(name)) {
+  if (['openInvoices','openCreditMemos','unappliedPayments'].includes(name)) {
     for (const prefix of ['Transaction_TRANDATE','Transaction_LASTMODIFIEDDATE']) { url.searchParams.set(prefix+'range','ALL'); url.searchParams.set(prefix,'ALL'); url.searchParams.set(prefix+'modi','WITHIN'); }
   }
   if (report.snapshot) {
@@ -519,10 +520,11 @@ export function parseCsv(text) {
 
 export function validateEvCsv(name,text) {
   if(!Object.hasOwn(reports,name))throw new Error('Reporte desconocido.');
+  if(name==='unappliedPayments') {const rows=parseUnapplied(text);return {rows:rows.length,columns:9,complete:false};}
   const spec=reports[name], rows=parseCsv(text), headers=rows.shift()?.map(h=>h.trim())??[];
   if(new Set(headers).size!==headers.length)throw new Error('Encabezados duplicados.');
   const extra=headers.filter(h=>!spec.headers.includes(h));
-  if(spec.headers.some(h=>!headers.includes(h)) || extra.some(h=>name!=='salesDetails'||h!=='rate'))throw new Error('Estructura CSV inesperada.');
+  if(spec.headers.some(h=>!headers.includes(h)) || extra.some(h=>!((name==='salesDetails'&&h==='rate')||(name==='payments'&&['amount_remaining','amount_paid'].includes(h)))))throw new Error(`Estructura CSV inesperada (${name}). Faltan: ${spec.headers.filter(h=>!headers.includes(h)).join(', ')||'ninguno'}. Adicionales: ${extra.join(', ')||'ninguno'}.`);
   const seen=new Set(); let missingLocation=0;
   for(const row of rows){
     if(row.length!==headers.length)throw new Error('Fila CSV incompleta.');
@@ -534,4 +536,19 @@ export function validateEvCsv(name,text) {
     const encoded=JSON.stringify(key);if(seen.has(encoded))throw new Error('Clave duplicada.');seen.add(encoded);
   }
   return {rows:rows.length,columns:headers.length,missingLocation,extraHeaders:extra,complete:false};
+}
+
+export function parseUnapplied(text) {
+ const rows=parseCsv(text), headers=rows.shift()?.map(h=>h.trim().replace(/^(Maximum|Sum) of /i,''))??[];
+ const spec=reports.unappliedPayments.headers;
+ if(headers.length!==9||new Set(headers).size!==9||spec.some(h=>!headers.includes(h)))throw Error('Encabezados 2886 inválidos');
+ while(rows.length && rows.at(-1).every(v=>!v.trim())) rows.pop();
+ const footerRow=rows.at(-1);
+ const footer=footerRow && /^(overall total|grand total|total)\s*:?$/i.test(footerRow[headers.indexOf('payment_id')]?.trim()??'') && !footerRow[headers.indexOf('payment_number')]?.trim() && !footerRow[headers.indexOf('customer_id')]?.trim() ? rows.pop():null;
+ if(footer && footer.length!==9)throw Error('Total de control 2886 incompleto');
+ if(!rows.length)throw Error('Snapshot 2886 vacío: revisión manual');
+ const cents=v=>{if(!/^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)?(?:\.[0-9]{1,2})?$/.test(v)||!v)throw Error('Importe inválido');const n=Math.round(Number(v.replaceAll(',',''))*100);if(!Number.isSafeInteger(n))throw Error('Importe fuera de rango');return n;};
+ const seen=new Set();let total=0;
+ const data=rows.map((row,index)=>{if(row.length!==9)throw Error('Fila incompleta');const r=Object.fromEntries(headers.map((h,i)=>[h,row[i].trim()]));for(const k of ['payment_id','customer_id']){const raw=r[k]; if(!/^(?:[1-9][0-9]*|[1-9][0-9]{0,2}(?:[,\u00a0\u202f ][0-9]{3})+)(?:\.0+)?$/.test(raw))throw Error(`ID inválido (${k}, fila ${index+2}): ${JSON.stringify(raw)}`);r[k]=raw.replace(/[,\u00a0\u202f ]/g,'').replace(/\.0+$/,'');}if(seen.has(r.payment_id))throw Error('Pago duplicado');seen.add(r.payment_id);if(!r.payment_number||!r.payment_date||!r.last_modified_at)throw Error('Pago incompleto');const p=cents(r.payment_total),a=cents(r.applied_amount),u=cents(r.unapplied_amount);if(u<=0||p-a!==u)throw Error('Importes inconsistentes');total+=a;return {...r,payment_total:p/100,applied_amount:a/100,unapplied_amount:u/100};});
+ if(footer && total!==cents(footer[headers.indexOf('applied_amount')].trim()))throw Error('Total de control no coincide');return data;
 }
