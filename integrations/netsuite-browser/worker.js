@@ -1,3 +1,4 @@
+import {canControl} from "./ev-control-origin.mjs";
 import { installBackground } from "./ev-background.mjs";
 import { buildEvUrl, validateEvCsv } from "./ev-csv.mjs";
 import { readEvCsv } from "./read-ev-csv.mjs";
@@ -358,19 +359,16 @@ chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
   } catch {
     return false;
   }
-  if (!allowedOrigins.has(callingUrl.origin) || (sender.frameId ?? 0) !== 0) return false;
+  if ((sender.frameId ?? 0) !== 0) return false;
   const path = callingUrl.pathname.replace(/\/$/, "");
   if (path === "/business/ev-import" && ["eva-background-status","eva-background-start","eva-background-pause","eva-background-clear","eva-background-history","eva-background-mode"].includes(request?.type)) {
-    // The hosted historical import needs to read and pause the local scheduler.
-    // Starting it still requires the localhost backend and local authorization.
-    if (callingUrl.origin !== "http://localhost:3000" &&
-        !["eva-background-status","eva-background-pause"].includes(request.type)) {
-      respond({ error: "Activa o limpia el programador incremental desde http://localhost:3000/business/ev-import." });
-      return false;
+    if (!canControl(callingUrl.origin,path,request.type)) {
+      respond({error:"Origen o control no autorizado."}); return false;
     }
     void backgroundCommand(request).then(respond).catch(error => respond({error:error.message}));
     return true;
   }
+  if (!allowedOrigins.has(callingUrl.origin)) return false;
   const scopedId = /^[0-9a-f-]{36}$/i.test(request?.requestId ?? "")
     ? `${callingUrl.origin}/${sender.tab?.id}/${request.requestId}` : null;
   if (request?.type === "eva-cancel-download") {
