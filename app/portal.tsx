@@ -462,7 +462,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
               <CustomerCatalog company={company} token={session.access_token} user={session.user.id}
                 mode="sales" view={showAgenda ? "agenda" : "clients"} catalogRevision={syncRevision} /> :
               <SalesDashboard companyId={id} cad={company.netsuite_account === "5616726"}
-                account={company.netsuite_account} personal={personal} canEditVisits={personal} revision={syncRevision} />}
+                account={company.netsuite_account} personal={personal} primaryLocation={current?.customer_location ?? ""} canEditVisits={personal} revision={syncRevision} />}
           </div>
         </div>
       </>;

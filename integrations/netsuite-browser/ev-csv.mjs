@@ -453,6 +453,9 @@ export const reports = {
     "snapshot": false
   }
 };
+reports.openInvoices = {...reports.invoices, id:2883, snapshot:true};
+reports.openCreditMemos = {...reports.creditMemos, id:2884, snapshot:true};
+
 
 export function buildEvUrl(name, mode, from, to) {
   if (!Object.hasOwn(reports, name)) throw new Error('Reporte EV desconocido.');
@@ -465,6 +468,9 @@ export function buildEvUrl(name, mode, from, to) {
   if (name === 'customers' || name === 'items') {
     const prefix = name === 'customers' ? 'Entity_LASTMODIFIEDDATE' : 'Item_LASTMODIFIEDDATE';
     url.searchParams.set(prefix+'range','ALL'); url.searchParams.set(prefix,'ALL'); url.searchParams.set(prefix+'modi','WITHIN');
+  }
+  if (['openInvoices','openCreditMemos'].includes(name)) {
+    for (const prefix of ['Transaction_TRANDATE','Transaction_LASTMODIFIEDDATE']) { url.searchParams.set(prefix+'range','ALL'); url.searchParams.set(prefix,'ALL'); url.searchParams.set(prefix+'modi','WITHIN'); }
   }
   if (report.snapshot) {
     if (mode !== 'all') throw new Error('Este reporte requiere una descarga completa.');
