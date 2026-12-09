@@ -1,4 +1,4 @@
--- Read-only diagnostic. USD document amounts only; differences are not necessarily missing invoices.
+﻿-- Read-only diagnostic. USD document amounts only; differences are not necessarily missing invoices.
 with docs as (
  select company_id,payload->>'customer_id' customer_id,1 sign,payload from eva_sync.invoices
  union all
@@ -17,5 +17,6 @@ select b.customer_id,b.payload->>'customer_name' cliente,
  coalesce(t.net_usd,0) documentos_usd,coalesce(t.other_currency,0) documentos_moneda_no_verificada,
  eva_sync.ev_numeric(b.payload->>'balance')-coalesce(t.net_usd,0) diferencia_preliminar
 from eva_sync.customer_balances b left join totals t using(company_id,customer_id)
-where b.company_id='32a84624-e9e4-45da-af42-e9446f8f45a9'
+where b.company_id=current_setting('eva.test_company_id')
 order by abs(eva_sync.ev_numeric(b.payload->>'balance')-coalesce(t.net_usd,0)) desc nulls last;
+
