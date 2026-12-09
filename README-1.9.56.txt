@@ -1,0 +1,5 @@
+EVA 1.9.56 — instalar sobre 1.9.55. Sin migraciones.
+Activar programador desde localhost, Histórico > Importación intensiva. No ejecutar carga manual simultánea. El modo persiste y procesa días cerrados 2026–2020; finanzas y conciliación no se ejecutan en este modo. Volver a Normal para recuperar sincronización. Pausar elimina autorización local como antes.
+Verificación NetSuite mediante consulta de lectura existente cada cinco minutos cuando el programador está habilitado y libre; no garantiza renovar el contador ni evita límite absoluto. Si falla, espera nueva comprobación; iniciar sesión manualmente si es necesario. Renovación EVA existente antes de cada turno. No aplica al modo manual con programador apagado.
+Respuestas RPC vacías o inválidas identifican operación y HTTP; no se reenvían escrituras a ciegas. Reintento histórico existente tras cinco minutos, con consulta del plan y recuperación de staging validado. No se modifican reglas de confirmación.
+Pruebas EV 29/29; sintaxis JS comprobada. Pendientes compilación Next, ejecución real, prueba nocturna, ETA global y optimización SQL/descargas. No cambios Git.

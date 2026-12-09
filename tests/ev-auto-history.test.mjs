@@ -1,0 +1,6 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {closedYears,historyStep} from '../integrations/netsuite-browser/ev-auto-history.mjs';
+test('closed New York days newest year first',()=>{const r=closedYears(Date.parse('2026-12-09T02:00:00Z'));assert.deepEqual(r[0],{window_from:'2026-01-01',window_to:'2026-12-07'});assert.equal(r.at(-1).window_from,'2020-01-01');});
+test('resume validated block without download',async()=>{const calls=[];const state={capacity:{state:'ok'},next:{block_id:1,source:'salesDetails',date_from:'2026-01-01',date_to:'2026-01-07',staged_run:'run'},progress:[]};const r=await historyStep({rpc:async(n,b)=>{calls.push(n);return n.endsWith('queue_range')?[{plan_id:'p'}]:state;},download:()=>assert.fail('download'),guard:async()=>{},step:()=>{},enabled:async()=>true});assert.match(r.message,/confirmado/);assert.equal(calls.filter(x=>x==='ev_compact_history_confirm').length,1);});
+test('capacity stops before download',async()=>{const r=await historyStep({rpc:async n=>n.endsWith('queue_range')?[{plan_id:'p'}]:{capacity:{state:'stop'}},download:()=>assert.fail('download'),guard:async()=>{},step:()=>{},enabled:async()=>true});assert.equal(r.delay,900000);});
