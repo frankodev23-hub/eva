@@ -342,7 +342,7 @@ async function diagnoseEv(request, signal) {
       if (typeof execution?.result?.text !== "string") throw new Error("No se recibió CSV.");
       let validation;
       try { validation = validateEvCsv(request.report, execution.result.text); }
-      catch (error) { throw new Error(`CSV 1.9.45 (${request.report}): ${error.message}`); }
+      catch (error) { throw new Error(`CSV 1.9.49 (${request.report}): ${error.message}`); }
       return {report:request.report, ...validation, ...(request.type === "eva-stage-ev-csv" ? {csv:execution.result.text} : {}), bytes:execution.result.bytes, charset:execution.result.charset, durationMs:Date.now()-started};
     } finally {signal.removeEventListener("abort",cancel);}
   } finally {evBusy=false;}

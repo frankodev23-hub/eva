@@ -1,0 +1,3 @@
+# EVA 1.9.49
+Requiere 1.9.48 instalada. Pausar sincronización, extraer en raíz del repositorio, recargar extensión Chrome y autorizar nuevamente. No requiere migración SQL.
+Publica únicamente documentos idénticos en ambas capturas válidas. Diferencias y documentos presentes en una sola captura se conservan para el siguiente ciclo; no se ponen saldos a cero. El indicador de revisión SQL existente incluye documentos fuera del consenso, no solo ausentes. Reintenta una vez errores de navegación identificados. No verifica individualmente contra el registro NetSuite ni acelera la descarga del catálogo. La RPC existente puede rechazar el lote por conflicto de identidad o versión; se mantiene esa protección. No se ha probado contra producción.
