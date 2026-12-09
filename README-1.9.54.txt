@@ -1,0 +1,5 @@
+EVA 1.9.54 — histórico automático de días cerrados
+Base: EVA-base-1.9.53.zip. No migración nueva: reutiliza RPC de 20261208038000, 20261208040000 y 20261208050000.
+Instalar archivos, reiniciar frontend local, recargar extensión Chrome. Activar sincronización financiera y luego Histórico automático en Herramientas avanzadas. No ejecutar histórico manual simultáneamente.
+Procesa un bloque por turno, año más reciente primero hasta 2020, con prioridad financiera y espera de 60 segundos entre bloques. Si hay atraso financiero sostenido puede posponer histórico. El día actual queda para el día siguiente (RPC solo admite días cerrados). Reutiliza staging validado y confirma mediante RPC existente. Capacidad stop: espera 15 min. Errores: espera 5 min. No borra datos permanentes. Pausa histórica conserva staging.
+Progreso local del plan activo; no es auditoría integral de cobertura. No incorpora verificación independiente de documentos financieros ni optimización de NetSuite. Pruebas locales EV; falta prueba real Chrome/Supabase y build completo.

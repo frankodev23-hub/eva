@@ -348,7 +348,7 @@ async function diagnoseEv(request, signal) {
   } finally {evBusy=false;}
 }
 
-const backgroundCommand = installBackground(diagnoseEv);
+const backgroundCommand = installBackground(diagnoseEv, hasNetSuiteSession);
 const activeDownloads = new Map();
 
 chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
@@ -360,7 +360,7 @@ chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {
   }
   if (!allowedOrigins.has(callingUrl.origin) || (sender.frameId ?? 0) !== 0) return false;
   const path = callingUrl.pathname.replace(/\/$/, "");
-  if (path === "/business/ev-import" && ["eva-background-status","eva-background-start","eva-background-pause","eva-background-clear"].includes(request?.type)) {
+  if (path === "/business/ev-import" && ["eva-background-status","eva-background-start","eva-background-pause","eva-background-clear","eva-background-history","eva-background-mode"].includes(request?.type)) {
     // The hosted historical import needs to read and pause the local scheduler.
     // Starting it still requires the localhost backend and local authorization.
     if (callingUrl.origin !== "http://localhost:3000" &&
