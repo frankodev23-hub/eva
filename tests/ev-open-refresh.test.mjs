@@ -1,0 +1,6 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {reports,parseOpenDocuments,buildEvUrl} from '../integrations/netsuite-browser/ev-csv.mjs';
+import {financialSources,intervals} from '../integrations/netsuite-browser/ev-scheduler.mjs';
+function fixture(source,override={}) {const h=reports[source].headers;const r={internal_id:'123',customer_id:'456',document_number:'DOC123',last_modified_at:'12/07/2026 6:55 pm',status:'Open',currency:'USD',amount:source==='openInvoices'?'100.00':'-100.00',amount_paid:'90.00',amount_remaining:'10.00',...override};return h.join(',')+'\n'+h.map(k=>r[k]??'').join(',');}
+for(const s of ['openInvoices','openCreditMemos'])test(s+' strict validation',()=>{assert.equal(parseOpenDocuments(s,fixture(s))[0].amount_remaining,'10.00');for(const v of [{amount_remaining:'11'},{status:'Closed'},{currency:'EUR'},{customer_id:''}])assert.throws(()=>parseOpenDocuments(s,fixture(s,v)));const f=fixture(s);assert.throws(()=>parseOpenDocuments(s,f+'\n'+f.split('\n')[1]));assert.throws(()=>parseOpenDocuments(s,f.split('\n')[0]));assert.equal(new URL(buildEvUrl(s,'all')).searchParams.get('searchid'),String(reports[s].id));assert.ok(financialSources.includes(s));assert.equal(intervals[s],5);});

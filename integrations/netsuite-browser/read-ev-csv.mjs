@@ -7,7 +7,8 @@ export async function readEvCsv(url, requestId) {
   try {
     const target = new URL(url);
     if (location.origin !== origin || target.origin !== origin || target.pathname !== '/app/common/search/searchresults.csv') throw new Error('Origen o endpoint NetSuite inválido.');
-    const response = await fetch(url, {credentials:'same-origin', redirect:'error', cache:'no-store', signal:AbortSignal.any([controller.signal,AbortSignal.timeout(90000)])});
+    const timeout = ["2871","2879"].includes(target.searchParams.get("searchid")) ? 180000 : 90000;
+    const response = await fetch(url, {credentials:'same-origin', redirect:'error', cache:'no-store', signal:AbortSignal.any([controller.signal,AbortSignal.timeout(timeout)])});
     if (!response.ok) throw new Error(`NetSuite HTTP ${response.status}`);
     const contentType = response.headers.get('content-type') || '';
     if (/text\/html|application\/xhtml/i.test(contentType)) throw new Error('NetSuite devolvió HTML en lugar de CSV; verifica sesión y permisos.');
@@ -27,6 +28,6 @@ export async function readEvCsv(url, requestId) {
     if (/^\s*</.test(text)||!text.trim()) throw new Error('NetSuite no devolvió CSV válido.');
     return {text,bytes,charset:decoder.encoding};
   } catch(error) {
-    return {error: error.name === 'TimeoutError' ? 'NetSuite excedió 90 segundos.' : error.name === 'AbortError' ? 'Descarga cancelada.' : String(error.message || error)};
+    return {error: error.name === 'TimeoutError' ? 'NetSuite excedió el tiempo de descarga.' : error.name === 'AbortError' ? 'Descarga cancelada.' : String(error.message || error)};
   } finally {downloads.delete(requestId);}
 }
