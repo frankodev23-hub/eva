@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "EVA | CAD v 1.9.60",
-  "version": "1.9.60",
+  "name": "EVA | CAD v 1.9.61",
+  "version": "1.9.61",
   "description": "Consulta clientes, facturas y cr\u00e9ditos CAD en una sesi\u00f3n activa de NetSuite.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAz3xWC4vGZDt3nB4OmyrTPi2LKT/StmikNxZVFQjB/oRTNbSQ/5DgcHaO2Ue5LuuEP8f/48iYGdmxyp1GnqBcgmGwoZZyTdgkx/a4sO17wecV+0coycmwl9iCm/G/O2G4ou7MEZqSxQXC3QLpDVEU7jsy3ExoHgvyVvfMJWCZvc0c9hHP8jmC/lXf3s/RJKwxM+D2qNSCNnq9gUjBRoMinVmHCe4c404CUA34ACeJb13rKerRXPOnCXkaOyjMbMF31ylyslz+uWQE2ymCdg4YgwGU3qdQm/T+Wy/iYeORl9nac94k0MLivTfgxe290pWPHFxIpe+MYP+BtcG1WnfkUQIDAQAB",
   "permissions": [
