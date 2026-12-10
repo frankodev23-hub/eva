@@ -1,7 +1,7 @@
 export async function readJson(response, operation) {
  const body=await response.text();
  if(!response.ok) {
-  let detail=''; try {const v=JSON.parse(body);detail=[v.code,v.message].filter(x=>typeof x==='string').join(' ').slice(0,400);}catch{}
+  let detail=''; try {const v=JSON.parse(body);detail=[['código',v.code],['mensaje',v.message],['detalle',v.details],['sugerencia',v.hint]].filter(([,x])=>typeof x==='string').map(([k,x])=>`${k}: ${x.replace(/Bearer\s+\S+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/gi,'[redactado]').slice(0,500)}`).join(' | ');}catch{}
   const e=Error(`${operation}: HTTP ${response.status}${detail?' — '+detail:''}`);e.status=response.status;e.retryAfter=response.headers.get('Retry-After');throw e;
  }
  if(response.status===204 && operation==='ev_compact_history_split' && !body.trim())return null;
