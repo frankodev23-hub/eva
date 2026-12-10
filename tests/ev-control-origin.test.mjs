@@ -1,4 +1,4 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import {canControl} from '../integrations/netsuite-browser/ev-control-origin.mjs';
 import {readFileSync} from 'node:fs';
@@ -8,5 +8,4 @@ test('production scheduler controls restricted to exact origins and path',()=>{
  assert.equal(canControl('https://cadimport.netlify.app','/business','eva-background-start'),false);
  assert.equal(canControl('https://cadimport.netlify.app','/business/ev-import','eva-background-clear'),false);
 });
-test('manifest matches both production console origins',()=>{const m=JSON.parse(readFileSync(new URL('../integrations/netsuite-browser/manifest.json',import.meta.url)));assert.equal(m.version,'1.9.58');for(const origin of ['https://cadimport.netlify.app','https://cadimportinc.netlify.app'])assert.ok(m.externally_connectable.matches.includes(origin+'/*'));});
-
+test('manifest matches both production console origins',()=>{const m=JSON.parse(readFileSync(new URL('../integrations/netsuite-browser/manifest.json',import.meta.url)));assert.equal(m.version,'1.9.59');for(const origin of ['https://cadimport.netlify.app','https://cadimportinc.netlify.app'])assert.ok(m.externally_connectable.matches.includes(origin+'/*'));});
