@@ -57,7 +57,7 @@ async function stageHistory(company: string, block: Block, csv: string, signal: 
 }
 
 export function CompactHistory({ incrementalActive }: { incrementalActive: boolean }) {
-  const [from, setFrom] = useState("2020-01-01");
+  const [from, setFrom] = useState("2025-01-01");
   const [to, setTo] = useState("");
   const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);
@@ -192,7 +192,7 @@ export function CompactHistory({ incrementalActive }: { incrementalActive: boole
     <h2>Importación histórica compacta</h2>
     <p>Sales Details, Sales Orders e Item Fulfillments. Mantén abierta esta página durante la carga. Los bloques que cruzan el límite del rango se importan completos.</p>
     <form onSubmit={event => { event.preventDefault(); void start(); }}>
-      <label>Desde <input type="date" value={from} onChange={event => setFrom(event.target.value)} required disabled={busy} /></label>{" "}
+      <label>Desde <input type="date" min="2025-01-01" value={from} onChange={event => setFrom(event.target.value)} required disabled={busy} /></label>{" "}
       <label>Hasta <input type="date" value={to} onChange={event => setTo(event.target.value)} required min={from || undefined} disabled={busy} /></label>{" "}
       <button disabled={busy || incrementalActive}>Iniciar o reanudar</button>{" "}
       <button type="button" disabled={!busy} onClick={() => void pause()}>Pausar histórico</button>

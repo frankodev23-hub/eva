@@ -1,9 +1,10 @@
+export const HISTORY_START='2025-01-01';
 import {parseCsv} from './ev-csv.mjs';
 export function closedYears(now=Date.now()) {
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);
  const part=k=>Number(today.find(p=>p.type===k).value);
  const end=new Date(Date.UTC(part('year'),part('month')-1,part('day')-1)).toISOString().slice(0,10);
- return Array.from({length:Math.max(0,Number(end.slice(0,4))-2019)},(_,i)=>{const year=Number(end.slice(0,4))-i;return {window_from:`${year}-01-01`,window_to:year===Number(end.slice(0,4))?end:`${year}-12-31`};});
+ return Array.from({length:Math.max(0,Number(end.slice(0,4))-2024)},(_,i)=>{const year=Number(end.slice(0,4))-i;return {window_from:`${year}-01-01`,window_to:year===Number(end.slice(0,4))?end:`${year}-12-31`};});
 }
 export async function historyStep({rpc,download,guard,step,enabled,now=Date.now(),limits={}}) {
  for(const range of closedYears(now)) {
@@ -15,6 +16,7 @@ export async function historyStep({rpc,download,guard,step,enabled,now=Date.now(
    const state=await rpc('ev_compact_history_control_range',{...control,should_pause:false});
    if(state.capacity.state==='stop') return {message:'capacidad detenida',delay:900000,progress:state.progress,range};
    const b=state.next;if(!b)continue;
+   if(b.date_from<HISTORY_START||b.date_to<b.date_from)throw Error('Bloque fuera de retención histórica');
    const target_block=b.block_id; const label=`${b.source} ${b.date_from} a ${b.date_to}`;
    let run=b.staged_run??b.finish_run; let rowCount=null; const started=Date.now();
    const days=1+Math.round((Date.parse(b.date_to)-Date.parse(b.date_from))/86400000);
