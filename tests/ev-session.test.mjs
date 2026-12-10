@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readJson,selectModeSource} from '../integrations/netsuite-browser/ev-session.mjs';
+import {readJson,selectModeSource,historyRetryDelay} from '../integrations/netsuite-browser/ev-session.mjs';
 test('empty and malformed responses identify RPC',async()=>{await assert.rejects(readJson(new Response(''),'stage'),/stage: respuesta JSON vacía/);await assert.rejects(readJson(new Response('{'),'stage'),/JSON incompleto/);await assert.rejects(readJson(new Response('',{status:503}),'stage'),/503/);assert.equal(await readJson(new Response('true'),'stage'),true);});
 test('intensive never selects finance even during history cooldown',()=>{assert.equal(selectModeSource({mode:'intensive',historyDue:0},'invoices',100),'history');assert.equal(selectModeSource({mode:'intensive',historyDue:200},'invoices',100),null);assert.equal(selectModeSource({mode:'financial',historyEnabled:true},'invoices',100),'invoices');});
+
+test('only split accepts empty HTTP 204',async()=>{assert.equal(await readJson(new Response(null,{status:204}),'ev_compact_history_split'),null);await assert.rejects(readJson(new Response(null,{status:204}),'ev_compact_history_confirm'),/vacía/);await assert.rejects(readJson(new Response(''),'ev_compact_history_split'),/vacía/);});
+test('transient errors recover quickly with bounded backoff and rate limits',async()=>{let error;try{await readJson(new Response(JSON.stringify({code:'57014',message:'statement timeout'}),{status:500}),'confirm');}catch(e){error=e;}assert.match(error.message,/57014/);assert.equal(historyRetryDelay(error,1),2000);assert.equal(historyRetryDelay(error,2),5000);assert.equal(historyRetryDelay(error,6),300000);assert.equal(historyRetryDelay({status:429,retryAfter:'120'}),120000);assert.equal(historyRetryDelay({status:403}),120000);});
