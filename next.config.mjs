@@ -5,7 +5,13 @@ export default function config(phase) {
   return {
     async headers() {
       const headers = [{ key: "Permissions-Policy", value: "camera=(self)" }];
-      return ["/employee", "/business"].map((source) => ({ source, headers }));
+      return [
+        ...["/employee", "/business"].map((source) => ({ source, headers })),
+        {
+          source: "/employee/setup",
+          headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+        },
+      ];
     },
     ...(phase === PHASE_DEVELOPMENT_SERVER && mobileHost ? {
       allowedDevOrigins: [mobileHost],
