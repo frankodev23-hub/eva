@@ -1,6 +1,6 @@
 import {parseCsv,validateEvCsv,reports} from './ev-csv.mjs';
 export async function stageDirect({source,window,csv,rpc,guard,onStaging=()=>{}}) {
- if(!['customers','customerBalances','invoices','creditMemos','payments','paymentApplications','items','inventory'].includes(source))throw Error('Fuente no autorizada para staging directo');
+ if(!['customers','customerBalances','invoices','creditMemos','payments','paymentApplications','items','inventory','salesDetails'].includes(source))throw Error('Fuente no autorizada para staging directo');
  if(typeof csv!=='string'||new TextEncoder().encode(csv).length>16*1024*1024)throw Error('CSV demasiado grande o inválido');
  const validation=validateEvCsv(source,csv);
  const mode=window.mode;

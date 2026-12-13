@@ -1,7 +1,7 @@
-export const intervals = Object.freeze({openInvoices:5,openCreditMemos:5,unappliedPayments:5,customers:30,invoices:5,creditMemos:5,payments:5,salesDetails:5,items:30,inventory:5,customerBalances:5,paymentApplications:5,salesOrders:5,fulfillments:5});
+export const intervals = Object.freeze({openInvoices:5,openCreditMemos:5,unappliedPayments:5,customers:30,invoices:5,creditMemos:5,payments:5,salesDetails:2,items:30,inventory:5,customerBalances:5,paymentApplications:5,salesOrders:5,fulfillments:5});
 export const financialSources = Object.freeze(["customerBalances","customers","invoices","creditMemos","payments","paymentApplications","unappliedPayments","openInvoices","openCreditMemos"]);
-export const backgroundSources = Object.freeze([...financialSources,"items","inventory"]);
-const incremental = new Set(["invoices","creditMemos","payments","paymentApplications"]);
+export const backgroundSources = Object.freeze([...financialSources,"items","inventory","salesDetails"]);
+const incremental = new Set(["invoices","creditMemos","payments","paymentApplications","salesDetails"]);
 export function nextBackgroundSource(state, now) {
  const due=state.due??{};
  const sources=state.mode==="financial"?financialSources:backgroundSources;

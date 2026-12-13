@@ -12,6 +12,7 @@ import { WorkbenchChart } from "./workbench-chart";
 import { type SalesInvoice as Invoice } from "./netsuite-sync";
 import { SalesCustomerLink, SalesCustomerProvider } from "./sales-customer-link";
 import { SalesVisitBoard } from "./sales-visit-board";
+import { salesCsv, salesTrend } from "./sales-trend";
 
 type Summary = {
   count: number; available: number; customers_count: number; total: number;
@@ -20,6 +21,15 @@ type Summary = {
   routes: { name: string; amount: number; count: number; customers: number }[];
   sellers: Record<string, number>; locations: Record<string, number>;
   period_customers: Record<string, number>; options: Record<string, string[]>;
+};
+type SalesSync = {
+  day: string;
+  modified_day: string | null;
+  baseline_day: string | null;
+  current_covered: boolean;
+  observed_at: string | null;
+  data_version: string | null;
+  last_closed_block: string | null;
 };
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const today = () => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: "America/New_York" }).format(new Date());
@@ -48,11 +58,14 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   function openRange() { setDraftFrom(period); setDraftTo(viewEnd); rangeDialog.current?.showModal(); }
   const [retry, setRetry] = useState(0);
   const [summary, setSummary] = useState<Summary>();
+  const [salesSync, setSalesSync] = useState<{ companyId: string; status: SalesSync }>();
   const [visible, setVisible] = useState<Invoice[]>([]);
   const [detailError, setDetailError] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
   const [tab, setTab] = useState<"sales" | "visits" | "history">(cad || personal ? "sales" : "visits");
   const [seller, setSeller] = useState("");
   const [location, setLocation] = useState(personal ? primaryLocation : "");
@@ -90,6 +103,31 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
     minimum: invalidAmount || minimum === "" ? null : Math.round(Number(minimum) * 100),
     maximum: invalidAmount || maximum === "" ? null : Math.round(Number(maximum) * 100),
   }), [seller, location, route, payment, customer, query, minimum, maximum, invalidAmount]);
+  const commercialStatus = salesSync?.companyId === companyId ? salesSync.status : undefined;
+  const commercialVersion = commercialStatus?.data_version;
+
+  useEffect(() => {
+    if (!cad || tab !== "sales" || !supabase) return;
+    const client = supabase;
+    const controller = new AbortController();
+    let checking = false;
+    async function refreshCommercialStatus() {
+      if (checking || document.hidden || controller.signal.aborted) return;
+      checking = true;
+      try {
+        const { data } = await client.rpc("eva_sales_live_status", { target_company: companyId }).abortSignal(controller.signal);
+        if (!controller.signal.aborted && data) setSalesSync({ companyId, status: data as SalesSync });
+      } finally { checking = false; }
+    }
+    void refreshCommercialStatus();
+    const timer = window.setInterval(refreshCommercialStatus, 30_000);
+    document.addEventListener("visibilitychange", refreshCommercialStatus);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshCommercialStatus);
+    };
+  }, [companyId, cad, tab]);
 
   useEffect(() => {
     if (!cad || tab !== "sales" || !supabase) return;
@@ -105,7 +143,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
       setLoading(false);
     });
     return () => controller.abort();
-  }, [companyId, firstMonth, lastDate, archiveStart, archiveEnd, cad, tab, revision, retry, filters]);
+  }, [companyId, firstMonth, lastDate, archiveStart, archiveEnd, cad, tab, revision, retry, filters, commercialVersion]);
 
   const count = summary?.count ?? 0;
   const currentPage = Math.max(0, Math.min(page, Math.max(0, Math.ceil(count / pageSize) - 1)));
@@ -123,9 +161,31 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
       setDetailLoading(false);
     });
     return () => controller.abort();
-  }, [companyId, firstMonth, lastDate, cad, tab, revision, retry, filters, sort, currentPage]);
+  }, [companyId, firstMonth, lastDate, cad, tab, revision, retry, filters, sort, currentPage, commercialVersion]);
 
-  const pendingMonths = summary?.pending ?? [];
+  const openMonth = businessDay.slice(0, 7) + "-01";
+  const partialMonths = summary?.pending ?? [];
+  const pendingMonths = commercialStatus?.current_covered && commercialStatus.day === lastDate
+    ? partialMonths.filter((month) => month !== openMonth) : partialMonths;
+  async function exportSales() {
+    if (!supabase) return;
+    setExporting(true);
+    setExportError("");
+    try {
+      const { data, error } = await supabase.rpc("eva_sales_csv_rows", {
+        target_company: companyId, first_day: firstMonth, last_day: lastDate, filters,
+      });
+      if (error) throw new Error(error.message);
+      const url = URL.createObjectURL(new Blob(["\uFEFF", salesCsv(data)], {type:"text/csv;charset=utf-8"}));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `ventas-${firstMonth}-${lastDate}${partialMonths.length ? "-provisional" : ""}.csv`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : "No se pudo exportar el período.");
+    } finally { setExporting(false); }
+  }
   const hasData = Boolean(summary?.available);
   const saleRoute = (row: Invoice) => row.route?.trim() || "";
   const salePayment = (row: Invoice) => row.paymentMethod?.trim().toLowerCase() || "";
@@ -140,18 +200,15 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const sortedCustomers = [...rankedCustomers].sort((a,b) => customerSort === "amount-asc" ? a.amount-b.amount : customerSort === "name-asc" ? a.name.localeCompare(b.name) : customerSort === "count-desc" ? b.count-a.count : customerSort === "first-asc" ? a.first.localeCompare(b.first) : customerSort === "last-desc" ? b.last.localeCompare(a.last) : b.amount-a.amount);
   const rankedRoutes = summary?.routes ?? [];
   const sortedRoutes = [...rankedRoutes].sort((a,b) => routeSort === "amount-asc" ? a.amount-b.amount : routeSort === "name-asc" ? a.name.localeCompare(b.name) : routeSort === "count-desc" ? b.count-a.count : routeSort === "customers-desc" ? b.customers-a.customers : b.amount-a.amount);
-  const monthly = Object.entries(summary?.months ?? {}).filter(([day]) => !pendingMonths.includes(day)).sort(([a],[b]) => a.localeCompare(b));
-  const latestMonth = monthly.at(-1);
-  const previousMonth = monthly.at(-2);
-  const monthChange = latestMonth && previousMonth && previousMonth[1] !== 0
-    ? ((latestMonth[1] - previousMonth[1]) / Math.abs(previousMonth[1])) * 100 : null;
-  let cumulative = 0;
-  const chartMonths = monthly.map(([date, value]) => {
-    cumulative += value;
-    return [date, chartMode === "monthly" ? value : cumulative] as const;
-  });
-  const chartSigned = chartMonths.some(([, value]) => value < 0);
-  const chartScale = chartMonths.reduce((max, [, value]) => Math.max(max, Math.abs(value)), 1);
+  const chartMonths = salesTrend(summary?.months ?? {}, partialMonths, chartMode);
+  const latestMonth = chartMonths.at(-1);
+  const previousMonth = chartMonths.at(-2);
+  const comparable = latestMonth && previousMonth &&
+    !partialMonths.some((month) => month >= previousMonth.date && month <= latestMonth.date);
+  const monthChange = comparable && previousMonth.amount !== 0
+    ? ((latestMonth.amount - previousMonth.amount) / Math.abs(previousMonth.amount)) * 100 : null;
+  const chartSigned = chartMonths.some(({ value }) => value < 0);
+  const chartScale = chartMonths.reduce((max, { value }) => Math.max(max, Math.abs(value)), 1);
   const rank = (field: "seller" | "location") =>
     Object.entries((field === "seller" ? summary?.sellers : summary?.locations) ?? {})
       .sort((a,b) => b[1]-a[1]).slice(0,8).map(([label,value]) => ({label,value}));
@@ -222,10 +279,25 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
         <strong>{/statement timeout/i.test(error) ? "La consulta excedió el tiempo de espera." : "No se pudo consultar el período."}</strong>
         <p>{error}</p><button type="button" className="secondary" onClick={() => setRetry((value) => value + 1)}>Reintentar</button>
       </div>}
-      {pendingMonths.length > 0 && <p className="eva-feedback" role="status">Histórico parcial: {pendingMonths.length} meses con cobertura o caché pendiente. Los totales pueden estar incompletos.</p>}
+      {pendingMonths.length > 0 && <p className="eva-feedback" role="status">
+        {pendingMonths.length === 1 ? "1 mes" : `${pendingMonths.length} meses`} con cobertura o caché pendiente ({pendingMonths.map((date) => monthLabel.format(new Date(date + "T00:00Z"))).join(", ")}).
+        {" "}Los totales pueden estar incompletos. El histórico se importa por días cerrados en Nueva York.
+      </p>}
+      {commercialStatus && <p className="muted">
+        {commercialStatus.last_closed_block && <>Último bloque histórico consolidado hasta {commercialStatus.last_closed_block}. </>}
+        {commercialStatus.observed_at
+          ? <>Última captura comercial provisional: {new Intl.DateTimeFormat("es", {dateStyle:"medium",timeStyle:"short",timeZone:"America/New_York"}).format(new Date(commercialStatus.observed_at))} (Nueva York). {commercialStatus.modified_day !== commercialStatus.day && "Captura del día pendiente."}</>
+          : "Primera captura comercial intradía pendiente."}
+      </p>}
       {!loading && !error && !hasData && <p className="eva-feedback" role="status">{pendingMonths.length ? "Todavía no hay ventas preparadas para tu usuario." : "No hay ventas guardadas para este período."}</p>}
       {(loading || error) && hasData && <p role="status">Resultados parciales. Los totales incluyen únicamente los meses consultados correctamente.</p>}
       {hasData && <>
+      {commercialStatus && <div className="eva-sales-toolbar">
+        <button type="button" className="secondary" disabled={exporting || loading || !count} onClick={() => void exportSales()}>
+          {exporting ? "Exportando…" : "Exportar ventas CSV"}
+        </button>
+        {exportError && <span role="alert">{exportError}</span>}
+      </div>}
       <DashboardMetrics items={[
         { label: "Ventas facturadas", icon: "sales", value: hasData ? money.format(total / 100) : "—" },
         { label: "Facturas", icon: "invoice", value: hasData ? count.toLocaleString("es") : "—" },
@@ -235,19 +307,19 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
       <div className="eva-workbench-pair eva-sales-charts">
         <section className="card">
           <div className="eva-sales-toolbar"><h2>{t("Evolución de facturación", "Revenue trend")}</h2><div className="eva-sales-toggle"><button type="button" className="secondary" aria-pressed={chartMode === "monthly"} onClick={() => setChartMode("monthly")}>Mensual</button><button type="button" className="secondary" aria-pressed={chartMode === "cumulative"} onClick={() => setChartMode("cumulative")}>Acumulada</button></div></div>
-          {count > 0 && <div className="eva-sales-chart-scroll">
+          {chartMonths.length > 0 && <div className="eva-sales-chart-scroll">
             <ol className="eva-sales-columns" data-signed={chartSigned}>
-              {chartMonths.map(([date, value]) => <li key={date}>
+              {chartMonths.map(({date, value, partial}) => <li key={date}>
                 <strong title={formatCents(value)} aria-label={formatCents(value)}>{compactMoney.format(value / 100)}</strong>
                 <div className="eva-sales-column-track" aria-hidden="true">
                   <span data-negative={value < 0} style={{ height: `${(chartSigned ? 50 : 100) * Math.abs(value) / chartScale}%` }} />
                 </div>
-                <span>{monthLabel.format(new Date(date + "T00:00Z"))}</span>
+                <span>{monthLabel.format(new Date(date + "T00:00Z"))}{partial && <> · {t("parcial", "partial")}</>}</span>
               </li>)}
             </ol>
           </div>}
-          {!count && <p className="muted">Sin datos para estos filtros.</p>}
-          {count > 0 && latestMonth && previousMonth && <p className="muted">{t("Variación entre los dos últimos meses visibles", "Change across the last two visible months")}: <strong>{monthChange === null ? t("Sin base de comparación", "No comparison baseline") : `${monthChange >= 0 ? "+" : ""}${monthChange.toFixed(1)}%`}</strong></p>}
+          {!chartMonths.length && <p className="muted">{pendingMonths.length ? "Sin ventas disponibles todavía para estos filtros." : "Sin datos para estos filtros."}</p>}
+          {comparable && <p className="muted">{t("Variación entre los dos últimos meses visibles", "Change across the last two visible months")}: <strong>{monthChange === null ? t("Sin base de comparación", "No comparison baseline") : `${monthChange >= 0 ? "+" : ""}${monthChange.toFixed(1)}%`}</strong></p>}
         </section>
         <section className="card">
           <WorkbenchChart title={t("Principales clientes del período", "Top customers for the period")} format={formatCents}

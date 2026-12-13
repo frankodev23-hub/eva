@@ -47,7 +47,7 @@ export function installBackground(download, probeSession) {
  const s=await read();
  if(s.pausePending){await finishPause();return;}
  if(!s.enabled||pauseRequested)return;
- const current=await mutate(value=>({...value,lastWakeAt:started,due:{items:started+intervals.items*60000,inventory:started+intervals.inventory*60000,...value.due}}));
+ const current=await mutate(value=>({...value,lastWakeAt:started,due:{items:started+intervals.items*60000,inventory:started+intervals.inventory*60000,salesDetails:started+intervals.salesDetails*60000,...value.due}}));
  if(s.problem?.requiresAction||Date.now()<(s.problem?.retryAt??0))return;
  try{a=await renew(await auth(),s.problem?.forceRefresh);}
  catch(e){
@@ -88,6 +88,37 @@ export function installBackground(download, probeSession) {
   return;
  }
  if(source==='history'){const result=await historyStep({limits:s.historyLimits??{},rpc:(name,body)=>rpc(a,name,{...base,...body}),download:callDownload,guard,step,enabled:async()=>!pauseRequested&&(await read()).enabled&&((await read()).historyEnabled||(await read()).mode==='intensive')});await mutate(s=>({...s,historyResult:result,historyLimits:result.limits??s.historyLimits,historyDue:Date.now()+(result.delay??(s.mode==='intensive'?1000:60000)),financialTurns:0}));await record(source,true,started,`history: ${result.message} [${detail()}]`);return;}
+ if(source==='salesDetails'){
+  const window=await rpc(a,'eva_sales_live_window',base);
+  const check=async()=>{
+   if(pauseRequested||!(await read()).enabled)throw Error('Captura comercial pausada');
+   await guard();
+  };
+  async function stageCommercial(range) {
+   step('descarga comercial 2875');
+   const capture=await callDownload({type:'eva-stage-ev-csv',report:source,...range},AbortSignal.timeout(110000));
+   await check();
+   if(capture.rows>=30000)throw Error('Captura comercial saturada');
+   return stageDirect({source,window:{...range,mode:'modified'},csv:capture.csv,
+    rpc:(name,body)=>rpc(a,name,{...base,...body}),guard:check,onStaging:()=>step('staging comercial')});
+  }
+  const run=await stageCommercial(window);
+  await check();step('publicación comercial');
+  const publication={...base,holder,target_run:run.run_id,observed_day:window.from,opened_at:window.opened_at};
+  let result=await rpc(a,'eva_sales_live_publish',publication);
+  if(result.confirmation_dates){
+   const confirmationRuns=[];
+   for(const date of result.confirmation_dates){
+    const confirmation=await stageCommercial({mode:result.confirmation_mode,from:date,to:date});
+    confirmationRuns.push(confirmation.run_id);
+   }
+   await check();step('publicación comercial confirmada');
+   result=await rpc(a,'eva_sales_live_publish',{...publication,confirmation_runs:confirmationRuns});
+   if(result.confirmation_dates)throw Error('Las capturas agrupadas no confirman las líneas retiradas');
+  }
+  completed=true;await record(source,true,started,`salesDetails ${window.from}: ${result.documents} documentos cambiados [${detail()}]`);
+  return;
+ }
  if(['openInvoices','openCreditMemos'].includes(source)){
  const capture=()=>retryNavigation(async()=>(await callDownload({type:'eva-stage-ev-csv',report:source,mode:'all'},AbortSignal.timeout(110000))).csv,()=>pauseRequested);
  step('captura abierta 1/2');const firstCsv=await capture();step('procesamiento');const rows=parseOpenDocuments(source,firstCsv);if(pauseRequested)return;
