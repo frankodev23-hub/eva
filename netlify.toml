@@ -4,8 +4,3 @@ publish = ".next"
 
 [build.environment]
 NODE_VERSION = "22"
-
-[[headers]]
-for = "/employee/setup"
-[headers.values]
-Referrer-Policy = "no-referrer"
