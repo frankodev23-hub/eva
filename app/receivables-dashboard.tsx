@@ -10,6 +10,8 @@ import { DeliveryResults } from "./driver-workspace";
 import { SalesVisitBoard } from "./sales-visit-board";
 import { Icon } from "./eva-icon";
 import { WorkbenchChart } from "./workbench-chart";
+import { CustomerCatalog } from "./customer-catalog";
+import { Notifications } from "./notifications";
 import { type CustomerBalance, type OpenInvoice, type Snapshot } from "./netsuite-sync";
 import styles from "./receivables-dashboard.module.css";
 
@@ -22,12 +24,15 @@ function shortDate(date: string) {
 const sum = (items: OpenInvoice[]) => items.reduce((total, item) => total + item.balance, 0);
 const filterOptions = (values: string[]) => [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
 
-export function ReceivablesDashboard({ companyId, scoped = false, revision = 0 }: { companyId: string; scoped?: boolean; revision?: number }) {
+export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, assignedLocations, operator }: {
+  companyId: string; scoped?: boolean; revision?: number; assignedLocations?: string[];
+  operator: { company: { id: string; netsuite_account: string | null }; user: string; token: string };
+}) {
   const today = dateInNY();
   const t = usePortalText();
   const [period, setPeriod] = useState(() => dateInNY().slice(0, 7));
   const [allDates, setAllDates] = useState(true);
-  const [tab, setTab] = useState<"invoices" | "visits" | "deliveries">("invoices");
+  const [tab, setTab] = useState<"invoices" | "visits" | "deliveries" | "notifications" | "agenda">("invoices");
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [restoring, setRestoring] = useState(true);
   const [location, setLocation] = useState("");
@@ -35,9 +40,11 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0 }
   const [route, setRoute] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
-  const [onlyOverdue, setOnlyOverdue] = useState(false);
+  const [onlyOverdue, setOnlyOverdue] = useState(true);
   const [selectedName, setSelected] = useState<string>();
   const [error, setError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -55,15 +62,25 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0 }
     return () => { active = false; };
   }, [companyId, revision]);
 
-  const customers = allDates ? snapshot?.customers ?? [] : (snapshot?.customers ?? []).flatMap((customer) => {
-    const invoices = customer.invoices.filter((invoice) => invoice.created.startsWith(period + "-"));
-    return invoices.length ? [{ ...customer, invoices }] : [];
-  });
+  function periodCustomers(source?: Snapshot | null) {
+    const rows = source?.customers ?? [];
+    if (allDates) return rows;
+    return rows.flatMap((customer) => {
+      const invoices = customer.invoices.filter((invoice) => invoice.created.startsWith(period + "-"));
+      return invoices.length ? [{ ...customer, invoices }] : [];
+    });
+  }
+  const customers = periodCustomers(snapshot);
   const selected = customers.find((customer) => customer.name === selectedName);
-  const byLocation = customers.filter((item) => !location || item.location === location);
+  const locationOptions = filterOptions(assignedLocations ?? customers.map((item) => item.location));
+  const activeLocation = locationOptions.length === 1 ? locationOptions[0] : locationOptions.includes(location) ? location : "";
+  const byLocation = customers.filter((item) => !activeLocation || item.location === activeLocation);
   const bySeller = byLocation.filter((item) => !seller || item.seller === seller);
-  const filtered = bySeller.filter((item) => (!route || item.route === route) &&
-    item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+  const matchesLocation = (item: CustomerBalance) => !activeLocation || item.location === activeLocation;
+  const matchesSeller = (item: CustomerBalance) => !seller || item.seller === seller;
+  const matchesCustomer = (item: CustomerBalance) => (!route || item.route === route) &&
+    item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
+  const filtered = bySeller.filter(matchesCustomer);
   const overdueDays = (invoice: OpenInvoice) => invoice.due ? Math.max(0, dayNumber(today) - dayNumber(invoice.due)) : 0;
   const age = (customer: CustomerBalance) => Math.max(0, ...customer.invoices.map(overdueDays));
   const invoices = filtered.flatMap((item) => item.invoices);
@@ -81,6 +98,44 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0 }
     { label: t("Sin vencimiento", "No due date"), rows: unknown },
   ];
   const metric = (value: number) => snapshot ? money.format(value / 100) : "—";
+  async function exportPortfolio() {
+    if (!supabase) return;
+    setExporting(true);
+    setExportError("");
+    try {
+      const { data, error: responseError } = await supabase.rpc("load_receivables_snapshot", { target_company: companyId });
+      if (responseError) throw new Error(responseError.message);
+      const fresh = data as Snapshot | null;
+      const authorized = periodCustomers(fresh).filter((client) => matchesLocation(client) && matchesSeller(client) &&
+        matchesCustomer(client) && (!onlyOverdue || age(client) > 0));
+      if (!authorized.length) throw new Error("La cartera autorizada ya no contiene facturas para estos filtros.");
+      downloadPortfolio(authorized, Boolean(fresh?.missing));
+    } catch (reason) {
+      setExportError(message(reason));
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  function downloadPortfolio(portfolio: CustomerBalance[], partial: boolean) {
+    const csvText = (value: string) => {
+      const safe = /^[\s]*[=+@-]|^[\t\r\n]/.test(value) ? "'" + value : value;
+      return '"' + safe.replaceAll('"', '""') + '"';
+    };
+    const rows = portfolio.flatMap((client) => client.invoices.map((invoice) => [
+      client.name, client.location, client.seller, client.route, invoice.number, invoice.created, invoice.due,
+    ].map((value) => csvText(value ?? "")).concat(String(invoice.balance), invoice.due ? String(overdueDays(invoice)) : "").join(",")));
+    const file = new Blob(["\uFEFF", [
+      "Cliente,Locación,Vendedor,Ruta,Factura,Creación,Vencimiento,Saldo en centavos,Días vencidos",
+      ...rows,
+    ].join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `cartera-operativa-${today}${partial ? "-parcial" : ""}.csv`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 
   return <section className={styles.dashboard} aria-label="Cuentas por cobrar">
     <div className={styles.heading}><h1>{t("Cuentas por cobrar", "Accounts receivable")}</h1>
@@ -89,9 +144,13 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0 }
       <button type="button" className="secondary" aria-pressed={tab === "invoices"} onClick={() => setTab("invoices")}><Icon name="invoice" />{t("Facturas abiertas", "Open invoices")}</button>
       <button type="button" className="secondary" aria-pressed={tab === "visits"} onClick={() => setTab("visits")}><Icon name="route" />{t("Rutas y visitas", "Routes and visits")}</button>
       <button type="button" className="secondary" aria-pressed={tab === "deliveries"} onClick={() => setTab("deliveries")}><Icon name="truck" />{t("Entregas", "Deliveries")}</button>
+      <button type="button" className="secondary" aria-pressed={tab === "notifications"} onClick={() => setTab("notifications")}><Icon name="bell" />{t("Avisos", "Notifications")}</button>
+      <button type="button" className="secondary" aria-pressed={tab === "agenda"} onClick={() => setTab("agenda")}><Icon name="calendar" />{t("Agenda y seguimiento", "Calendar and follow-up")}</button>
     </nav>
     {tab === "visits" && <SalesVisitBoard companyId={companyId} canEdit={!scoped} />}
     {tab === "deliveries" && <DeliveryResults companyId={companyId} />}
+    {tab === "notifications" && <Notifications company={companyId} />}
+    {tab === "agenda" && <CustomerCatalog {...operator} mode="shared" view="agenda" catalogRevision={revision} />}
     <div hidden={tab !== "invoices"} className={styles.invoicePanel}>
     {restoring && !snapshot && <Loading>{t("Cargando cartera guardada en EVA…", "Loading saved receivables from EVA…")}</Loading>}
     {error && <p role="alert">{error === "57014" ? t("EVA tardó demasiado en leer la cartera guardada.", "EVA took too long to load saved receivables.") : error}</p>}
@@ -103,8 +162,10 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0 }
       <label><span>{t("Período", "Period")}</span><select value={allDates ? "all" : "month"} onChange={(event) => { setAllDates(event.target.value === "all"); setPage(0); }}>
         <option value="month">{t("Mes de creación", "Creation month")}</option><option value="all">{t("Todas las fechas", "All dates")}</option>
       </select></label>
-      <label>{t("Locación", "Location")}<select value={location} onChange={(event) => { setLocation(event.target.value); setSeller(""); setRoute(""); setPage(0); }}>
-        <option value="">{t("Todas", "All")}</option>{filterOptions(customers.map((item) => item.location)).map((option) => <option key={option}>{option}</option>)}
+      <label>{t("Locación", "Location")}<select value={activeLocation} disabled={locationOptions.length <= 1}
+        onChange={(event) => { setLocation(event.target.value); setSeller(""); setRoute(""); setPage(0); }}>
+        {locationOptions.length !== 1 && <option value="">{locationOptions.length ? t("Todas", "All") : t("Sin locaciones", "No locations")}</option>}
+        {locationOptions.map((option) => <option key={option}>{option}</option>)}
       </select></label>
       <label>{t("Vendedor", "Sales rep")}<select value={seller} onChange={(event) => { setSeller(event.target.value); setRoute(""); setPage(0); }}>
         <option value="">{t("Todos", "All")}</option>{filterOptions(byLocation.map((item) => item.seller)).map((option) => <option key={option}>{option}</option>)}
@@ -116,6 +177,7 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0 }
     </div>
     <div className={styles.metrics}>
           <div><span><Icon name="wallet" /> {t("Saldo abierto", "Open balance")}</span><strong>{metric(sum(invoices))}</strong></div>
+          <div><span><Icon name="wallet" /> {t("Saldo corriente", "Current balance")}</span><strong>{metric(sum(aging[0].rows))}</strong></div>
           <div><span><Icon name="calendar" /> {t("Saldo vencido", "Overdue balance")}</span><strong>{invoices.length > 0 && unknown.length === invoices.length ? "—" : metric(sum(overdue))}</strong></div>
           <div><span><Icon name="people" /> {t("Clientes con saldo", "Customers with balance")}</span><strong>{snapshot ? filtered.length : "—"}</strong></div>
           <div><span><Icon name="invoice" /> {t("Facturas abiertas", "Open invoices")}</span><strong>{snapshot ? invoices.length : "—"}</strong></div>
@@ -125,7 +187,10 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0 }
         <section className={styles.card}>
           <div className={styles.heading}><h2>{t("Cartera de clientes", "Customer portfolio")}</h2>
             <button type="button" className="secondary" aria-pressed={onlyOverdue} onClick={() => { setOnlyOverdue(!onlyOverdue); setPage(0); }}>{onlyOverdue ? t("Ver todos", "Show all") : t("Solo vencidos", "Overdue only")}</button>
+            <button type="button" className="secondary" disabled={exporting || restoring || Boolean(error) || !visible.length}
+              onClick={() => void exportPortfolio()}>{exporting ? t("Exportando…", "Exporting…") : t("Exportar cartera CSV", "Export portfolio CSV")}</button>
           </div>
+          {exportError && <p role="alert">{exportError}</p>}
           {!visible.length ? <p role="status">{snapshot ? "Sin facturas abiertas para estos filtros." : restoring ? "" : "Todavía no hay una cartera guardada disponible."}</p> :
           <div className="table-scroll"><table>
             <thead><tr><th>{t("Cliente", "Customer")}</th><th>{t("Vendedor / Ruta", "Sales rep / Route")}</th><th>{t("Saldo", "Balance")}</th><th>{t("Atraso", "Overdue")}</th><th>{t("Factura", "Invoice")}</th><th>{t("Creación", "Created")}</th><th>{t("Vencimiento", "Due")}</th></tr></thead>

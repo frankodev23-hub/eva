@@ -48,3 +48,28 @@
   .actions { justify-content: flex-end; }
   .controls { flex-wrap: wrap; }
 }
+.contactLinks, .dispatchRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .65rem;
+}
+
+.contactLinks a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.dispatchRow {
+  margin-block: .75rem;
+}
+
+.eventForm, .eventForm label {
+  display: grid;
+  gap: .5rem;
+}
+
+.eventForm {
+  gap: 1rem;
+}

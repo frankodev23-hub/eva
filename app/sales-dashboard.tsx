@@ -47,7 +47,39 @@ function SortHeader({ label, active, direction, onClick }: { label: string; acti
     <button type="button" className="eva-sort-button" onClick={onClick}>{label}<span aria-hidden="true">{active ? direction === "asc" ? " ↑" : " ↓" : " ↕"}</span></button>
   </th>;
 }
-export function SalesDashboard({ companyId, cad, revision = 0, personal = false, account = null, canEditVisits = true, management = false, primaryLocation = "" }: { companyId: string; cad: boolean; revision?: number; personal?: boolean; account?: string | null; canEditVisits?: boolean; management?: boolean; primaryLocation?: string }) {
+type ProductBreakdown = {
+  documents: number; matched: number; line_count: number; cost_lines: number; profit_lines: number;
+  cost: number | null; profit: number | null; margin: number | null;
+  products: { item_id: number | null; label: string; unit: string | null; quantity: number | null; amount: number;
+    cost: number | null; profit: number | null; margin: number | null; line_count: number; cost_lines: number; profit_lines: number }[];
+};
+
+function ProductSummary({ data }: { data: ProductBreakdown }) {
+  return <>
+    <p>{data.matched} de {data.documents} facturas con líneas comprobadas.
+      {data.cost_lines < data.line_count && " La cobertura de costos es parcial."}
+      {data.profit_lines < data.line_count && " La utilidad y el margen solo incluyen las líneas con estimación."}</p>
+    <DashboardMetrics items={[
+      { label: "Costo estimado", icon: "wallet", value: data.cost === null ? "—" : money.format(data.cost) },
+      { label: "Utilidad estimada", icon: "sales", value: data.profit === null ? "—" : money.format(data.profit) },
+      { label: "Margen estimado", icon: "sales", value: data.margin === null ? "—" : `${data.margin}%` },
+    ]} />
+    {!!data.products.length && <div className="table-scroll"><table>
+      <caption>Hasta 50 productos por importe facturado</caption>
+      <thead><tr><th>Producto</th><th>Unidad</th><th>Cantidad</th><th>Importe</th><th>Costo est.</th><th>Utilidad est.</th><th>Margen est.</th></tr></thead>
+      <tbody>{data.products.map((product) => <tr key={JSON.stringify([product.item_id, product.label, product.unit])}>
+        <th scope="row">{product.label}</th><td>{product.unit ?? "—"}</td>
+        <td>{product.quantity?.toLocaleString("es", { maximumFractionDigits: 6 }) ?? "—"}</td>
+        <td>{money.format(product.amount)}</td>
+        <td>{product.cost === null ? "—" : money.format(product.cost)}{product.cost !== null && product.cost_lines < product.line_count && " · parcial"}</td>
+        <td>{product.profit === null ? "—" : money.format(product.profit)}{product.profit !== null && product.profit_lines < product.line_count && " · parcial"}</td>
+        <td>{product.margin === null ? "—" : `${product.margin}%`}{product.margin !== null && product.profit_lines < product.line_count && " · parcial"}</td>
+      </tr>)}</tbody>
+    </table></div>}
+  </>;
+}
+
+export function SalesDashboard({ companyId, cad, revision = 0, personal = false, account = null, canEditVisits = true, management = false, assignedLocations = [] }: { companyId: string; cad: boolean; revision?: number; personal?: boolean; account?: string | null; canEditVisits?: boolean; management?: boolean; assignedLocations?: string[] }) {
   const t = usePortalText();
   const [period, setPeriod] = useState(() => today().slice(0, 7));
   const [viewEnd, setViewEnd] = useState(period);
@@ -71,8 +103,10 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const [exportError, setExportError] = useState("");
   const [tab, setTab] = useState<"sales" | "visits" | "history">(cad || personal ? "sales" : "visits");
   const [seller, setSeller] = useState("");
-  const [location, setLocation] = useState(personal ? primaryLocation : "");
-  useEffect(() => { if (personal) setLocation(primaryLocation); }, [personal, primaryLocation, companyId]);
+  const [selectedLocation, setLocation] = useState("");
+  const locations = [...new Map(assignedLocations.map((name) => [normalized(name), name])).values()];
+  const location = personal && locations.length === 1 ? locations[0] :
+    personal && !locations.includes(selectedLocation) ? "" : selectedLocation;
   const [route, setRoute] = useState("");
   const [payment, setPayment] = useState("");
   const [customer, setCustomer] = useState("");
@@ -108,6 +142,36 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   }), [seller, location, route, payment, customer, query, minimum, maximum, invalidAmount]);
   const commercialStatus = salesSync?.companyId === companyId ? salesSync.status : undefined;
   const commercialVersion = commercialStatus?.data_version;
+  const comparisonKey = JSON.stringify([companyId, firstMonth, lastDate, filters, commercialVersion, revision]);
+  const [products, setProducts] = useState<{ key: string; data?: ProductBreakdown; error?: string }>();
+  async function loadProducts() {
+    if (!supabase) return;
+    setProducts({ key: comparisonKey });
+    const { data, error } = await supabase.rpc("eva_sales_products", { c: companyId, first_day: firstMonth, last_day: lastDate, filters });
+    setProducts({ key: comparisonKey, data: data ?? undefined, error: error?.message });
+  }
+  const breakdown = products?.key === comparisonKey ? products : undefined;
+  const [comparison, setComparison] = useState<{ key: string; status: "loading" | "incomplete" | "error" | "ready"; total?: number }>();
+  async function comparePeriod() {
+    if (!supabase) return;
+    const start = Date.parse(firstMonth);
+    const end = Date.parse(lastDate);
+    const dayMs = 86_400_000;
+    const previousFrom = new Date(start - (end - start + dayMs)).toISOString().slice(0, 10);
+    const previousTo = new Date(start - dayMs).toISOString().slice(0, 10);
+    if (previousFrom < "2025-01-01") {
+      setComparison({ key: comparisonKey, status: "incomplete" });
+      return;
+    }
+    setComparison({ key: comparisonKey, status: "loading" });
+    const { data, error } = await supabase.rpc("eva_sales_summary", {
+      target_company: companyId, first_day: previousFrom, last_day: previousTo,
+      portfolio_from: previousFrom, portfolio_to: previousTo, filters,
+    });
+    setComparison(error ? { key: comparisonKey, status: "error" } :
+      !data || data.pending?.length || !Number.isSafeInteger(data.total) ? { key: comparisonKey, status: "incomplete" } :
+        { key: comparisonKey, status: "ready", total: data.total });
+  }
 
   useEffect(() => {
     if (!cad || tab !== "sales" || !supabase) return;
@@ -221,7 +285,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const rank = (field: "seller" | "location") =>
     Object.entries((field === "seller" ? summary?.sellers : summary?.locations) ?? {})
       .sort((a,b) => b[1]-a[1]).slice(0,8).map(([label,value]) => ({label,value}));
-  const clearFilters = () => { setSeller(""); setLocation(personal ? primaryLocation : ""); setRoute(""); setPayment(""); setCustomer(""); setMinimum(""); setMaximum(""); setQuery(""); setSort("date-desc"); setPage(0); };
+  const clearFilters = () => { setSeller(""); setLocation(""); setRoute(""); setPayment(""); setCustomer(""); setMinimum(""); setMaximum(""); setQuery(""); setSort("date-desc"); setPage(0); };
   const toggleInvoiceSort = (key: "date" | "number" | "customer" | "route" | "payment" | "amount" | "seller" | "location") => {
     const next = sort === `${key}-asc` ? `${key}-desc` : `${key}-asc`;
     setSort(next); setPage(0);
@@ -238,10 +302,9 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
       <section className="card eva-sales-controls">
         <div className="eva-sales-toolbar"><h2>Filtros de ventas</h2><button type="button" className="secondary" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>{advanced ? "Ocultar filtros avanzados" : "Filtros avanzados"}</button></div>
         <div className="eva-sales-filter-grid">
-          {personal && <label>Locación<select value={location} onChange={(event) => { setLocation(event.target.value); setCustomer(""); setRoute(""); setPayment(""); setPage(0); }}>
-            {primaryLocation && <option value={primaryLocation}>{primaryLocation} · Principal</option>}
-            <option value="">Todas mis locaciones</option>
-            {options("location").filter(name => normalized(name) !== normalized(primaryLocation)).sort().map(name => <option key={name}>{name}</option>)}
+          {personal && <label>Locación<select value={location} disabled={locations.length <= 1} onChange={(event) => { setLocation(event.target.value); setCustomer(""); setRoute(""); setPayment(""); setPage(0); }}>
+            {locations.length !== 1 && <option value="">{locations.length ? "Todas mis locaciones" : "Sin locaciones asignadas"}</option>}
+            {locations.map(name => <option key={name}>{name}</option>)}
           </select></label>}
           <label>Período<select value={range} onChange={(event) => { if (event.target.value === "custom") openRange(); else { setRange(event.target.value); setPage(0); } }}>
             <option value="month">Este mes</option><option value="week">Últimos 7 días</option><option value="rolling">Últimos 30 días</option><option value="custom">Rango de meses</option>
@@ -259,9 +322,9 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
           {personal && <label>Cliente<select value={customer} onChange={(event) => { setCustomer(event.target.value); setPage(0); }}>
             <option value="">Todos los clientes</option>{customers.map((name) => <option key={name}>{name}</option>)}
           </select></label>}
-          {personal && <label>Ruta<select value={route} onChange={(event) => { setRoute(event.target.value); setPage(0); }}>
+          <label>Territorio / ruta comercial<select value={route} onChange={(event) => { setRoute(event.target.value); setPage(0); }}>
             <option value="">Todas las rutas</option>{routes.map((value) => <option key={value}>{value}</option>)}
-          </select></label>}
+          </select></label>
           {personal && <label>Tipo de pago (si está registrado)<select value={payment} onChange={(event) => { setPayment(event.target.value); setPage(0); }}>
             <option value="">Todos (cuando esté disponible)</option>{payments.map((value) => <option key={value} value={value}>{paymentLabels[value] || value}</option>)}
           </select></label>}
@@ -313,6 +376,28 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
         { label: "Clientes", icon: "people", value: hasData ? (summary?.customers_count ?? 0).toLocaleString("es") : "—" },
         { label: "Factura promedio", icon: "wallet", value: count ? money.format(total / count / 100) : "—" },
       ]} />
+      <div className="eva-sales-toolbar">
+        <button type="button" className="secondary" onClick={() => void comparePeriod()}
+          disabled={loading || Boolean(error) || pendingMonths.length > 0 || (comparison?.key === comparisonKey && comparison.status === "loading")}>
+          Comparar con el período anterior
+        </button>
+        {comparison?.key === comparisonKey && <span role="status">
+          {comparison.status === "loading" ? "Consultando período anterior…" :
+            comparison.status === "error" ? "No se pudo consultar el período anterior." :
+            comparison.status === "incomplete" ? "El período anterior no tiene cobertura verificable." :
+            !pendingMonths.length && comparison.total !== undefined &&
+            `Misma duración y filtros · Anterior ${money.format(comparison.total / 100)} · Variación ${money.format((total - comparison.total) / 100)}`}
+        </span>}
+      </div>
+      <section className="card">
+        <div className="eva-sales-toolbar"><h2>Productos y rentabilidad estimada</h2>
+          <button type="button" className="secondary" disabled={loading || !!error || (!!breakdown && !breakdown.data && !breakdown.error)}
+            onClick={() => void loadProducts()}>Consultar desglose</button>
+        </div>
+        {breakdown?.error && <p role="alert">{breakdown.error}</p>}
+        {breakdown && !breakdown.data && !breakdown.error && <p role="status">Consultando líneas comerciales…</p>}
+        {breakdown?.data && <ProductSummary data={breakdown.data} />}
+      </section>
       <div className="eva-workbench-pair eva-sales-charts">
         <section className="card">
           <div className="eva-sales-toolbar"><h2>{t("Evolución de facturación", "Revenue trend")}</h2><div className="eva-sales-toggle"><button type="button" className="secondary" aria-pressed={chartMode === "monthly"} onClick={() => setChartMode("monthly")}>Mensual</button><button type="button" className="secondary" aria-pressed={chartMode === "cumulative"} onClick={() => setChartMode("cumulative")}>Acumulada</button></div></div>
