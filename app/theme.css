@@ -1,41 +1,38 @@
 :root {
-  --canvas: #edf2f7; --surface: #fff; --soft: #f3f6fa; --stripe: #f8fafd;
+  --canvas: #eff1f3; --surface: #fff; --soft: #f4f5f6; --stripe: #fafafb;
   --ink: #13283a; --muted: #4b6175; --border: #d8e3ec; --accent: #12685e;
   --action: #12685e; --on-action: #fff; --accent-soft: #d9efea; --accent-ink: #14574f;
-  --table-head: #e8eff6; --focus: #167c71; --alert-bg: #ffebe8; --alert-ink: #812e22;
+  --table-head: #eff1f3; --focus: #167c71; --alert-bg: #ffebe8; --alert-ink: #812e22;
   --success: #205d42; --shadow: 0 12px 30px #13283a0d;
   --invoice: #f6e3d5; --credit: #deeee1; --charge: #eae4f6;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { color-scheme: dark; }
-}
-
 :root[data-theme="dark"] { color-scheme: dark; }
 :root {
-  --night-canvas: #101c28; --night-surface: #192a39; --night-soft: #203344;
-  --night-stripe: #1c2e3e; --night-ink: #eaf2f8; --night-muted: #aabed0;
+  --night-canvas: #15181b; --night-surface: #202428; --night-soft: #2a2f34;
+  --night-stripe: #25292e; --night-ink: #eef1f4; --night-muted: #b2bac3;
 }
 :root[data-theme="dark"] {
   --canvas: var(--night-canvas); --surface: var(--night-surface); --soft: var(--night-soft);
   --stripe: var(--night-stripe); --ink: var(--night-ink); --muted: var(--night-muted);
   --border: #385165; --accent: #87e2cb; --action: #97e9d4; --on-action: #102c28;
-  --accent-soft: #244f4b; --accent-ink: #b4f2e2; --table-head: #263f53; --focus: #a4efd9;
+  --accent-soft: #244f4b; --accent-ink: #b4f2e2; --table-head: #2c3238; --focus: #a4efd9;
   --alert-bg: #4a2528; --alert-ink: #ffc4b9; --success: #a9e5bd; --shadow: 0 12px 30px #04091140;
   --invoice: #493b33; --credit: #28483c; --charge: #413852;
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
+  :root[data-theme="auto"] {
+    color-scheme: dark;
     --canvas: var(--night-canvas); --surface: var(--night-surface); --soft: var(--night-soft);
     --stripe: var(--night-stripe); --ink: var(--night-ink); --muted: var(--night-muted);
     --border: #385165; --accent: #87e2cb; --action: #97e9d4; --on-action: #102c28;
-    --accent-soft: #244f4b; --accent-ink: #b4f2e2; --table-head: #263f53; --focus: #a4efd9;
+    --accent-soft: #244f4b; --accent-ink: #b4f2e2; --table-head: #2c3238; --focus: #a4efd9;
     --alert-bg: #4a2528; --alert-ink: #ffc4b9; --success: #a9e5bd; --shadow: 0 12px 30px #04091140;
     --invoice: #493b33; --credit: #28483c; --charge: #413852;
   }
 }
 body { background: var(--canvas); color: var(--ink); font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
-.portal-header { background: var(--surface); color: var(--ink); border-bottom: 1px solid var(--border); padding: .65rem 1.15rem; }
+.portal-header { display: flex; align-items: center; justify-content: space-between; min-height: 50px; background: var(--surface); color: var(--ink); border-bottom: 1px solid var(--border); padding: .65rem 1.15rem; }
 .brand { display: inline-flex; align-items: center; gap: .6rem; color: var(--ink); }
 .brand-mark, .access-mark, .metric-icon {
   display: inline-grid; place-items: center; width: 2.45rem; height: 2.45rem;
@@ -55,7 +52,7 @@ body { background: var(--canvas); color: var(--ink); font-family: "Inter", "Sego
 input, select, textarea { color: var(--ink); background: var(--surface); border: 1px solid var(--border); }
 input::placeholder, textarea::placeholder { color: var(--muted); }
 button, main .billing-action { color: var(--on-action); background: var(--action); }
-.secondary { color: var(--accent-ink); background: var(--accent-soft); }
+.secondary { color: var(--ink); background: var(--soft); border-color: var(--border); }
 .link { color: var(--accent); background: transparent; }
 .theme-toggle { width: 2.45rem; font-size: 1rem; }
 :focus-visible { outline-color: var(--focus); }
@@ -438,12 +435,13 @@ main :is(.card, .eva-dashboard) > h2 { margin-block: 0 .7rem; }
   box-shadow: var(--shadow);
 }
 .eva-profile-dialog::backdrop { background: rgb(12 18 30 / 55%); }
-.eva-profile-dialog header, .eva-profile-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: .55rem; }
-.eva-profile-dialog h2 { margin: 0; font-size: 1.25rem; }
+.eva-profile-dialog > header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .75rem; padding-bottom: .65rem; border-bottom: 1px solid var(--border); }
+.eva-profile-dialog > header h2 { min-width: 0; margin: 0; font-size: 1.2rem; line-height: 1.25; overflow-wrap: break-word; }
+.eva-profile-dialog .eva-dialog-close { display: grid; place-items: center; padding: 0; width: 44px; border: 1px solid var(--border); background: var(--soft); color: var(--ink); }
 .eva-profile-dialog form { display: grid; gap: .75rem; margin-top: .85rem; }
 .eva-profile-dialog form > label { display: grid; min-width: 0; gap: .3rem; }
 .eva-profile-dialog form > label > input { box-sizing: border-box; width: 100%; min-width: 0; }
-.eva-profile-dialog footer { justify-content: flex-end; flex-wrap: wrap; }
+.eva-profile-dialog footer { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: .55rem; }
 .eva-profile-dialog button { min-height: 44px; }
 .eva-profile-photo { display: flex; align-items: center; gap: .7rem; padding: .6rem; border-radius: .75rem; background: var(--soft); }
 .eva-profile-picture { display: grid; place-items: center; flex: none; width: 52px; height: 52px; overflow: hidden; border-radius: 50%; background: var(--accent-soft); color: var(--accent-ink); }
@@ -488,12 +486,12 @@ main :is(.card, .eva-dashboard) > h2 { margin-block: 0 .7rem; }
   background: var(--surface); box-shadow: var(--shadow);
 }
 .eva-access-intro {
-  padding: clamp(1.4rem, 5vw, 3.3rem); color: #fff;
-  background: linear-gradient(145deg, #073b31, #0c5447);
+  padding: clamp(1.4rem, 5vw, 3.3rem); color: var(--ink);
+  background: var(--soft);
 }
 .eva-access-intro img { display: block; margin-bottom: .9rem; border-radius: .8rem; }
 .eva-access-intro h1 { margin: 0; font-size: clamp(1.65rem, 4vw, 2.65rem); line-height: 1.12; letter-spacing: -.03em; }
-.eva-access-intro p { margin: .65rem 0 0; color: #d8eee7; }
+.eva-access-intro p { margin: .65rem 0 0; color: var(--muted); }
 .eva-access-options { display: grid; align-content: center; gap: .7rem; padding: clamp(1rem, 4vw, 2rem); }
 .eva-access-options a {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .7rem;

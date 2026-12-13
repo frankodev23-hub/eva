@@ -8,6 +8,7 @@ import { CatalogAddDialog, catalogTerritories, useRouteCatalog } from "./route-c
 import { defaultSheetTitle, displayRouteDate, exportDocumentNumber, missingRouteFields, nextRouteDate, sheetDateSerial, routeAssignments, trailingInvoiceWeek } from "./route-export";
 import { Icon } from "./eva-icon";
 import { compareRouteZones, routeZoneKey } from "./route-zone";
+import { appendRouteDocument, routeDocumentPlacement } from "./billing-route-documents";
 
 type Period = "today" | "tomorrow" | "range";
 type RouteOrder = "name-asc" | "name-desc" | "price-asc" | "price-desc" |
@@ -51,13 +52,6 @@ function key(value: string) {
   return value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-function sameDocument(a: RouteRow, b: RouteRow) {
-  if (a.key === b.key) return true;
-  if ((a.kind === "CREDIT") !== (b.kind === "CREDIT")) return false;
-  if (a.invoiceId && b.invoiceId) return a.invoiceId === b.invoiceId;
-  return a.document === b.document && (a.kind !== "CREDIT" || key(a.customer) === key(b.customer));
-}
-
 export function NetSuiteLive({ companyId, user, token, territory, active }: { companyId: string; user: string; token: string; territory?: string | null; active: boolean }) {
   const t = usePortalText();
   const [matches, setMatches] = useState<RouteRow[]>([]);
@@ -68,9 +62,9 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   const [sellerFilter, setSellerFilter] = useState("");
   const [routeFilter, setRouteFilter] = useState("");
   const [query, setQuery] = useState("");
-  const [selectedKey, setSelectedKey] = useState("");
-  const [pane, setPane] = useState<"inbox" | "detail" | "routes">("inbox");
-  const paneHeading = useRef<HTMLHeadingElement>(null);
+  const [selected, setSelected] = useState<RouteRow>();
+  const [pane, setPane] = useState<"inbox" | "routes">("inbox");
+  const documentDialog = useRef<HTMLDialogElement>(null);
   const inboxHeading = useRef<HTMLHeadingElement>(null);
   const routeHeading = useRef<HTMLHeadingElement>(null);
   const normalizedQuery = key(query.trim());
@@ -204,12 +198,14 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   const savedDates = [...new Set([book.date, ...Object.keys(book.days), ...folders.flatMap((item) => item.route_date || [])])].sort().reverse();
   const months = [...new Set(savedDates.map((date) => date.slice(0, 7)))];
   const [archiveMonth, setArchiveMonth] = useState("");
-  const assignedRows = [
-    ...Object.values(book.days).flatMap((group) => group.drafts.flatMap((item) => item.rows)),
-    ...folders.filter((folder) => !folder.route_date || !book.days[folder.route_date])
-      .flatMap((folder) => folder.sheets.flatMap((item) => item.rows)),
-    ...book.history.flatMap((item) => item.rows),
+  const routeSheets = [
+    ...day.drafts.map((item) => ({ ...item, date: book.date })),
+    ...Object.entries(book.days).filter(([date]) => date !== book.date)
+      .flatMap(([date, group]) => group.drafts.map((item) => ({ ...item, date }))),
+    ...folders.filter((folder) => folder.route_date !== book.date && (!folder.route_date || !book.days[folder.route_date]))
+      .flatMap((folder) => folder.sheets.map((item) => ({ ...item, date: folder.route_date || item.header.date }))),
   ];
+  const activeSheet = { id: draft.id, date: book.date };
 
   function updateDay(update: (previous: RouteDay) => RouteDay) {
     setBook((previous) => ({ ...previous,
@@ -376,7 +372,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   function addToRoute(row: RouteRow) {
     if (row.unavailable === "Saldo no disponible" || !readyToPersist || exporting) return;
     const entry = { ...row, key: crypto.randomUUID(), addedBy: user };
-    setRows((previous) => [...previous, entry]);
+    setRows((previous) => appendRouteDocument(previous, entry));
   }
 
   async function sortRoute() {
@@ -487,13 +483,18 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
     finally { setExporting(false); }
   }
 
-  const selected = filteredMatches.find((row) => row.key === selectedKey);
-  const selectedAdded = selected && assignedRows.some((entry) => entry.addedBy === user && sameDocument(entry, selected));
+  useEffect(() => {
+    if (selected && !documentDialog.current?.open) documentDialog.current?.showModal();
+  }, [selected]);
+
+  function addDisabled(row: RouteRow, inCurrent: boolean) {
+    return inCurrent || exporting || !readyToPersist || row.unavailable === "Saldo no disponible";
+  }
 
   function showPane(next: typeof pane) {
     setPane(next);
-    if (window.matchMedia("(max-width: 1279px)").matches) {
-      const heading = next === "detail" ? paneHeading : next === "routes" ? routeHeading : inboxHeading;
+    if (window.matchMedia("(max-width: 899px)").matches) {
+      const heading = next === "routes" ? routeHeading : inboxHeading;
       requestAnimationFrame(() => heading.current?.focus());
     }
   }
@@ -502,7 +503,6 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
     <h2 id="billing-heading"><Icon name="invoice" /> {t("Facturación", "Billing")}</h2>
     <div className="eva-billing-switch eva-button-group" role="group" aria-label={t("Vista de facturación", "Billing view")}>
       <button type="button" className="secondary" aria-controls="eva-billing-inbox" aria-pressed={pane === "inbox"} onClick={() => showPane("inbox")}>{t("Bandeja", "Inbox")}</button>
-      <button type="button" className="secondary" aria-controls="eva-billing-detail" aria-pressed={pane === "detail"} disabled={!selected} onClick={() => showPane("detail")}>{t("Detalle", "Details")}</button>
       <button type="button" className="secondary" aria-controls="billing-route-day" aria-pressed={pane === "routes"} onClick={() => showPane("routes")}>{t("Hoja de ruta", "Route sheet")}</button>
     </div>
     <section id="eva-billing-inbox" className="billing-pane billing-compact eva-billing-inbox" aria-labelledby="eva-inbox-title">
@@ -545,19 +545,38 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
       filteredMatches.length ? `${filteredMatches.length} ${t("documentos", "documents")}` : t("Sin documentos para estos filtros.", "No documents match these filters.")}</p>
     {error && <p className="eva-feedback" role="alert">{error}</p>}
     {filteredMatches.length > 0 && <ul className="eva-billing-list">
-      {filteredMatches.map((row) => <li key={row.key}>
-        <button className="secondary eva-billing-document" type="button" aria-pressed={selected?.key === row.key}
-          onClick={() => { setSelectedKey(row.key); showPane("detail"); }}>
-          <strong>{row.document}</strong>
-          <strong>{row.unavailable === "Saldo no disponible" ? "—" : money.format(row.amount)}</strong>
-          <span>{row.customer}</span><small>{displayRouteDate(row.date)}</small>
-        </button>
-      </li>)}
+      {filteredMatches.map((row) => {
+        const placement = routeDocumentPlacement(routeSheets, activeSheet, row);
+        return <li className="eva-billing-document" key={row.key} data-placement={placement.status}>
+          <div className="eva-billing-document-main">
+            <strong>{row.customer}</strong>
+            <b>{row.unavailable === "Saldo no disponible" ? "—" : money.format(row.amount)}</b>
+            <small>{row.document}</small><small>{displayRouteDate(row.date)}</small>
+          </div>
+          <div className="eva-billing-document-actions">
+            <button className="secondary" type="button" aria-haspopup="dialog" aria-label={`${t("Detalle", "Details")} · ${row.document}`}
+              onClick={() => setSelected(row)}><Icon name="view" />{t("Detalle", "Details")}</button>
+            <button type="button" aria-label={`${t("Agregar", "Add")} ${row.document} · ${draft.name}`}
+              disabled={addDisabled(row, placement.status === "current")} onClick={() => addToRoute(row)}>
+              <Icon name="plus" />{t("Agregar", "Add")}
+            </button>
+          </div>
+          {!!placement.sheets.length && <div className="eva-billing-document-sheets">
+            {placement.sheets.map((sheet) => <small key={JSON.stringify([sheet.id, sheet.date])}>
+              {t("Agregado a", "Added to")} {sheet.name}{sheet.date !== book.date ? ` · ${displayRouteDate(sheet.date)}` : ""}
+            </small>)}
+          </div>}
+        </li>;
+      })}
     </ul>}
     </section>
-    <section id="eva-billing-detail" className="billing-pane eva-billing-detail" aria-labelledby="eva-document-title">
-      <h3 id="eva-document-title" ref={paneHeading} tabIndex={-1}><Icon name="view" /> {t("Detalle del documento", "Document details")}</h3>
-      {!selected ? <p className="muted">{t("Selecciona un documento de la bandeja.", "Select a document from the inbox.")}</p> : <>
+    {selected && <dialog ref={documentDialog} className="eva-profile-dialog eva-billing-detail" aria-labelledby="eva-document-title"
+      onClose={() => setSelected(undefined)}>
+      <header>
+        <h2 id="eva-document-title">{t("Detalle del documento", "Document details")}</h2>
+        <button type="button" className="secondary eva-dialog-close" aria-label={t("Cerrar", "Close")}
+          onClick={() => documentDialog.current?.close()}><Icon name="close" /></button>
+      </header>
         <h4>{selected.document}</h4>
         <dl className="eva-document-fields">
           <div><dt>{t("Cliente", "Customer")}</dt><dd>{selected.customer}</dd></div>
@@ -573,12 +592,10 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
             target="_blank" rel="noopener noreferrer">{t("Abrir en NetSuite", "Open in NetSuite")}</a>}
         <div className="eva-billing-assign">
           <small>{draft.name}</small>
-          <button type="button" disabled={exporting || !readyToPersist || selected.unavailable === "Saldo no disponible"}
+          <button type="button" disabled={addDisabled(selected, routeDocumentPlacement(routeSheets, activeSheet, selected).status === "current")}
             onClick={() => addToRoute(selected)}><Icon name="plus" />{t("Agregar a la hoja de ruta", "Add to route sheet")}</button>
-          {selectedAdded && <small role="status">{t("Agregado a una hoja de ruta", "Added to a route sheet")}</small>}
         </div>
-      </>}
-    </section>
+    </dialog>}
     <section id="billing-route-day" className="billing-pane billing-compact" aria-labelledby="route-heading">
     <h3 id="route-heading" ref={routeHeading} tabIndex={-1}><Icon name="calendar" /> {t("Hoja de ruta", "Route sheet")}</h3>
     <div className="route-workbench-heading">

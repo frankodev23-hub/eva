@@ -5,8 +5,8 @@
 :root:not([data-theme="dark"]) { --eva-brand-ink: #12614b; }
 :root[data-theme="dark"] { --eva-brand-ink: #8edec4; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) { --eva-brand-ink: #8edec4; }
-  :root:not([data-theme])[data-palette]:not([data-palette="green"]) {
+  :root[data-theme="auto"] { --eva-brand-ink: #8edec4; }
+  :root[data-theme="auto"][data-palette]:not([data-palette="green"]) {
     --accent: color-mix(in srgb, var(--palette) 55%, white);
     --accent-ink: color-mix(in srgb, var(--palette) 38%, white);
     --focus: var(--accent);
@@ -119,6 +119,8 @@
 .eva-account-actions button { min-height: 44px; }
 .eva-account-actions > :first-child { flex: 1; justify-content: flex-start; }
 .eva-preference-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .6rem; }
+.eva-preference-fields label { display: grid; gap: .3rem; min-width: 0; }
+.eva-preference-fields select { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; }
 .eva-palette-options {
   padding: .45rem;
   margin: 0;
@@ -139,9 +141,14 @@
   border-radius: .5rem;
   cursor: pointer;
 }
+.eva-palette-options .eva-color-swatch { flex: none; width: 1.1rem; height: 1.1rem; }
 .eva-palette-options label:has(:checked) { background: var(--accent-soft); border-color: var(--accent); }
 .eva-preferences-dialog form > label.eva-preference-custom { display: flex; align-items: center; gap: .45rem; }
 .eva-preferences-dialog form > label.eva-preference-custom input { width: 44px; min-height: 44px; padding: .2rem; }
+@media (max-width: 360px) {
+  .eva-preference-fields { grid-template-columns: minmax(0,1fr); }
+  .eva-preferences-dialog footer > button { flex: 1 1 auto; justify-content: center; }
+}
 @media (max-width: 760px) {
   .eva-topbar .eva-portal-menu[data-open="true"] { max-height: calc(100dvh - 5rem); }
   .eva-topbar .eva-portal-menu .business-navigation button { min-height: 44px; }
@@ -331,14 +338,13 @@
 }
 .eva-billing-d {
   display: grid;
-  grid-template: "billing-title" auto "switch" auto "results" auto "detail" auto "routes" auto / minmax(0, 1fr);
+  grid-template: "billing-title" auto "switch" auto "results" auto "routes" auto / minmax(0, 1fr);
   gap: .7rem;
   align-items: start;
 }
 .eva-billing-d > #billing-heading { margin: 0; }
 .eva-billing-d > .eva-billing-switch { grid-area: switch; margin-block: 0; }
 .eva-billing-d > .eva-billing-inbox { grid-area: results; }
-.eva-billing-d > .eva-billing-detail { grid-area: detail; }
 .eva-billing-d > #billing-route-day { grid-area: routes; }
 .eva-billing-d .billing-pane { min-width: 0; }
 .eva-billing-search input, .eva-billing-filter-grid select { width: 100%; min-width: 0; }
@@ -347,37 +353,48 @@
 .eva-billing-filters summary { cursor: pointer; padding: .55rem; font-weight: 600; }
 .eva-billing-filter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; padding: .55rem; }
 .eva-billing-list { display: grid; gap: .38rem; list-style: none; margin: .6rem 0 0; padding: .15rem; }
-.eva-billing-document.secondary {
+.eva-billing-document {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: .2rem .45rem;
-  width: 100%;
-  justify-content: stretch;
-  padding: .55rem .6rem;
-  text-align: start;
+  gap: .5rem;
+  padding: .65rem;
   border: 1px solid var(--border);
+  border-radius: .65rem;
   background: var(--surface);
   color: var(--ink);
 }
-.eva-billing-document.secondary[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
-.eva-billing-document span { color: var(--muted); overflow-wrap: anywhere; }
-.eva-billing-document :is(strong,small):nth-child(even) { text-align: end; font-variant-numeric: tabular-nums; }
+.eva-billing-document[data-placement="current"] {
+  background: color-mix(in srgb, #df729b 19%, var(--surface));
+  border-color: color-mix(in srgb, #df729b 48%, var(--border));
+}
+.eva-billing-document[data-placement="elsewhere"] {
+  background: color-mix(in srgb, #63b88b 18%, var(--surface));
+  border-color: color-mix(in srgb, #63b88b 48%, var(--border));
+}
+.eva-billing-document-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .2rem .45rem;
+}
+.eva-billing-document-main strong { overflow-wrap: anywhere; }
+.eva-billing-document-main small { color: var(--muted); }
+.eva-billing-document-main :nth-child(even) { text-align: end; font-variant-numeric: tabular-nums; }
+.eva-billing-document-actions, .eva-billing-document-sheets { display: flex; flex-wrap: wrap; gap: .35rem; }
+.eva-billing-document-sheets small { border: 1px solid var(--border); border-radius: .4rem; padding: .16rem .35rem; overflow-wrap: anywhere; }
 .eva-billing-detail h4 { margin: .8rem 0 .3rem; font-size: 1.2rem; overflow-wrap: anywhere; }
 .eva-document-fields { margin: .5rem 0 .8rem; }
 .eva-document-fields > div { display: grid; grid-template-columns: minmax(5rem, 40%) minmax(0, 1fr); gap: .4rem; border-block-end: 1px solid var(--border); padding: .45rem 0; }
 .eva-document-fields dt { color: var(--muted); }
 .eva-document-fields dd { margin: 0; overflow-wrap: anywhere; }
 .eva-billing-assign { display: grid; justify-items: start; gap: .4rem; margin-top: .8rem; }
-@media (min-width: 1280px) {
-  .eva-billing-d { grid-template: "billing-title billing-title billing-title" auto "results detail routes" auto / minmax(0, 1fr) minmax(0, .9fr) minmax(0, 1.4fr); }
+@media (min-width: 900px) {
+  .eva-billing-d { grid-template: "billing-title billing-title" auto "results routes" auto / minmax(0, 35fr) minmax(0, 65fr); }
   .eva-portal-content .eva-billing-d .eva-billing-switch { display: none; }
   .eva-billing-list { max-height: 62dvh; overflow: auto; }
 }
-@media (max-width: 1279px) {
+@media (max-width: 899px) {
   .eva-billing-d { grid-template: "billing-title" "switch" "active" / minmax(0, 1fr); }
-  .eva-billing-d > :is(.eva-billing-inbox, .eva-billing-detail, #billing-route-day) { grid-area: active; }
+  .eva-billing-d > :is(.eva-billing-inbox, #billing-route-day) { grid-area: active; }
   .eva-billing-d:not([data-pane="inbox"]) > .eva-billing-inbox,
-  .eva-billing-d:not([data-pane="detail"]) > .eva-billing-detail,
   .eva-billing-d:not([data-pane="routes"]) > #billing-route-day { display: none; }
 }
 

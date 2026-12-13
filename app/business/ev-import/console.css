@@ -7,4 +7,16 @@
 
 .ev-console{max-width:1600px;background:#f1f5f9}.ev-panel,.ev-metrics section{box-shadow:0 3px 12px #142c4810}.ev-tabs{border-bottom:1px solid #dbe3ec;padding-bottom:10px}.ev-chart{display:grid;gap:12px;margin:20px 0}.ev-chart-row{display:grid;grid-template-columns:minmax(130px,230px) minmax(60px,1fr) 100px;gap:12px;align-items:center}.ev-chart-row b{text-align:right;font-variant-numeric:tabular-nums}.ev-track{height:12px;background:#e5eaf2;border-radius:8px;overflow:hidden}.ev-track i{display:block;height:100%;border-radius:8px;transition:width .4s}.ev-track .blue{background:#2563eb}.ev-track .amber{background:#d97706}.ev-track .purple{background:#7c3aed}.ev-history-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:18px 0}.ev-history-grid article{padding:18px;border:1px solid #ddd6fe;border-radius:12px;background:#faf8ff}.ev-history-grid strong{display:block;font-size:30px;margin:8px 0;color:#6d28d9}.ev-live.historical .ev-spinner{border-top-color:#7c3aed}.ev-live.historical .ev-progress i{background:#7c3aed}.ev-panel th{position:sticky;top:0}.ev-logs article:nth-child(even){background:#f8fafc}@media(max-width:650px){.ev-chart-row{grid-template-columns:105px 1fr 65px;font-size:11px}}@media(prefers-reduced-motion:reduce){.ev-track i{transition:none}}
 
-.ev-console .ev-live h2{color:#174d89!important}.ev-console .ev-live.historical h2{color:#56358c!important}
+.ev-console {
+  --ev-bg: var(--surface);
+  --ev-ink: var(--ink);
+  --ev-muted: var(--muted);
+  --ev-border: var(--border);
+  background: var(--canvas);
+}
+.ev-console :is(.ev-live, .ev-history-grid article, .ev-logs article:nth-child(even)) {
+  background: var(--ev-bg);
+  border-color: var(--ev-border);
+}
+.ev-console :is(.ev-live h2, .ev-live small, .ev-head small, .ev-history-grid strong) { color: var(--ev-ink); }
+.ev-console .ev-panel th { background: var(--table-head); color: var(--ev-ink); }
