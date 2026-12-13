@@ -1,6 +1,6 @@
 "use client";
 
-import { CustomerProductSales } from "./customer-product-sales";
+import { CustomerCommercialToday, CustomerProductSales } from "./customer-product-sales";
 
 import { usePortalText } from "./account-menu";
 import { DashboardMetrics, Loading } from "./dashboard-ui";
@@ -362,7 +362,10 @@ export function CustomerDialog({ customer, companyId, account, onClose, readOnly
     </div>
     {!readOnly && <CustomerEvaDetails companyId={companyId} customerId={customer.internal_id} />}
     {account === "5616726" && showHistory && <CustomerDocumentHistory companyId={companyId} customerId={customer.internal_id} internalOnly={internalOnly} />}
-    {account === "5616726" && !readOnly && <CustomerProductSales companyId={companyId} customerId={customer.internal_id} mobileCards={internalOnly} />}
+    {account === "5616726" && !readOnly && <>
+      <CustomerCommercialToday key={customer.internal_id} companyId={companyId} customerId={customer.internal_id} />
+      <CustomerProductSales companyId={companyId} customerId={customer.internal_id} mobileCards={internalOnly} />
+    </>}
     <dl className={styles.details}>{info.filter(({ value }) => typeof value !== "string" || (value !== "—" && value.trim())).map((field) => { const { label, icon, value } = field; return <div key={label} className={"wide" in field ? styles.fullWidth : undefined}>
       <dt>{icon ? <Icon name={icon} /> : <Phone size={16} aria-hidden="true" />}{label}</dt><dd>{value}</dd>
     </div>; })}</dl>

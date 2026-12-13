@@ -69,6 +69,35 @@ const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "U
 const size = 25;
 const empty = { query: "", from: "", to: "" };
 
+export function CustomerCommercialToday({ companyId, customerId }: { companyId: string; customerId: string }) {
+  const [sale, setSale] = useState<{ day: string; count: number; cents: number;
+    sync: {baseline_day: string | null; modified_day: string | null; observed_at: string | null} | null }>();
+  useEffect(() => {
+    if (!supabase) return;
+    const client = supabase;
+    const abort = new AbortController();
+    async function refresh() {
+      if (document.hidden) return;
+      const { data, error } = await client.rpc("eva_customer_sales_today", {
+        target_company: companyId, target_customer: customerId,
+      }).abortSignal(abort.signal);
+      if (!abort.signal.aborted) setSale(error ? undefined : data ?? undefined);
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 30_000);
+    return () => { abort.abort(); window.clearInterval(timer); };
+  }, [companyId, customerId]);
+  if (!sale?.sync) return null;
+  const captured = sale.sync.baseline_day === sale.day;
+  return <section className="card" aria-label="Facturación comercial del día">
+    <h3>Facturación comercial del día</h3>
+    {(captured || sale.count > 0) && <p><strong>{dollars.format(sale.cents / 100)}</strong> · {sale.count} {sale.count === 1 ? "factura" : "facturas"}</p>}
+    <small>{captured && sale.sync.observed_at
+      ? `Provisional · última captura ${new Date(sale.sync.observed_at).toLocaleString("es-US", {timeZone:"America/New_York"})} (Nueva York)`
+      : "Captura inicial del día pendiente."}</small>
+  </section>;
+}
+
 export function CustomerProductSales({ companyId, customerId, mobileCards = false }: { companyId: string; customerId: string; mobileCards?: boolean }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState(empty);

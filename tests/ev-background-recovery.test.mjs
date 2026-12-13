@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {installBackground} from '../integrations/netsuite-browser/ev-background.mjs';
 import {withAbort} from '../integrations/netsuite-browser/ev-session.mjs';
 import {financialSources} from '../integrations/netsuite-browser/ev-scheduler.mjs';
+import {reports} from '../integrations/netsuite-browser/ev-csv.mjs';
 
 const pilot='ev-sync-pilot', retry='ev-sync-retry';
 const response=(body,status=200)=>new Response(JSON.stringify(body),{status});
@@ -39,12 +40,48 @@ function harness(t,{expired=false,invoiceDue=false,documentsDue=false}={}){
  }
  return {
   data,alarms,advance:ms=>{now+=ms;},
-  install:probe=>{command=installBackground(async()=>assert.fail('Unexpected download'),probe);},
+  install:(probe,download=async()=>assert.fail('Unexpected download'))=>{command=installBackground(download,probe);},
   status:()=>command({type:'eva-background-status'}),
   fire:async name=>{if(name===retry)alarms.delete(name);handlers.alarm({name});await wait();},
   startup:async()=>{handlers.startup();await wait();},
  };
 }
+
+test('commercial line confirmation uses one alternate capture per date',async t=>{
+ const h=harness(t);
+ h.data.evBackground.mode='normal';
+ h.data.evBackground.due.salesDetails=0;
+ const downloaded=[],publications=[];
+ const csv=reports.salesDetails.headers.join(',')+'\n';
+ let run=0;
+ globalThis.fetch=async(url,options)=>{
+  const name=url.split('/').at(-1);
+  const body=JSON.parse(options.body);
+  if(name==='eva_sales_live_window')
+   return response({mode:'modified',from:'2026-12-13',to:'2026-12-13',opened_at:'2026-12-13T15:00:00Z'});
+  if(name==='ev_stage_begin_window')return response({run_id:`run-${++run}`});
+  if(name==='ev_stage_finish')return response({run_id:body.target_run});
+  if(name==='eva_sales_live_publish'){
+   publications.push(body);
+   return response(publications.length===1
+    ?{confirmation_dates:['2026-12-11','2026-12-12'],confirmation_mode:'historical'}:{documents:2});
+  }
+  return response(true);
+ };
+ h.install(async()=>true, async({report,mode,from,to})=>{
+  downloaded.push({report,mode,from,to});
+  return {rows:0,csv};
+ });
+ await h.fire(pilot);
+ assert.deepEqual(downloaded,[
+  {report:'salesDetails',mode:'modified',from:'2026-12-13',to:'2026-12-13'},
+  {report:'salesDetails',mode:'historical',from:'2026-12-11',to:'2026-12-11'},
+  {report:'salesDetails',mode:'historical',from:'2026-12-12',to:'2026-12-12'},
+ ]);
+ assert.equal(publications[1].target_run,publications[0].target_run);
+ assert.deepEqual(publications[1].confirmation_runs,['run-2','run-3']);
+ assert.match((await h.status()).log.at(-1),/2 documentos cambiados/);
+});
 
 test('the document scheduler logs an HTTP 404 as an RPC error and retries',async t=>{
  const h=harness(t,{documentsDue:true});
