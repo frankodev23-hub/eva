@@ -9,23 +9,51 @@ import { supabase } from "./client";
 type Task = { id: string; customer_name: string; body: string; due_at: string | null;
   created_at: string; completed_at: string | null; attachment_name: string | null; attachment_path: string | null };
 
+function useNotificationRefresh(company: string, load: () => Promise<void>) {
+  useEffect(() => {
+    if (!supabase) return;
+    const client = supabase;
+    let connected = false;
+    const refresh = () => { if (!document.hidden) void load(); };
+    const changes = { schema: "public", table: "customer_notifications", filter: `company_id=eq.${company}` };
+    const channel = client.channel(`eva-notifications:${company}:${crypto.randomUUID()}`)
+      .on("postgres_changes", { ...changes, event: "INSERT" }, refresh)
+      .on("postgres_changes", { ...changes, event: "UPDATE" }, refresh)
+      .subscribe((status) => {
+        connected = status === "SUBSCRIBED";
+        if (connected) refresh();
+      });
+    refresh();
+    // The inbox remains authoritative when Realtime is unavailable.
+    const timer = window.setInterval(() => { if (!connected) refresh(); }, 4000);
+    const reconcile = window.setInterval(refresh, 30000);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
+    window.addEventListener("eva-notification-change", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(timer);
+      clearInterval(reconcile);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("eva-notification-change", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+      void client.removeChannel(channel);
+    };
+  }, [company, load]);
+}
+
 export function NotificationBell({ company, onOpen }: { company: string; onOpen: () => void }) {
   const t = usePortalText();
   const [count, setCount] = useState<number>();
-  useEffect(() => {
-    let active = true;
-    async function load() {
-      if (document.hidden) return;
-      const result = await supabase!.rpc("customer_notifications_inbox", { target_company: company, show_completed: false });
-      if (active && !result.error) setCount(new Set(result.data.map((task: Task) => task.id)).size);
-    }
-    void load();
-    const timer = window.setInterval(() => void load(), 15000);
-    const refresh = () => void load();
-    window.addEventListener("eva-notification-change", refresh);
-    window.addEventListener("focus", refresh);
-    return () => { active = false; clearInterval(timer); window.removeEventListener("eva-notification-change", refresh); window.removeEventListener("focus", refresh); };
+  const requests = useRef(0);
+  const load = useCallback(async () => {
+    const request = ++requests.current;
+    const result = await supabase!.rpc("customer_notifications_inbox", { target_company: company, show_completed: false });
+    if (request === requests.current && !result.error) setCount(new Set(result.data.map((task: Task) => task.id)).size);
   }, [company]);
+  useEffect(() => () => { requests.current++; }, [company]);
+  useNotificationRefresh(company, load);
   const label = t("Notificaciones", "Notifications") + (count === undefined ? "" : ` · ${count}${count === 100 ? "+" : ""}`);
   return <button type="button" className="secondary eva-notification-bell" aria-label={label} title={label} onClick={onOpen}>
     <Icon name="bell" />{!!count && <span>{count === 100 ? "100+" : count}</span>}
@@ -56,19 +84,8 @@ export function Notifications({ company }: { company: string }) {
     }
   }, [company, completed]);
 
-  useEffect(() => {
-    void load();
-    const refresh = () => { if (!document.hidden) void load(); };
-    const interval = window.setInterval(refresh, 15000);
-    window.addEventListener("focus", refresh);
-    window.addEventListener("eva-notification-change", refresh);
-    return () => {
-      requestNumber.current++;
-      window.clearInterval(interval);
-      window.removeEventListener("focus", refresh);
-      window.removeEventListener("eva-notification-change", refresh);
-    };
-  }, [load]);
+  useEffect(() => () => { requestNumber.current++; }, [load]);
+  useNotificationRefresh(company, load);
 
   async function complete(id: string) {
     setBusy(id); setError("");
@@ -79,6 +96,11 @@ export function Notifications({ company }: { company: string }) {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "No se pudo completar la tarea.");
     } finally { setBusy(undefined); }
+  }
+
+  function selectTask(id: string) {
+    setSelectedId(id);
+    void supabase!.rpc("eva_mark_notification_read", { target_company: company, target_notification: id });
   }
 
   async function attachment(task: Task) {
@@ -113,7 +135,7 @@ export function Notifications({ company }: { company: string }) {
     {!tasks.length && <tr><td colSpan={4} className="eva-empty-cell">{completed ? t("Sin tareas completadas.", "No completed tasks.") : t("Sin tareas pendientes.", "No pending tasks.")}</td></tr>}
     {tasks.map((task) => <tr key={task.id}>
       <th scope="row"><button type="button" className="link eva-record-select" aria-pressed={selected?.id === task.id}
-        onClick={() => setSelectedId(task.id)}>{task.customer_name}</button></th><td className="preserve-lines" data-label={t("Mensaje", "Message")}>{task.body}</td>
+        onClick={() => selectTask(task.id)}>{task.customer_name}</button></th><td className="preserve-lines" data-label={t("Mensaje", "Message")}>{task.body}</td>
       <td data-label={t("Vencimiento", "Due")} className={task.due_at && new Date(task.due_at) <= new Date() && !task.completed_at ? "task-overdue" : undefined}>
         {task.due_at ? new Date(task.due_at).toLocaleString(t("es-US", "en-US")) : "—"}</td>
       <td data-label={t("Acciones", "Actions")}><div className="row">

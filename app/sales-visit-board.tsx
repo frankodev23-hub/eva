@@ -3,6 +3,7 @@
 import { usePortalText } from "./account-menu";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { message, supabase } from "./client";
+import { submitEvent } from "./retry-event";
 import { CustomerDialog, type Customer } from "./customer-catalog";
 import { Loading } from "./dashboard-ui";
 import { Icon } from "./eva-icon";
@@ -75,7 +76,7 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
   async function save(day: string, stop: Stop, outcome: string, payment: string, amount: number | null, notes: string, followup: boolean, teamNotes: Record<string, string> = {}, reminderAt: string | null = null) {
     setBusy(true); setError(""); setNotice("");
     try {
-      const { error } = await supabase!.rpc("save_sales_visit_result", {
+      const { error } = await submitEvent(supabase!, "eva_save_sales_visit_once", {
         target_company: companyId, target_customer: stop.customer_id, target_date: day, visit_outcome: outcome,
         payment_method: payment, payment_amount: amount, visit_notes: notes, followup, team_notes: teamNotes, reminder_at: reminderAt,
       });

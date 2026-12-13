@@ -1,0 +1,223 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {installBackground} from '../integrations/netsuite-browser/ev-background.mjs';
+import {withAbort} from '../integrations/netsuite-browser/ev-session.mjs';
+import {financialSources} from '../integrations/netsuite-browser/ev-scheduler.mjs';
+
+const pilot='ev-sync-pilot', retry='ev-sync-retry';
+const response=(body,status=200)=>new Response(JSON.stringify(body),{status});
+
+function harness(t,{expired=false,invoiceDue=false,documentsDue=false}={}){
+ let now=Date.now();
+ t.mock.method(Date,'now',()=>now);
+ t.mock.timers.enable({apis:['setTimeout']});
+ const data={
+  evBackground:{enabled:true,mode:'financial',deletedRecordsDue:documentsDue?0:now+3600000,log:[],due:Object.fromEntries(financialSources.map(source=>[source,invoiceDue&&source==='invoices'?0:now+3600000]))},
+  evBackgroundAuth:{url:'https://demo.supabase.co',company:'cad',key:'test-key',token:'old-test-token',refresh:'old-test-refresh',expires:now/1000+(expired?-1:3600)},
+ };
+ const storage={
+  get:async key=>({[key]:structuredClone(data[key])}),
+  set:async values=>Object.assign(data,structuredClone(values)),
+  remove:async key=>delete data[key],
+  setAccessLevel:async()=>{},
+ };
+ const alarms=new Map(), handlers={};
+ t.mock.method(globalThis,'fetch',async()=>{throw Error('Unexpected network request');});
+ t.after(()=>delete globalThis.chrome);
+ globalThis.chrome={
+  storage:{local:storage,session:storage},
+  alarms:{get:async name=>alarms.get(name),create:async(name,options)=>alarms.set(name,options),onAlarm:{addListener:f=>handlers.alarm=f}},
+  runtime:{onStartup:{addListener:f=>handlers.startup=f},onInstalled:{addListener:f=>handlers.install=f}},
+ };
+ let command;
+ async function wait(){
+  for(let i=0;i<80;i++){
+   await new Promise(resolve=>setImmediate(resolve));
+   if(!(await command({type:'eva-background-status'})).running)return;
+  }
+  assert.fail('Scheduler did not release its local lock');
+ }
+ return {
+  data,alarms,advance:ms=>{now+=ms;},
+  install:probe=>{command=installBackground(async()=>assert.fail('Unexpected download'),probe);},
+  status:()=>command({type:'eva-background-status'}),
+  fire:async name=>{if(name===retry)alarms.delete(name);handlers.alarm({name});await wait();},
+  startup:async()=>{handlers.startup();await wait();},
+ };
+}
+
+test('the document scheduler logs an HTTP 404 as an RPC error and retries',async t=>{
+ const h=harness(t,{documentsDue:true});
+ globalThis.fetch=async url=>url.endsWith('/ev_document_sync_plan')
+  ?response({code:'PGRST202',message:'Function not found'},404)
+  :response(true);
+ h.install(async()=>true);
+ await h.fire(pilot);
+ const status=await h.status();
+ assert.match(status.log.at(-1),/deletedRecords: ERROR.*ev_document_sync_plan: HTTP 404.*PGRST202/);
+ assert.doesNotMatch(status.log.at(-1),/desactivada/);
+ assert.equal(h.data.evBackground.deletedRecordsDue,Date.now()+120000);
+});
+
+test('network failure records the endpoint and retries after sleep or restart without losing the deadline',async t=>{
+ const h=harness(t,{expired:true});
+ let requests=0;
+ globalThis.fetch=async url=>{
+  assert.match(url,/\/auth\/v1\/token\?grant_type=refresh_token$/);
+  if(++requests===1)throw TypeError('Failed to fetch');
+  return response({access_token:'new-test-token',refresh_token:'new-test-refresh',expires_in:3600});
+ };
+ h.install(async()=>true);
+ await h.fire(pilot);
+ const failed=await h.status();
+ assert.match(failed.problem.message,/Supabase \/auth\/v1\/token/);
+ assert.match(failed.log.at(-1),/ERROR/);
+ assert.doesNotMatch(failed.log.at(-1),/old-test-/);
+ assert.equal(h.alarms.get(retry).when,failed.problem.retryAt);
+ h.alarms.clear();
+ h.install(async()=>true);
+ await h.startup();
+ assert.equal(requests,1);
+ assert.equal(h.alarms.get(pilot).periodInMinutes,.5);
+ h.advance(21*60000);
+ await h.fire(pilot);
+ assert.equal(requests,2);
+ assert.equal((await h.status()).problem,null);
+ assert.equal(h.data.evBackgroundAuth.refresh,'new-test-refresh');
+});
+
+test('an invalid refresh token stops renewal across restarts without exposing the response',async t=>{
+ const h=harness(t,{expired:true});
+ let requests=0;
+ globalThis.fetch=async()=>{
+  requests++;
+  return response({error_code:'refresh_token_not_found',message:'private-refresh-token'},400);
+ };
+ h.install(async()=>true);
+ await h.fire(pilot);
+ const failed=await h.status();
+ assert.equal(failed.problem.reauthRequired,true);
+ assert.equal(failed.problem.requiresAction,true);
+ assert.equal(failed.problem.retryAt,null);
+ assert.match(failed.log.at(-1),/HTTP 400 \(refresh_token_not_found\)/);
+ assert.doesNotMatch(failed.log.at(-1),/private-refresh-token/);
+ assert.equal(h.alarms.has(retry),false);
+ h.install(async()=>true);
+ h.advance(21*60000);
+ await h.startup();
+ assert.equal(requests,1);
+});
+
+test('an unrecognized HTTP 400 stops without claiming the refresh token is invalid',async t=>{
+ const h=harness(t,{expired:true});
+ globalThis.fetch=async()=>response({error_code:'unrecognized-private-code'},400);
+ h.install(async()=>true);
+ await h.fire(pilot);
+ const failed=await h.status();
+ assert.equal(failed.problem.requiresAction,true);
+ assert.equal(failed.problem.reauthRequired,false);
+ assert.equal(failed.problem.retryAt,null);
+ assert.doesNotMatch(failed.log.at(-1),/unrecognized-private-code/);
+});
+
+test('a transient Auth failure respects Retry-After and stops after four retries',async t=>{
+ const h=harness(t,{expired:true});
+ let requests=0;
+ globalThis.fetch=async()=>{
+  requests++;
+  return requests===1?new Response('{}',{status:429,headers:{'Retry-After':'45'}}):response({},503);
+ };
+ h.install(async()=>true);
+ await h.fire(pilot);
+ for(const delay of [45000,30000,60000,120000]){
+  assert.equal((await h.status()).problem.retryAt,Date.now()+delay);
+  h.advance(delay);
+  await h.fire(retry);
+ }
+ const failed=await h.status();
+ assert.equal(requests,5);
+ assert.equal(failed.problem.refreshAttempts,5);
+ assert.equal(failed.problem.retryAt,null);
+ assert.equal(failed.problem.requiresAction,true);
+ assert.equal(failed.problem.reauthRequired,false);
+});
+
+test('a missing NetSuite session recovers on the retry alarm when the authorized session is available',async t=>{
+ const h=harness(t);
+ let signedIn=false;
+ h.install(async()=>signedIn);
+ await h.startup();
+ assert.equal((await h.status()).problem.phase,'Sesión NetSuite');
+ signedIn=true;
+ h.advance(120000);
+ await h.fire(retry);
+ const status=await h.status();
+ assert.equal(status.netSuiteSession,'verified');
+ assert.equal(status.problem,null);
+});
+
+test('a rejected access token is renewed and the next publication uses the server lease',async t=>{
+ const h=harness(t,{invoiceDue:true});
+ const calls=[];
+ let holder;
+ globalThis.fetch=async(url,request)=>{
+  const name=url.split('/').at(-1);
+  calls.push(name);
+  if(name.startsWith('token?'))return response({access_token:'new-test-token',refresh_token:'new-test-refresh',expires_in:3600});
+  if(request.headers.Authorization==='Bearer old-test-token')return response({code:'PGRST301'},401);
+  const body=JSON.parse(request.body);
+  if(name==='ev_background_lease'){
+   if(body.renew_only)assert.equal(body.holder,holder);
+   else holder=body.holder;
+  }
+  if(name==='ev_scheduler_lease'||name==='ev_publish_recovery')assert.equal(body.holder,holder);
+  if(name==='ev_pending_recovery')return response('run');
+  if(name==='ev_publish_recovery')return response({new_rows:1,modified_rows:0,unchanged_rows:0});
+  return response(true);
+ };
+ h.install(async()=>true);
+ await h.fire(pilot);
+ assert.equal((await h.status()).problem.forceRefresh,true);
+ assert.ok(!calls.includes('ev_publish_recovery'));
+ h.advance(120000);
+ await h.fire(retry);
+ assert.equal(calls.filter(name=>name==='ev_publish_recovery').length,1);
+ assert.equal(calls.at(-1),'ev_scheduler_lease');
+ assert.equal((await h.status()).problem,null);
+});
+
+test('an unresolved Chrome operation stops blocking when its abort signal fires',async()=>{
+ const controller=new AbortController();
+ const result=withAbort(controller.signal,()=>new Promise(()=>{}));
+ await Promise.resolve();
+ controller.abort();
+ await assert.rejects(result,{name:'AbortError'});
+});
+
+test('after restart an abandoned lease prevents publication until the server allows acquisition',async t=>{
+ const h=harness(t,{invoiceDue:true});
+ let occupied=true, publications=0, acquired;
+ globalThis.fetch=async(url,request)=>{
+  const name=url.split('/').at(-1), body=JSON.parse(request.body);
+  if(name==='ev_background_lease'){
+   if(occupied)return response(false);
+   if(!body.renew_only)acquired=body.holder;
+   return response(body.holder===acquired);
+  }
+  if(name==='ev_pending_recovery')return response('existing-run');
+  if(name==='ev_publish_recovery'){
+   assert.equal(body.holder,acquired);
+   publications++;
+   return response({new_rows:1,modified_rows:0,unchanged_rows:0});
+  }
+  return response(true);
+ };
+ h.install(async()=>true);
+ await h.startup();
+ assert.equal(publications,0);
+ assert.match((await h.status()).log.at(-1),/turno ocupado/);
+ occupied=false;
+ h.advance(180000);
+ await h.fire(pilot);
+ assert.equal(publications,1);
+});

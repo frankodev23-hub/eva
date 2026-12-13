@@ -42,7 +42,7 @@ export function CompactSalesHistory({ companyId }: { companyId: string }) {
     <div className="eva-dashboard-heading"><h2>{t("Histórico compacto", "Compact history")}</h2></div>
     <div className="row">
       <label>{t("Año", "Year")} <select value={year} onChange={(event) => setYear(Number(event.target.value))}>
-        {Array.from({ length: currentYear - 2019 }, (_, i) => 2020 + i).map((item) => <option key={item}>{item}</option>)}
+        {Array.from({ length: Math.max(1,currentYear - 2024) }, (_, i) => 2020 + i).map((item) => <option key={item}>{item}</option>)}
       </select></label>
       <label>{t("Gráfico", "Chart")} <select value={source} onChange={(event) => setSource(event.target.value as Source)}>
         {sources.map((item) => <option key={item} value={item}>{labels[item]}</option>)}

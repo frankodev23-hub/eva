@@ -167,7 +167,8 @@ async def send_employee_invitation(email: str) -> bool:
     publishable = os.getenv("SUPABASE_PUBLISHABLE_KEY", "").strip()
     origin = os.getenv("EVA_WEB_ORIGIN", "").strip().rstrip("/")
     site = urlsplit(origin)
-    if not secret or not publishable or site.scheme != "https" or not site.hostname or site.hostname == "localhost":
+    if (not secret or not publishable or site.scheme != "https" or not site.hostname
+            or site.hostname == "localhost" or site.username or site.password or site.path or site.query or site.fragment):
         return False
 
     base = os.environ["SUPABASE_URL"].rstrip("/") + "/auth/v1"
@@ -192,7 +193,7 @@ async def send_employee_invitation(email: str) -> bool:
                 return False
             link = await client.post(
                 f"{base}/otp", headers={"apikey": publishable},
-                params={"redirect_to": f"{origin}/business"},
+                params={"redirect_to": f"{origin}/employee/setup"},
                 json={"email": recipient, "create_user": False},
             )
             return link.is_success

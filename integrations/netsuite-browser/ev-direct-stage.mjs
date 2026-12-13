@@ -1,6 +1,6 @@
 import {parseCsv,validateEvCsv,reports} from './ev-csv.mjs';
-export async function stageDirect({source,window,csv,rpc,guard}) {
- if(!['customers','customerBalances','invoices','creditMemos','payments','paymentApplications'].includes(source))throw Error('Fuente no autorizada para staging directo');
+export async function stageDirect({source,window,csv,rpc,guard,onStaging=()=>{}}) {
+ if(!['customers','customerBalances','invoices','creditMemos','payments','paymentApplications','items','inventory'].includes(source))throw Error('Fuente no autorizada para staging directo');
  if(typeof csv!=='string'||new TextEncoder().encode(csv).length>16*1024*1024)throw Error('CSV demasiado grande o inválido');
  const validation=validateEvCsv(source,csv);
  const mode=window.mode;
@@ -12,7 +12,7 @@ export async function stageDirect({source,window,csv,rpc,guard}) {
  const manifest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(rows)))),x=>x.toString(16).padStart(2,'0')).join('');
  const args={target_source:source,target_mode:mode,total_rows:rows.length,manifest};
  if(mode==='modified')Object.assign(args,{window_from:window.from,window_to:window.to});
- await guard();const begin=await rpc(mode==='modified'?'ev_stage_begin_window':'ev_stage_begin',args);
+ onStaging();await guard();const begin=await rpc(mode==='modified'?'ev_stage_begin_window':'ev_stage_begin',args);
  if(!begin?.run_id)throw Error('Staging sin identificador');
  const scope={target_run:begin.run_id};
  for(let i=0;i<rows.length;i+=500){await guard();await rpc('ev_stage_batch',{...scope,batch_index:i/500,input_rows:rows.slice(i,i+500)});}

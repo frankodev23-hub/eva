@@ -1,5 +1,7 @@
 import {canControl} from "./ev-control-origin.mjs";
 import { installBackground } from "./ev-background.mjs";
+import { withAbort } from "./ev-session.mjs";
+import { parseDeletedRecords } from "./ev-deleted-records.mjs";
 import { buildEvUrl, validateEvCsv } from "./ev-csv.mjs";
 import { readEvCsv } from "./read-ev-csv.mjs";
 import { readReceivablesPage } from "./read-receivables.mjs";
@@ -329,7 +331,7 @@ async function diagnoseEv(request, signal) {
   if (evBusy) throw new Error("Ya hay una descarga EV en curso.");
   evBusy = true;
   try {
-    const tabs = await chrome.tabs.query({url: `${NETSUITE_ORIGIN}/*`});
+    const tabs = await withAbort(signal,()=>chrome.tabs.query({url: `${NETSUITE_ORIGIN}/*`}));
     const tab = tabs.find(t => t.id != null);
     if (!tab) throw new Error("Abre NetSuite e inicia sesión.");
     const id = crypto.randomUUID();
@@ -337,12 +339,16 @@ async function diagnoseEv(request, signal) {
     signal.throwIfAborted();
     signal.addEventListener("abort",cancel,{once:true});
     try {
-      const [execution] = await chrome.scripting.executeScript({target:{tabId:tab.id},func:readEvCsv,args:[url,id]});
+      const [execution] = await withAbort(signal,()=>chrome.scripting.executeScript({target:{tabId:tab.id},func:readEvCsv,args:[url,id]}));
       signal.throwIfAborted();
-      if (execution?.result?.error) throw new Error(execution.result.error);
+      if (execution?.result?.error) throw new Error(`NetSuite /app/common/search/searchresults.csv (${request.report}): ${execution.result.error}`);
       if (typeof execution?.result?.text !== "string") throw new Error("No se recibió CSV.");
       let validation;
-      try { validation = validateEvCsv(request.report, execution.result.text); }
+      try {
+        validation = request.report === 'deletedRecords'
+          ? {rows:parseDeletedRecords(execution.result.text).length,complete:false}
+          : validateEvCsv(request.report, execution.result.text);
+      }
       catch (error) { throw new Error(`CSV 1.9.49 (${request.report}): ${error.message}`); }
       return {report:request.report, ...validation, ...(request.type === "eva-stage-ev-csv" ? {csv:execution.result.text} : {}), bytes:execution.result.bytes, charset:execution.result.charset, durationMs:Date.now()-started};
     } finally {signal.removeEventListener("abort",cancel);}

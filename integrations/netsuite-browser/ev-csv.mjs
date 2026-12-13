@@ -459,6 +459,10 @@ reports.openCreditMemos = {...reports.creditMemos, id:2884, snapshot:true};
 
 
 export function buildEvUrl(name, mode, from, to) {
+  if (name === 'deletedRecords') {
+    if (mode !== 'all') throw Error('La búsqueda 2890 usa su ventana guardada.');
+    return 'https://5616726.app.netsuite.com/app/common/search/searchresults.csv?searchid=2890&csv=Export&OfficeXML=F';
+  }
   if (!Object.hasOwn(reports, name)) throw new Error('Reporte EV desconocido.');
   const report = reports[name];
   const url = new URL('https://5616726.app.netsuite.com/app/common/search/searchresults.csv');

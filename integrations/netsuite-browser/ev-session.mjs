@@ -1,3 +1,41 @@
+export function withAbort(signal, operation) {
+ signal.throwIfAborted();
+ return new Promise((resolve,reject)=>{
+  const abort=()=>reject(signal.reason);
+  signal.addEventListener('abort',abort,{once:true});
+  Promise.resolve().then(()=>{signal.throwIfAborted();return operation();})
+   .then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));
+ });
+}
+
+const invalidRefreshCodes = new Set([
+ 'refresh_token_not_found','refresh_token_already_used','refresh_token_expired',
+ 'invalid_grant','invalid_refresh_token','session_not_found','session_expired','bad_jwt',
+]);
+
+export async function refreshHttpError(response) {
+ let code;
+ try {
+  const body=await response.json();
+  const declared=body?.error_code??body?.code??body?.error;
+  if(invalidRefreshCodes.has(declared))code=declared;
+ }catch{}
+ const error=Error(`Supabase /auth/v1/token: HTTP ${response.status}${code?` (${code})`:''}`);
+ error.status=response.status;
+ error.retryAfter=response.headers.get('Retry-After');
+ error.invalidRefresh=Boolean(code)||[401,403].includes(response.status);
+ return error;
+}
+
+export function refreshRetryDelay(error,attempt,now=Date.now()) {
+ const status=error.status;
+ if(error.invalidRefresh||attempt>=5||status&&status!==408&&status!==429&&status<500)return null;
+ const retryAfter=error.retryAfter;
+ const minimum=retryAfter&&/^\d+$/.test(retryAfter)
+  ?Number(retryAfter)*1000:Date.parse(retryAfter)-now;
+ return Math.max([15000,30000,60000,120000][attempt-1],Number.isFinite(minimum)?minimum:0);
+}
+
 export async function readJson(response, operation) {
  const body=await response.text();
  if(!response.ok) {

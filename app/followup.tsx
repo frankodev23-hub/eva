@@ -174,9 +174,21 @@ export function FollowupDialog({ company, customer, token, user, canManage, init
       target_company: company, target_customer: targetId, note_body: note,
       file_path: path, file_name: file?.name || null,
     };
-    const delivered = share
-      ? await requireData<number>(supabase!.rpc("share_customer_notification", { ...payload, reminder_due: date?.toISOString() ?? null }))
-      : null;
+    let delivered: number | null = null;
+    if (share) {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([payload, due])));
+      const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const storageKey = `eva:pending-notification:${user}:${hash}`;
+      const stored = sessionStorage.getItem(storageKey);
+      const attempt: { id: string; due: string | null } = stored
+        ? JSON.parse(stored)
+        : { id: crypto.randomUUID(), due: date?.toISOString() ?? null };
+      sessionStorage.setItem(storageKey, JSON.stringify(attempt));
+      delivered = await requireData<number>(supabase!.rpc("share_customer_notification_once", {
+        ...payload, reminder_due: attempt.due, request_id: attempt.id,
+      }));
+      sessionStorage.removeItem(storageKey);
+    }
     if (!share) await requireData(supabase!.rpc("save_customer_followup", {
       ...payload, activity_due: date?.toISOString() ?? null, activity_assignee: date ? assignee : null,
     }));

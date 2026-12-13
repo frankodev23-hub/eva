@@ -272,10 +272,7 @@ function Workspace({ session, mode, branding, navigation, searchSlot, syncSlot }
     {invitations.length > 0 && <Section title="Tus invitaciones">
       {invitations.map((item) => <div className="row" key={item.company_id}>
         <span>{item.company_name}</span>
-        <button disabled={busy} onClick={() => void run(async () => {
-          await action(token, "accept_company_invitation", { target_company: item.company_id });
-          return item.company_id;
-        })}>Aceptar</button>
+        <Link href="/employee/setup">Activar cuenta</Link>
       </div>)}
     </Section>}
     {!company && <Section title="Acceso Business">
@@ -411,6 +408,13 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   const driverRole = assignedRoles.some((role) => assignmentType(role?.name) === "driver");
   const salesManagement = assignedRoles.some((role) => assignmentType(role?.name) === "sales-management");
   const sellerWorkspace = !salesManagement && salesRole;
+  const department = departments.find(({ id }) => id === current?.department_id);
+  const roleLabels = [...assignedRoles.map((role) => role?.name), department?.name].map((name) =>
+    displayRoleName(name).normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase());
+  const billingRole = Boolean(current?.operational_roles.includes("billing") ||
+    roleLabels.some((label) => label === "facturacion" || label === "billing"));
+  const collectionRole = company.netsuite_account === "5616726" && Boolean(
+    current?.operational_roles.includes("collections") || roleLabels.includes("cuentas por cobrar"));
   const drivers = members.filter((member) =>
     [member.role_id, ...member.additional_role_ids].some((roleId) => assignmentType(findRole(roleId)?.name) === "driver"));
   const search = searchSlot && createPortal(<GlobalSearch key={id} company={company} />, searchSlot);
@@ -427,36 +431,52 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   </>, syncSlot);
   if (access !== "owner" && access !== "admin") {
     if (access !== "employee" || !current?.active) return <p>Sin acceso activo.</p>;
-    if (mode === "driver") return <>
+    if (mode === "driver" && !billingRole && !collectionRole && !creditRole && !salesRole && !salesManagement) return <>
       {syncSlot && createPortal(syncControl, syncSlot)}
       <DriverWorkspace key={id} companyId={id} account={company.netsuite_account} />
     </>;
-    if (!creditRole && (sellerWorkspace || salesManagement)) {
+    if (mode !== "driver" && (sellerWorkspace || salesManagement)) {
       const personal = sellerWorkspace;
       const showCustomers = personal && employeePanel === "customers";
       const showAgenda = personal && employeePanel === "agenda";
       const showNotices = personal && employeePanel === "notifications";
       const showRoute = personal && employeePanel === "seller-route";
       const showDeliveries = personal && employeePanel === "seller-deliveries";
+      const showBilling = billingRole && employeePanel === "billing";
+      const showCredits = creditRole && employeePanel === "credits";
+      const showCollections = collectionRole && employeePanel === "receivables";
+      const showDriver = driverRole && employeePanel === "deliveries";
       const sellerMenu = <nav className="business-navigation eva-seller-navigation" aria-label="Panel del vendedor">
-        <button className="secondary" aria-current={!showCustomers && !showAgenda && !showNotices && !showRoute && !showDeliveries ? "page" : undefined}
-          onClick={() => setEmployeePanel("visits")}><Icon name="sales" />{t("Mis ventas", "My sales")}</button>
-        <button className="secondary" aria-current={showCustomers ? "page" : undefined}
+        <button className="secondary" aria-current={!showCustomers && !showAgenda && !showNotices && !showRoute && !showDeliveries && !showBilling && !showCredits && !showCollections && !showDriver ? "page" : undefined}
+          onClick={() => setEmployeePanel("visits")}><Icon name="sales" />{personal ? t("Mis ventas", "My sales") : t("Ventas General", "Company sales")}</button>
+        {personal && <><button className="secondary" aria-current={showCustomers ? "page" : undefined}
           onClick={() => setEmployeePanel("customers")}><Icon name="people" />{t("Mis clientes", "My customers")}</button>
         <button className="secondary" aria-current={showAgenda ? "page" : undefined}
           onClick={() => setEmployeePanel("agenda")}><Icon name="calendar" />{t("Mis recordatorios", "My reminders")}</button>
         <button className="secondary" aria-current={showDeliveries ? "page" : undefined}
           onClick={() => setEmployeePanel("seller-deliveries")}><Icon name="truck" />{t("Entregas", "Deliveries")}</button>
         <button className="secondary" aria-current={showRoute ? "page" : undefined}
-          onClick={() => setEmployeePanel("seller-route")}><Icon name="route" />{t("Mi rutero", "My route planner")}</button>
+          onClick={() => setEmployeePanel("seller-route")}><Icon name="route" />{t("Mi rutero", "My route planner")}</button></>}
+        {billingRole && <button className="secondary" aria-current={showBilling ? "page" : undefined}
+          onClick={() => setEmployeePanel("billing")}><Icon name="invoice" />{t("Facturación", "Billing")}</button>}
+        {creditRole && <button className="secondary" aria-current={showCredits ? "page" : undefined}
+          onClick={() => setEmployeePanel("credits")}><Icon name="invoice" />{t("Créditos y Retornos", "Credits and returns")}</button>}
+        {collectionRole && <button className="secondary" aria-current={showCollections ? "page" : undefined}
+          onClick={() => setEmployeePanel("receivables")}><Icon name="invoice" />{t("Cobranzas", "Receivables")}</button>}
+        {driverRole && <button className="secondary" aria-current={showDriver ? "page" : undefined}
+          onClick={() => setEmployeePanel("deliveries")}><Icon name="truck" />{t("Mis entregas", "My deliveries")}</button>}
       </nav>;
       return <>
         {personal && searchSlot ? createPortal(<GlobalSearch key={id} company={company} sellerOnly />, searchSlot) : search}
         {syncSlot && createPortal(<>{syncControl}{personal && <NotificationBell company={id} onOpen={() => setEmployeePanel("notifications")} />}</>, syncSlot)}
-        {personal && navigation && createPortal(sellerMenu, navigation)}
+        {navigation && createPortal(sellerMenu, navigation)}
         <div className={personal ? "eva-field-workspace" : undefined}>
           <div className="eva-field-content">
-            {showNotices ? <Notifications company={id} /> : showRoute ?
+            {showBilling ? <Billing company={company} user={session.user.id} token={session.access_token} territory={current.customer_location} active /> :
+              showCredits ? <CreditWorkspace companyId={id} token={session.access_token} userLocation={current.customer_location} /> :
+              showCollections ? <ReceivablesDashboard companyId={id} revision={syncRevision} scoped /> :
+              showDriver ? <DriverWorkspace companyId={id} account={company.netsuite_account} /> :
+              showNotices ? <Notifications company={id} /> : showRoute ?
               <SalesVisitBoard companyId={id} account={company.netsuite_account} personal canEdit showSummary /> : showDeliveries ?
               <SellerDeliveries companyId={id} /> : (showCustomers || showAgenda) ?
               <CustomerCatalog company={company} token={session.access_token} user={session.user.id}
@@ -467,13 +487,6 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
         </div>
       </>;
     }
-    const department = departments.find(({ id }) => id === current?.department_id);
-    const billingRole = current.operational_roles.includes("billing") || [currentRole?.name, department?.name].some((name) => {
-      const label = displayRoleName(name).normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
-      return label === "facturacion" || label === "billing";
-    });
-    const collectionRole = company.netsuite_account === "5616726" && (current.operational_roles.includes("collections") ||
-      displayRoleName(currentRole?.name) === "Cuentas por Cobrar");
     const initialPanel = creditRole ? "credits" : collectionRole ? "receivables" : billingRole ? "billing" : salesRole ? "visits" : driverRole ? "deliveries" : "customers";
     const requestedPanel = employeePanel ?? initialPanel;
     const activePanel = requestedPanel === "credits" && creditRole ? "credits"
