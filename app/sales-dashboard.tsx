@@ -26,6 +26,7 @@ type SalesSync = {
   day: string;
   modified_day: string | null;
   baseline_day: string | null;
+  priority_day?: string | null;
   current_covered: boolean;
   observed_at: string | null;
   data_version: string | null;
@@ -58,6 +59,8 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   function openRange() { setDraftFrom(period); setDraftTo(viewEnd); rangeDialog.current?.showModal(); }
   const [retry, setRetry] = useState(0);
   const [summary, setSummary] = useState<Summary>();
+  const lastSummaryQuery = useRef("");
+  const lastDetailQuery = useRef("");
   const [salesSync, setSalesSync] = useState<{ companyId: string; status: SalesSync }>();
   const [visible, setVisible] = useState<Invoice[]>([]);
   const [detailError, setDetailError] = useState("");
@@ -132,7 +135,10 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   useEffect(() => {
     if (!cad || tab !== "sales" || !supabase) return;
     const controller = new AbortController();
-    setLoading(true); setSummary(undefined); setError("");
+    const queryKey = JSON.stringify([companyId, firstMonth, lastDate, archiveStart, archiveEnd, filters]);
+    if (lastSummaryQuery.current !== queryKey) setSummary(undefined);
+    lastSummaryQuery.current = queryKey;
+    setLoading(true); setError("");
     void supabase.rpc("eva_sales_summary", {
       target_company: companyId, first_day: firstMonth, last_day: lastDate,
       portfolio_from: archiveStart, portfolio_to: archiveEnd, filters,
@@ -150,7 +156,10 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   useEffect(() => {
     if (!cad || tab !== "sales" || !supabase) return;
     const controller = new AbortController();
-    setVisible([]); setDetailError(""); setDetailLoading(true);
+    const queryKey = JSON.stringify([companyId, firstMonth, lastDate, filters, sort, currentPage]);
+    if (lastDetailQuery.current !== queryKey) setVisible([]);
+    lastDetailQuery.current = queryKey;
+    setDetailError(""); setDetailLoading(true);
     void supabase.rpc("eva_sales_page", {
       target_company: companyId, first_day: firstMonth, last_day: lastDate,
       filters, sort_by: sort, page_number: currentPage,
@@ -286,14 +295,14 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
       {commercialStatus && <p className="muted">
         {commercialStatus.last_closed_block && <>Último bloque histórico consolidado hasta {commercialStatus.last_closed_block}. </>}
         {commercialStatus.observed_at
-          ? <>Última captura comercial provisional: {new Intl.DateTimeFormat("es", {dateStyle:"medium",timeStyle:"short",timeZone:"America/New_York"}).format(new Date(commercialStatus.observed_at))} (Nueva York). {commercialStatus.modified_day !== commercialStatus.day && "Captura del día pendiente."}</>
+          ? <>Última captura comercial provisional: {new Intl.DateTimeFormat("es", {dateStyle:"medium",timeStyle:"short",timeZone:"America/New_York"}).format(new Date(commercialStatus.observed_at))} (Nueva York). {commercialStatus.modified_day !== commercialStatus.day && (commercialStatus.priority_day === commercialStatus.day ? "Recuperación de ventanas anteriores pendiente." : "Captura del día pendiente.")}</>
           : "Primera captura comercial intradía pendiente."}
       </p>}
       {!loading && !error && !hasData && <p className="eva-feedback" role="status">{pendingMonths.length ? "Todavía no hay ventas preparadas para tu usuario." : "No hay ventas guardadas para este período."}</p>}
-      {(loading || error) && hasData && <p role="status">Resultados parciales. Los totales incluyen únicamente los meses consultados correctamente.</p>}
+      {(loading || error) && hasData && <p role="status">{error ? "Se muestran los últimos resultados disponibles para estos filtros." : "Actualizando ventas. Se muestran los últimos resultados disponibles."}</p>}
       {hasData && <>
       {commercialStatus && <div className="eva-sales-toolbar">
-        <button type="button" className="secondary" disabled={exporting || loading || !count} onClick={() => void exportSales()}>
+        <button type="button" className="secondary" disabled={exporting || loading || Boolean(error) || !count} onClick={() => void exportSales()}>
           {exporting ? "Exportando…" : "Exportar ventas CSV"}
         </button>
         {exportError && <span role="alert">{exportError}</span>}
