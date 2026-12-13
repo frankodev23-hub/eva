@@ -31,7 +31,7 @@ export function DialogDismissal() {
 
     function canDiscard(dialog: HTMLDialogElement) {
       const english = document.documentElement.lang === "en";
-      return dialog.hasAttribute("data-keep-draft") || !edited.has(dialog) ||
+      return dialog.hasAttribute("data-keep-draft") || dialog.hasAttribute("data-discard-without-confirmation") || !edited.has(dialog) ||
         window.confirm(english ? "Discard unsaved changes?" : "Se perderán los cambios sin guardar. ¿Quieres cerrar la ventana?");
     }
 

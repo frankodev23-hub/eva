@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState, type For
 import { InstallApp } from "./install-app";
 import { Icon } from "./eva-icon";
 import { supabase } from "./client";
+import { accountPreferences, defaultPreferences, palettes, preferenceKey, validHex, type Preferences } from "./account-preferences";
 
 export const PortalLanguage = createContext<"es" | "en">("es");
 export function usePortalText() {
@@ -11,26 +12,11 @@ export function usePortalText() {
   return (es: string, en: string) => locale === "en" ? en : es;
 }
 
-type Preferences = { theme: "light" | "dark" | "auto"; palette: string; customColors?: string[]; language: "es" | "en" };
-const defaults: Preferences = { theme: "auto", palette: "blue", language: "es" };
-const palettes = { blue: "#315ac4", green: "#12685e", violet: "#6746ad", pink: "#a62d68" };
-const validHex = (color: unknown): color is string => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color);
-
-function readPreferences(value: unknown): Preferences {
-  const input: Partial<Preferences> = value && typeof value === "object" ? value : {};
-  return {
-    theme: input.theme === "light" || input.theme === "dark" ? input.theme : "auto",
-    language: input.language === "en" ? "en" : "es",
-    palette: validHex(input.palette) || (typeof input.palette === "string" && Object.hasOwn(palettes, input.palette))
-      ? input.palette : defaults.palette,
-    customColors: Array.isArray(input.customColors) ? [...new Set(input.customColors.filter(validHex))].slice(0, 12) : [],
-  };
-}
 export function AccountMenu({ userId, email, profile, setLanguage }: {
   userId: string; email: string; profile: { full_name?: string; phone?: string; eva_avatar?: boolean; eva_preferences?: unknown }; setLanguage: (language: "es" | "en") => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [prefs, setPrefs] = useState(defaults);
+  const [prefs, setPrefs] = useState(defaultPreferences);
   const [newColor, setNewColor] = useState("#12685e");
   const [profileOpen, setProfileOpen] = useState(false);
   const [draft, setDraft] = useState<Preferences>();
@@ -41,6 +27,7 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
   const accountTrigger = useRef<HTMLButtonElement>(null);
   const [photoName, setPhotoName] = useState("");
   const profileDialog = useRef<HTMLDialogElement>(null);
+  const accountMounted = useRef(false);
   const prefix = useId();
 
   useEffect(() => {
@@ -72,23 +59,26 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
   const [profileError, setProfileError] = useState("");
   const [saving, setSaving] = useState(false);
   const [photoRevision, setPhotoRevision] = useState(0);
-  const storageKey = `eva:preferences:${userId}`;
+  const storageKey = preferenceKey(userId);
   const profilePreferences = JSON.stringify(profile.eva_preferences ?? null);
   useEffect(() => {
-    let saved = defaults;
-    try {
-      saved = readPreferences(JSON.parse(profilePreferences) ?? JSON.parse(localStorage.getItem(storageKey) || "{}"));
-    } catch { /* use defaults */ }
+    accountMounted.current = true;
+    return () => { accountMounted.current = false; };
+  }, []);
+  useEffect(() => {
+    const saved = accountPreferences(JSON.parse(profilePreferences), userId, { getItem: (key) => localStorage.getItem(key) });
     setPrefs(saved);
     apply(saved);
     return () => {
       document.documentElement.style.removeProperty("--eva-custom-palette");
       document.documentElement.style.removeProperty("--eva-custom-on-action");
       delete document.documentElement.dataset.palette;
-      delete document.documentElement.dataset.theme;
+      document.documentElement.dataset.theme = "light";
       document.documentElement.lang = "es";
+      setLanguage("es");
+      window.dispatchEvent(new Event("eva-theme-change"));
     };
-  }, [storageKey, setLanguage, profilePreferences]);
+  }, [userId, setLanguage, profilePreferences]);
 
   useEffect(() => {
     if (!profile.eva_avatar) { setAvatar(undefined); return; }
@@ -125,8 +115,7 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
 
   function apply(next: Preferences) {
     const root = document.documentElement;
-    if (next.theme === "auto") delete root.dataset.theme;
-    else root.dataset.theme = next.theme;
+    root.dataset.theme = next.theme;
     const custom = /^#[0-9a-f]{6}$/i.test(next.palette);
     root.dataset.palette = custom ? "custom" : next.palette;
     if (custom) {
@@ -157,8 +146,11 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
     setSavingPreferences(true);
     setPreferencesError("");
     try {
-      const { error } = await supabase.auth.updateUser({ data: { eva_preferences: next } });
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (sessionData.session?.user.id !== userId) throw new Error("La sesión cambió.");
+      const { data, error } = await supabase.auth.updateUser({ data: { eva_preferences: next } });
       if (error) throw error;
+      if (!accountMounted.current || data.user?.id !== userId) return;
       setPrefs(next);
       apply(next);
       try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* The account still retains the selection. */ }
@@ -206,22 +198,23 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
       <InstallApp english={prefs.language === "en"} />
     </section>
     {draft && <dialog ref={preferencesDialog} className="eva-profile-dialog eva-preferences-dialog"
+      data-discard-without-confirmation
       aria-labelledby={`${prefix}-preferences`} onCancel={event => {
         event.preventDefault();
         if (!savingPreferences) closePreferences();
       }}>
       <header>
         <h2 id={`${prefix}-preferences`}>{t("Preferencias", "Preferences")}</h2>
-        <button type="button" className="secondary" disabled={savingPreferences} aria-label={t("Cerrar", "Close")}
+        <button type="button" className="secondary eva-dialog-close" disabled={savingPreferences} aria-label={t("Cerrar", "Close")}
           onClick={closePreferences}><Icon name="close" /></button>
       </header>
       <form onSubmit={event => void savePreferences(event)}>
         <div className="eva-preference-fields">
           <label>{t("Tema", "Theme")}
             <select value={draft.theme} disabled={savingPreferences} onChange={event => setDraft({ ...draft, theme: event.target.value as Preferences["theme"] })}>
-              <option value="auto">{t("Sistema", "System")}</option>
               <option value="light">{t("Claro", "Light")}</option>
               <option value="dark">{t("Oscuro", "Dark")}</option>
+              <option value="auto">{t("Sistema", "System")}</option>
             </select>
           </label>
           <label>{t("Idioma", "Language")}
@@ -255,7 +248,7 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
       onCancel={(event) => { event.preventDefault(); if (!saving) setProfileOpen(false); }}>
       <header>
         <h2 id={`${prefix}-profile`}>{t("Mi perfil", "My profile")}</h2>
-        <button type="button" className="secondary" aria-label={t("Cerrar", "Close")} disabled={saving} onClick={() => setProfileOpen(false)}><Icon name="close" /></button>
+        <button type="button" className="secondary eva-dialog-close" aria-label={t("Cerrar", "Close")} disabled={saving} onClick={() => setProfileOpen(false)}><Icon name="close" /></button>
       </header>
       <form onSubmit={(event) => void saveProfile(event)}>
         <div className="eva-profile-photo">

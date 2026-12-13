@@ -1,8 +1,8 @@
 :root { color-scheme: light; --ink: #20263a; --muted: #555f75; --accent: #4635b4; --border: #dce0ec; }
 * { box-sizing: border-box; }
 body { margin: 0; background: #f5f6fb; color: var(--ink); font-family: system-ui, sans-serif; }
-header { background: #211b3f; color: #fff; min-height: 66px; padding: .8rem max(1rem, calc((100vw - 73rem) / 2)); display: flex; justify-content: space-between; align-items: center; gap: .7rem; }
-header strong { font-size: 1.45rem; letter-spacing: .09em; }
+header { color: inherit; }
+.portal-header strong { font-size: 1.45rem; letter-spacing: .09em; }
 main { width: min(73rem, calc(100% - 2rem)); margin: 2.5rem auto; }
 h1 { margin: 0; letter-spacing: -.035em; font-size: clamp(1.7rem, 4vw, 2.6rem); overflow-wrap: anywhere; }
 h2 { font-size: 1.2rem; margin: 0 0 1rem; }
@@ -121,7 +121,6 @@ main .billing-action {
 /* Portal and table layout */
 :root { --ink: #192337; --muted: #50607a; --accent: #4438a7; --border: #dce3ee; }
 body { background: #f2f5f9; font-size: .9rem; }
-header { min-height: 50px; padding: .42rem max(1rem, calc((100vw - 89rem) / 2)); }
 main, main:has(.customer-dashboard) { width: min(89rem, calc(100% - 2rem)); margin: 1.25rem auto; }
 h1 { font-size: clamp(1.4rem, 3vw, 2rem); }
 h2 { margin-bottom: .65rem; }

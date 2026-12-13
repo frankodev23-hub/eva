@@ -183,10 +183,7 @@
 }
 
 .draftFields { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
-.sentStatus { color: #087846; font-weight: 700; }
-@media (prefers-color-scheme: dark) {
-  .sentStatus { color: #62d99b; }
-}
+.sentStatus { color: var(--success); font-weight: 700; }
 
 .saved li, .draftSummary {
   display: grid;
@@ -309,7 +306,7 @@
   width: min(100% - 2rem, 28rem);
   padding: 1.25rem;
 }
-.workflowConfirmation header { justify-content: flex-start; gap: .75rem; }
+.workflowConfirmation header { display: flex; align-items: center; gap: .75rem; }
 .workflowConfirmation header small { display: block; margin-top: .2rem; overflow-wrap: anywhere; }
 .confirmationIcon {
   display: grid;
