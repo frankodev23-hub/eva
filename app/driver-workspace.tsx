@@ -18,6 +18,11 @@ type Stop = {
   returned: boolean | null; complaint: boolean | null;
 };
 const outcomes = { delivered: "Entregada", partial: "Entrega parcial", failed: "No entregada" };
+const activityLabels: Record<string, string> = {
+  en_route: "En camino", rescheduled: "Reprogramada", promise: "Promesa de pago",
+  issue: "Incidencia", return: "Devolución", delivery: "Resultado registrado",
+};
+type Activity = { sheet_id: string; row_key: string; kind: string; recorded_at: string };
 const payments = { pending: "Pendiente", unpaid: "No pagó", cash: "Efectivo", check: "Cheque", transfer: "Transferencia", invoice: "Factura", other: "Otro" };
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const today = () => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: "America/New_York" }).format(new Date());
@@ -39,6 +44,8 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
   const [result, setResult] = useState<{ day: string; stops: RouteStop[]; error?: string }>();
   const [customer, setCustomer] = useState<{ details: Customer; stop: DriverFinanceStop }>();
   const [editing, setEditing] = useState<RouteStop>();
+  const [eventStop, setEventStop] = useState<RouteStop>();
+  const [activity, setActivity] = useState<{ day: string; rows: Activity[]; error?: string }>();
   const [sellerStop, setSellerStop] = useState<RouteStop>();
   const [routeDates, setRouteDates] = useState<string[]>([]);
   const [revision, setRevision] = useState(0);
@@ -50,11 +57,29 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
   const recorded = useDeliveries(companyId, day, null, revision);
   const deliveries = new Map(recorded?.rows.map((row) => [JSON.stringify([row.sheet_id,row.row_key]),row]));
   const routes = new Map<string, RouteStop[]>();
+  const latestActivity = new Map<string, Activity>();
+  const operationalStatus = new Map<string, string>();
+  for (const event of activity?.day === day ? activity.rows : []) {
+    const key = JSON.stringify([event.sheet_id, event.row_key]);
+    if (!latestActivity.has(key)) latestActivity.set(key, event);
+    if (!operationalStatus.has(key) && ["en_route", "rescheduled", "delivery"].includes(event.kind)) {
+      operationalStatus.set(key, event.kind);
+    }
+  }
   for (const stop of current?.stops ?? []) {
     const rows = routes.get(stop.sheet_id) ?? [];
     rows.push(stop);
     routes.set(stop.sheet_id, rows);
   }
+  useEffect(() => {
+    const controller = new AbortController();
+    void supabase!.rpc("eva_driver_activity", { c: companyId, d: day })
+      .abortSignal(controller.signal).then(({ data, error }) => {
+        if (!controller.signal.aborted) setActivity({ day, rows: data ?? [], error: error?.message });
+      });
+    return () => controller.abort();
+  }, [companyId, day, revision]);
+
   useEffect(() => {
     const controller = new AbortController();
     void supabase!.rpc("driver_route_day", { target_company: companyId, target_day: day })
@@ -86,7 +111,7 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
 
   function changeDay(value: string) {
     if (!value || value > currentDay) return;
-    setEditing(undefined); setSellerStop(undefined); setDay(value);
+    setEditing(undefined); setEventStop(undefined); setSellerStop(undefined); setDay(value);
   }
 
   return <section className={routeStyles.workspace}>
@@ -129,6 +154,7 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
           return counts;
         }, [{ label: "Por registrar", value: 0 }, { label: "Registradas", value: 0 }])} />
     </section>}
+    {activity?.day === day && activity.error && <p role="alert">No se pudo consultar la actividad de la ruta.</p>}
     {[...routes].map(([sheet, stops]) => {
       const lastRecorded = stops.findLastIndex(({row_key}) => deliveries.get(JSON.stringify([sheet,row_key]))?.outcome);
       const nextStop = stops.findIndex(({row_key}) => !deliveries.get(JSON.stringify([sheet,row_key]))?.outcome);
@@ -141,17 +167,30 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
             const rawAddress = String(stop.fields?.["Shipping Address"] ?? stop.fields?.["Billing Address"] ?? "").trim();
             const address = rawAddress.toLowerCase().startsWith(name.toLowerCase()) ?
               rawAddress.slice(name.length).replace(/^[,\s]+/,"") : rawAddress;
-            const delivery = deliveries.get(JSON.stringify([sheet,stop.row_key]));
+            const stopKey = JSON.stringify([sheet,stop.row_key]);
+            const delivery = deliveries.get(stopKey);
+            const event = latestActivity.get(stopKey);
+            const operation = operationalStatus.get(stopKey);
+            const phone = String(stop.fields?.Phone ?? stop.fields?.["Main Phone"] ?? "").replace(/[^0-9+]/g, "");
             const missed = !delivery?.outcome && index < lastRecorded;
             const state = delivery?.outcome ?? (missed ? "missed" : "pending");
-            const status = missed ? "Falta registrar esta parada" : outcomes[delivery?.outcome as keyof typeof outcomes] ?? "Pendiente";
+            const status = operation === "en_route" || operation === "rescheduled" ? activityLabels[operation] :
+              outcomes[delivery?.outcome as keyof typeof outcomes] ?? (missed ? "Falta registrar esta parada" : "Pendiente");
             return <article className={routeStyles.stop} key={stop.row_key} data-state={state} data-next={index === nextStop}>
               <div className={routeStyles.stopInfo}>
                 {index === nextStop && <small className={routeStyles.nextLabel}>Próxima parada</small>}
-                <h4 title={name}><span className={routeStyles.marker} role="img" aria-label={status} title={status} />{name}</h4>
+                <h4 title={name}><span className={routeStyles.marker} aria-hidden="true" />{index + 1}. {name}</h4>
+                <p>{stop.invoice} · {status}</p>
                 <p title={address}><Icon name="mapPin" />{address || "Dirección sin registrar"}</p>
+                {event && <small>{activityLabels[event.kind] ?? event.kind} · {new Date(event.recorded_at).toLocaleString("es-US")}</small>}
+                <div className={routeStyles.contactLinks}>
+                  {address && <a href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer">Navegar</a>}
+                  {phone && <a href={`tel:${phone}`}>Llamar al cliente</a>}
+                </div>
               </div>
               <div className={routeStyles.actions}>
+                <button type="button" className="secondary" aria-label={`Registrar actividad de ${name}`} title="Registrar actividad"
+                  onClick={() => setEventStop(stop)}><Icon name="calendar" /></button>
                 <button type="button" className="secondary" disabled={!entry} aria-label={`Ver ficha de ${name}`} title="Ver ficha"
                   onClick={() => entry && setCustomer({ details: entry, stop: { day, sheet, row: stop.row_key } })}><Icon name="view" /></button>
                 <button type="button" className="secondary" disabled={!entry} aria-label={`Llamar al vendedor de ${name}`} title="Llamar al vendedor"
@@ -168,6 +207,8 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
     {editing && <DeliveryEditor key={JSON.stringify([day,editing.sheet_id,editing.row_key])} companyId={companyId} day={day} stop={editing}
       onClose={() => setEditing(undefined)} onSave={() => { setEditing(undefined); setRevision((value) => value + 1); }} />}
     {sellerStop && <DriverSellerContact companyId={companyId} day={day} stop={sellerStop} onClose={() => setSellerStop(undefined)} />}
+    {eventStop && <DriverEventEditor companyId={companyId} day={day} stop={eventStop} onClose={() => setEventStop(undefined)}
+      onSave={() => { setEventStop(undefined); setRevision((value) => value + 1); }} />}
     {customer && <CustomerDialog customer={customer.details} driverStop={customer.stop} companyId={companyId} account={account} readOnly internalOnly onClose={() => setCustomer(undefined)} />}
   </section>;
 
@@ -224,6 +265,139 @@ function DriverSellerContact({ companyId, day, stop, onClose }: {
   </DeliveryDialog>;
 }
 
+function DriverEventEditor({ companyId, day, stop, onClose, onSave }: {
+  companyId: string; day: string; stop: RouteStop; onClose: () => void; onSave: () => void;
+}) {
+  const [action, setAction] = useState("");
+  const [notes, setNotes] = useState("");
+  const [due, setDue] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const needsDue = action === "promise" || action === "rescheduled";
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (!action || pending) return;
+    setPending(true);
+    setError("");
+    try {
+      const { error } = await submitEvent(supabase!, "eva_driver_event", {
+        c: companyId, d: day, s: stop.sheet_id, r: stop.row_key, action, notes,
+        due: needsDue ? new Date(due).toISOString() : null,
+      });
+      if (error) throw new Error(error.message);
+      onSave();
+    } catch (failure) {
+      setError(message(failure));
+    } finally {
+      setPending(false);
+    }
+  }
+  return <DeliveryDialog title={`Actividad · ${stop.invoice || stop.customer}`} onClose={onClose} busy={pending}>
+    <form className={routeStyles.eventForm} onSubmit={save}>
+      <label>Actividad<select required value={action} onChange={(event) => setAction(event.target.value)}>
+        <option value="">Seleccionar</option>
+        {Object.entries(activityLabels).filter(([key]) => key !== "delivery").map(([key, label]) =>
+          <option key={key} value={key}>{label}</option>)}
+      </select></label>
+      {needsDue && <label>Fecha y hora local del dispositivo
+        <input type="datetime-local" required value={due} onChange={(event) => setDue(event.target.value)} />
+      </label>}
+      <label>Notas<textarea value={notes} maxLength={2000} required={action === "issue" || action === "return"}
+        onChange={(event) => setNotes(event.target.value)} /></label>
+      {error && <p role="alert">{error}</p>}
+      <button type="submit" disabled={pending || !action}>{pending ? "Guardando…" : "Registrar actividad"}</button>
+    </form>
+  </DeliveryDialog>;
+}
+
+type DispatchData = {
+  routes: { id: string; label: string | null; driver_id: string | null; stops: number;
+    recorded: number; delivered: number; partial: number; failed: number }[];
+  drivers: { user_id: string; label: string }[];
+};
+
+export function DispatchRoutes({ companyId }: { companyId: string }) {
+  const [day, setDay] = useState(today);
+  const [result, setResult] = useState<{ day: string; data: DispatchData | null; error?: string }>();
+  const [revision, setRevision] = useState(0);
+  const [status, setStatus] = useState("");
+  const [failure, setFailure] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    void supabase!.rpc("eva_dispatch_candidates", { c: companyId, d: day })
+      .abortSignal(controller.signal).then(({ data, error }) => {
+        if (!controller.signal.aborted) setResult({ day, data, error: error?.message });
+      });
+    return () => controller.abort();
+  }, [companyId, day, revision]);
+  async function assign(event: FormEvent<HTMLFormElement>, sheet: string) {
+    event.preventDefault();
+    const driver = new FormData(event.currentTarget).get("driver");
+    if (!driver || busy) return;
+    setBusy(true);
+    setStatus("");
+    setFailure("");
+    try {
+      const { error } = await submitEvent(supabase!, "eva_dispatch_assign", { c: companyId, d: day, s: sheet, driver });
+      if (error) throw new Error(error.message);
+      setStatus("Asignación registrada.");
+      setRevision((value) => value + 1);
+    } catch (error) {
+      setFailure(message(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const current = result?.day === day ? result : undefined;
+  return <section className="card" aria-label="Despachos">
+    <h2><Icon name="truck" /> Despachos</h2>
+    <label>Fecha de ruta <input type="date" value={day} disabled={busy} onChange={(event) => {
+      if (event.target.value) setDay(event.target.value);
+      setStatus(""); setFailure("");
+    }} /></label>
+    <button type="button" className="secondary" disabled={busy} onClick={() => setRevision((value) => value + 1)}>Actualizar progreso</button>
+    {!current ? <p role="status">Cargando rutas…</p> : current.error ? <p role="alert">{current.error}</p> :
+      !current.data ? <p role="status">Sin permiso para publicar rutas.</p> :
+        !current.data.routes.length && <p role="status">No hay hojas de ruta autorizadas para esta fecha.</p>}
+    {current?.data?.routes.map((route) => <form key={`${day}:${route.id}:${route.driver_id}`}
+      className={routeStyles.dispatchRow} onSubmit={(event) => void assign(event, route.id)}>
+      <strong>{route.label || route.id} · {route.stops} documentos</strong>
+      <span>{route.recorded}/{route.stops} registradas · {route.delivered} entregadas · {route.partial} parciales · {route.failed} no entregadas</span>
+      <select name="driver" aria-label="Conductor" required defaultValue={route.driver_id ?? ""} disabled={busy}>
+        <option value="">Seleccionar conductor</option>
+        {current.data?.drivers.map((driver) => <option key={driver.user_id} value={driver.user_id}>{driver.label}</option>)}
+      </select>
+      <button type="submit" disabled={busy || !route.stops || !current.data?.drivers.length}>
+        {route.driver_id ? "Reasignar ruta" : "Publicar ruta"}
+      </button>
+    </form>)}
+    {status && <p role="status">{status}</p>}
+    {failure && <p role="alert">{failure}</p>}
+  </section>;
+}
+
+async function deliveryEvidence(file: File): Promise<{ blob: Blob; name: string }> {
+  const limit = 1_048_576;
+  if (["application/pdf", "image/jpeg", "image/png"].includes(file.type) && file.size <= limit) return { blob: file, name: file.name };
+  if (!file.type.startsWith("image/") || file.size > 25 * limit) throw new Error("Adjunta un PDF de hasta 1 MB o una fotografía de hasta 25 MB.");
+  const image = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement("canvas");
+    const ratio = Math.min(1, 1600 / Math.max(image.width, image.height));
+    canvas.width = Math.max(1, Math.round(image.width * ratio));
+    canvas.height = Math.max(1, Math.round(image.height * ratio));
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) throw new Error("No se pudo preparar la fotografía.");
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    for (const quality of [.8, .65, .5, .35]) {
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+      if (blob && blob.size <= limit) return { blob, name: "foto-entrega.jpg" };
+    }
+    throw new Error("No se pudo reducir la fotografía a 1 MB.");
+  } finally { image.close(); }
+}
+
 function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
   companyId: string; day: string; stop: RouteStop; onClose: () => void; onSave: () => void;
 }) {
@@ -240,30 +414,24 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
     const fields = new FormData(event.currentTarget);
     setError(""); setBusy(true);
     try {
-      const file = fields.get("receipt");
-      const attachment = file instanceof File && file.size ? file : undefined;
-      if (attachment && (attachment.size > 1048576 || !["application/pdf","image/jpeg","image/png"].includes(attachment.type))) {
-        throw new Error("Adjunta un archivo JPG, PNG o PDF de hasta 1 MB.");
-      }
+      const uploads = [fields.get("camera"), fields.get("receipt")].filter((file): file is File => file instanceof File && file.size > 0);
+      if (uploads.length > 1) throw new Error("Selecciona una sola evidencia para esta entrega.");
+      const attachment = uploads[0] ? await deliveryEvidence(uploads[0]) : undefined;
       let content: string | null = null;
       if (attachment) {
-        const bytes = new Uint8Array(await attachment.arrayBuffer());
+        const bytes = new Uint8Array(await attachment.blob.arrayBuffer());
         let binary = "";
         for (let start = 0; start < bytes.length; start += 8192) binary += String.fromCharCode(...bytes.subarray(start,start+8192));
         content = btoa(binary);
       }
-      const notifySeller = fields.has("seller");
-      const notifyCollections = fields.has("collections");
       const { data, error } = await submitEvent(supabase!, "eva_record_driver_delivery_once", {
         target_company: companyId, target_day: day, target_sheet: stop.sheet_id, target_row: stop.row_key,
         outcome: fields.get("outcome"), payment, amount: paid ? Number(fields.get("amount")) : null,
-        notes: fields.get("notes"), notify_seller: notifySeller, notify_collections: notifyCollections,
-        attachment: content, attachment_type: attachment?.type ?? null, attachment_name: attachment?.name ?? null,
+        notes: fields.get("notes"), notify_seller: true, notify_collections: true,
+        attachment: content, attachment_type: attachment?.blob.type ?? null, attachment_name: attachment?.name ?? null,
       });
       if (error) throw new Error(error.message);
-      if (notifySeller || notifyCollections) {
-        setNotice(data ? `Entrega guardada. Aviso enviado a ${data} destinatario(s).` : "Entrega guardada. Sin destinatarios disponibles para el aviso.");
-      } else onSave();
+      setNotice(data ? `Entrega guardada. Aviso enviado a ${data} destinatario(s).` : "Entrega guardada. Sin destinatarios disponibles para el aviso.");
     } catch (reason) { setError(message(reason)); }
     finally { setBusy(false); }
   }
@@ -271,7 +439,8 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
     {notice ? <><p role="status">{notice}</p><button type="button" onClick={onSave}>Listo</button></> : <>
       {!result ? <p role="status">Cargando entrega…</p> : result.error ? <p role="alert">{result.error}</p> :
         <form className={styles.board} onSubmit={save}>
-          <label>Estado<select name="outcome" defaultValue={existing?.outcome ?? "delivered"}>
+          <label>Estado<select required name="outcome" defaultValue={existing?.outcome ?? ""}>
+            <option value="">Seleccionar estado</option>
             {Object.entries(outcomes).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
           <label>Pago<select value={payment} onChange={(event) => choosePayment(event.target.value)}>
@@ -279,12 +448,11 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
           </select></label>
           {paid && <>
             <label>Monto pagado<input name="amount" type="number" inputMode="decimal" min=".01" max="9999999999.99" step=".01" defaultValue={existing?.amount ?? ""} required /></label>
-            <label>Comprobante<input type="file" name="receipt" accept="image/jpeg,image/png,application/pdf" /></label>
-            {existing?.receipt_name && <small>Adjunto actual: {existing.receipt_name}</small>}
           </>}
+          <label>Tomar foto<input type="file" name="camera" accept="image/*" capture="environment" /></label>
+          <label>Adjuntar archivo<input type="file" name="receipt" accept="image/*,application/pdf" /></label>
+          {existing?.receipt_name && <small>Adjunto actual: {existing.receipt_name}</small>}
           <label>Comentarios<textarea name="notes" maxLength={2000} defaultValue={existing?.notes ?? ""} /></label>
-          <label className={styles.check}><input type="checkbox" name="seller" defaultChecked /> Avisar al vendedor</label>
-          <label className={styles.check}><input type="checkbox" name="collections" defaultChecked /> Avisar a Cuentas por Cobrar</label>
           <button disabled={busy}><Icon name="save" /> Guardar entrega</button>
         </form>}
       {error && <p role="alert">{error}</p>}
