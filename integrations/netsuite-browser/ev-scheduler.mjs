@@ -1,5 +1,17 @@
 export const intervals = Object.freeze({openInvoices:5,openCreditMemos:5,unappliedPayments:5,customers:30,invoices:5,creditMemos:5,payments:5,salesDetails:5,items:30,inventory:5,customerBalances:5,paymentApplications:5,salesOrders:5,fulfillments:5});
 export const financialSources = Object.freeze(["customerBalances","customers","invoices","creditMemos","payments","paymentApplications","unappliedPayments","openInvoices","openCreditMemos"]);
+export const backgroundSources = Object.freeze([...financialSources,"items","inventory"]);
+const incremental = new Set(["invoices","creditMemos","payments","paymentApplications"]);
+export function nextBackgroundSource(state, now) {
+ const due=state.due??{};
+ const sources=state.mode==="financial"?financialSources:backgroundSources;
+ // Start new snapshot sources after a full interval on upgrade, so they don't
+ // displace the first financial cycle or create a burst on worker restart.
+ const ready=sources.filter(source=>Object.hasOwn(due,source) ? due[source]<=now : financialSources.includes(source));
+ const oldest=nextSource(due,now,ready);
+ if(oldest && now-(due[oldest]??now)>=60000) return oldest;
+ return nextSource(due,now,ready.filter(source=>incremental.has(source)))??oldest;
+}
 export function nextSource(due, now, sources = Object.keys(intervals)) {
  return sources.filter(s => Object.hasOwn(intervals,s) && (due[s] ?? 0)<=now).sort((a,b)=>(due[a]??0)-(due[b]??0))[0];
 }

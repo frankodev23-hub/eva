@@ -3,6 +3,7 @@
 import { usePortalText } from "./account-menu";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { supabase, message } from "./client";
+import { submitEvent } from "./retry-event";
 import { CustomerDialog, customerName, type Customer } from "./customer-catalog";
 import type { DriverFinanceStop } from "./customer-finances";
 import { Icon } from "./eva-icon";
@@ -253,7 +254,7 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
       }
       const notifySeller = fields.has("seller");
       const notifyCollections = fields.has("collections");
-      const { data, error } = await supabase!.rpc("record_driver_delivery", {
+      const { data, error } = await submitEvent(supabase!, "eva_record_driver_delivery_once", {
         target_company: companyId, target_day: day, target_sheet: stop.sheet_id, target_row: stop.row_key,
         outcome: fields.get("outcome"), payment, amount: paid ? Number(fields.get("amount")) : null,
         notes: fields.get("notes"), notify_seller: notifySeller, notify_collections: notifyCollections,

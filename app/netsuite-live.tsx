@@ -812,7 +812,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
 }
 
 
-function exportRow({ customer, document, kind, amount, payment, check, received, comments }: RouteRow) {
-  return { customer, document: exportDocumentNumber(document), kind, amount, payment, check, received: received === "" ? null : Number(received), comments };
+function exportRow({ customer, document, kind, invoiceId, amount, payment, check, received, comments }: RouteRow) {
+  return { customer, document: exportDocumentNumber(document), kind, invoice_id: invoiceId, amount, payment, check, received: received === "" ? null : Number(received), comments };
 }
 

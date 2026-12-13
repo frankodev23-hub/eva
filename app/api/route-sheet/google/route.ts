@@ -15,6 +15,12 @@ const defaultCells = {
 const informational = (message: string, status: number) => Response.json({ message }, { status });
 type Cell = string | number | null;
 
+function isCentAmount(amount: unknown): amount is number {
+  if (typeof amount !== "number" || !Number.isFinite(amount)) return false;
+  const cents = Math.round(amount * 100);
+  return Math.abs(amount) <= 999999999.99 && Number.isSafeInteger(cents) && cents / 100 === amount;
+}
+
 function cell(value: Cell) {
   if (value === null) return {};
   return { userEnteredValue: typeof value === "number" ? { numberValue: value } : { stringValue: value } };
@@ -58,8 +64,9 @@ export async function POST(request: Request) {
   if (!header || !Array.isArray(rows) || !rows.length || rows.length > 2000 ||
       !fields.every((field) => typeof header[field] === "string" && header[field].length <= 3000) ||
       !rows.every((row) => row && ["INVOICE", "CREDIT", "COBRO"].includes(row.kind) &&
-        typeof row.amount === "number" && Number.isFinite(row.amount) && Math.abs(row.amount) <= 999999999.99 &&
-        (row.received === null || (Number.isFinite(row.received) && row.received >= 0 && row.received <= 999999999.99)) &&
+        typeof row.invoice_id === "string" && /^[1-9]\d{0,17}$/.test(row.invoice_id) &&
+        isCentAmount(row.amount) &&
+        (row.received === null || (isCentAmount(row.received) && row.received >= 0)) &&
         ["customer", "document", "payment", "check", "comments"].every((field) =>
           typeof row[field] === "string" && row[field].length <= 300))) {
     return informational("Revisa los datos de la hoja de ruta.", 400);
@@ -74,6 +81,14 @@ export async function POST(request: Request) {
   if (auth.error || !auth.data.user) return informational("Inicia sesión de nuevo.", 401);
   const { data: allowed } = await db.rpc("can_export_route_to_google", { target_company: company });
   if (allowed !== true) return informational("Se requiere permiso de facturación o administración.", 403);
+  const validation = await db.rpc("eva_validate_route_export", {
+    target_company: company,
+    requested_rows: rows.map(({invoice_id,kind,customer,document,amount}) => ({
+      invoice_id, kind, customer, document, amount_cents: Math.round(amount * 100),
+    })),
+  });
+  if (validation.error) return informational("No se pudo comprobar la hoja contra los documentos vigentes.", 502);
+  if (validation.data !== true) return informational("Hay documentos fuera de alcance, repetidos o con saldo distinto. Actualiza la hoja.", 409);
 
   try {
     const mapping: typeof defaultCells = config ? { ...defaultCells, ...JSON.parse(config) } : defaultCells;
