@@ -479,6 +479,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   if (access !== "owner" && access !== "admin") {
     if (access !== "employee" || !current?.active) return <p>Sin acceso activo.</p>;
     const employeeNetSuite = manualNetSuiteAllowed && <Section title={t("Configuración de NetSuite", "NetSuite settings")}>
+      <SyncPublicationIndicator companyId={id} details />
       <MasterSync companyId={id} token={session.access_token} admin={false} cad
         reload={() => setSyncRevision((version) => version + 1)} />
     </Section>;
@@ -503,7 +504,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
         <button className="secondary" aria-current={showAgenda ? "page" : undefined}
           onClick={() => setEmployeePanel("agenda")}><Icon name="calendar" />{t("Mis recordatorios", "My reminders")}</button>
         <button className="secondary" aria-current={showDeliveries ? "page" : undefined}
-          onClick={() => setEmployeePanel("seller-deliveries")}><Icon name="truck" />{t("Entregas", "Deliveries")}</button>
+          onClick={() => setEmployeePanel("seller-deliveries")}><Icon name="truck" />{t("Entregas de mis clientes", "Customer deliveries")}</button>
         <button className="secondary" aria-current={showRoute ? "page" : undefined}
           onClick={() => setEmployeePanel("seller-route")}><Icon name="route" />{t("Mi rutero", "My route planner")}</button></>}
         {billingRole && <button className="secondary" aria-current={showBilling ? "page" : undefined}
@@ -668,6 +669,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       </div>
       {settingsPane === "general" && <Section title={t("Empresa", "Company")}><p>{company.name}</p></Section>}
       {settingsPane === "netsuite" && (hasNetSuiteSettings ? <div>
+        <SyncPublicationIndicator companyId={id} details />
         <div className="eva-settings-grid">
           <ManualSyncSettings companyId={id} roles={[
             ...Object.entries(operationalLabels).map(([id, label]) => ({ id, label })),
