@@ -24,6 +24,7 @@ const activityLabels: Record<string, string> = {
   issue: "Incidencia", return: "Devolución", delivery: "Resultado registrado",
 };
 type Activity = { sheet_id: string; row_key: string; kind: string; recorded_at: string };
+type RouteNotice = { id: number; day: string; route: string; stops: number; event: string; read_at: string | null };
 const payments = { pending: "Pendiente", unpaid: "No pagó", cash: "Efectivo", check: "Cheque", transfer: "Transferencia", invoice: "Factura", other: "Otro" };
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const today = () => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: "America/New_York" }).format(new Date());
@@ -62,6 +63,8 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
   const [routeDates, setRouteDates] = useState<{ first: string; days: string[]; error?: string }>();
   const [revision, setRevision] = useState(0);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [notices, setNotices] = useState<RouteNotice[]>([]);
+  const [noticeError, setNoticeError] = useState(false);
   const currentDay = today();
   const future = day > currentDay;
   const first = weekStart(monthStart(day));
@@ -106,6 +109,15 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
       document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    void supabase!.rpc("eva_route_notices", { c: companyId }).abortSignal(controller.signal).then(({data,error}) => {
+      if (controller.signal.aborted) return;
+      setNoticeError(Boolean(error));
+      if (!error) setNotices(data ?? []);
+    });
+    return () => controller.abort();
+  }, [companyId, revision]);
 
   useEffect(() => {
     if (future) return;
@@ -151,18 +163,23 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
 
   return <section className={routeStyles.workspace}>
     <div className={routeStyles.heading}>
-      <h2><Icon name="truck" /> {t("Mi ruta", "My route")}</h2>{link && <span>{link}</span>}
-      <button type="button" className="secondary" aria-expanded={calendarOpen} aria-controls="driver-calendar"
-        onClick={() => setCalendarOpen(!calendarOpen)}>
-        <Icon name="calendar" />{dayLabel.format(new Date(day + "T00:00:00Z"))}
-      </button>
+      <h2><Icon name="truck" /> {t("Mi ruta", "My route")}</h2>
+      <div className={routeStyles.datePicker}>
+        <button type="button" className="secondary" aria-label={t("Día anterior", "Previous day")} onClick={() => changeDay(shiftDay(day,-1))}><Icon name="left" /></button>
+        <button type="button" className="secondary" aria-haspopup="dialog" aria-expanded={calendarOpen}
+          aria-label={t("Elegir fecha de ruta", "Choose route date")} onClick={() => setCalendarOpen(true)}>
+          <Icon name="calendar" />{new Intl.DateTimeFormat(locale,{day:"numeric",month:"short",timeZone:"UTC"}).format(new Date(day + "T00:00:00Z"))}
+        </button>
+        <button type="button" className="secondary" aria-label={t("Día siguiente", "Next day")} onClick={() => changeDay(shiftDay(day,1))}><Icon name="right" /></button>
+      </div>
     </div>
-    {calendarOpen && <div id="driver-calendar" className={routeStyles.calendar}>
+    {calendarOpen && <DeliveryDialog title={t("Calendario de rutas", "Route calendar")} onClose={() => setCalendarOpen(false)} compact>
+      <div className={routeStyles.calendar}>
     <div className={routeStyles.controls}>
       <input type="date" aria-label={t("Fecha de ruta", "Route date")} lang={locale} value={day} onChange={(event) => changeDay(event.target.value)} />
       {[[-1, t("Ayer", "Yesterday")], [0, t("Hoy", "Today")], [1, t("Mañana", "Tomorrow")]].map(([offset, label]) =>
         <InternalTab key={offset} active={day === shiftDay(currentDay, Number(offset))}
-          onClick={() => changeDay(shiftDay(currentDay, Number(offset)))}>{label}</InternalTab>)}
+          onClick={() => { changeDay(shiftDay(currentDay, Number(offset))); setCalendarOpen(false); }}>{label}</InternalTab>)}
       <button type="button" className="secondary" aria-label={t("Actualizar rutas", "Refresh routes")}
         onClick={() => setRevision((value) => value + 1)}><Icon name="refresh" /></button>
     </div>
@@ -184,7 +201,22 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
       })}
     </nav>
     {visibleDates?.error && <p role="status">{t("No se pudieron marcar los días con rutas.", "Route dates could not be marked.")}</p>}
-    </div>}
+    </div></DeliveryDialog>}
+    <details className={routeStyles.completed}>
+      <summary>{t("Avisos de rutas", "Route notices")} · {notices.filter((notice) => !notice.read_at).length}</summary>
+      {noticeError && <p role="status">{t("No se pudieron cargar los avisos.", "Route notices could not be loaded.")}</p>}
+      {notices.map((notice) => <button key={notice.id} type="button" className="secondary" onClick={async () => {
+        changeDay(notice.day);
+        if (notice.read_at) return;
+        const { error } = await supabase!.rpc("eva_read_route_notice", { c: companyId, notice_id: notice.id });
+        if (error) setNoticeError(true);
+        else setNotices((previous) => previous.map((item) => item.id === notice.id ? { ...item, read_at: new Date().toISOString() } : item));
+      }}>
+        <span>{notice.event === "assigned" ? t("Asignada", "Assigned") : notice.event === "cancelled" ? t("Cancelada", "Cancelled")
+          : notice.event === "reassigned" ? t("Reasignada", "Reassigned") : t("Actualizada", "Updated")} · {notice.route}</span>
+        <small>{dayLabel.format(new Date(notice.day + "T00:00:00Z"))} · {notice.stops} {t("paradas", "stops")}</small>
+      </button>)}
+    </details>
     {future && <p role="status">{t("Ruta futura. Podrás registrar actividad desde la fecha de la ruta.", "Future route. Activity opens on the route date.")}</p>}
     {!current ? <p role="status">Cargando ruta…</p> : current.error ? <p role="alert">{current.error}</p>
       : !routes.size && <div className={routeStyles.empty}>
@@ -278,16 +310,16 @@ function useDeliveries(companyId: string, day: string, sheet: string | null, rev
   return enabled && result?.day === day && result.sheet === sheet ? result : undefined;
 }
 
-function DeliveryDialog({ title, onClose, busy = false, children }: {
-  title: string; onClose: () => void; busy?: boolean; children: ReactNode;
+function DeliveryDialog({ title, onClose, busy = false, children, compact = false }: {
+  title: string; onClose: () => void; busy?: boolean; children: ReactNode; compact?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { if (!ref.current?.open) ref.current?.showModal(); }, []);
-  return <dialog ref={ref} className="customer-dialog" aria-label={title} onClose={onClose}
+  return <dialog ref={ref} className={compact ? "eva-profile-dialog" : "customer-dialog"} aria-label={title} onClose={onClose}
     onCancel={(event) => { if (busy) event.preventDefault(); }}
-    style={{ width: "min(60rem, calc(100% - 2rem))", maxHeight: "90dvh" }}>
-    <header className={styles.toolbar}><h2>{title}</h2>
-      <button type="button" className="secondary" disabled={busy} onClick={onClose} aria-label="Cerrar"><Icon name="close" /></button>
+    style={compact ? undefined : { width: "min(60rem, calc(100% - 2rem))", maxHeight: "90dvh" }}>
+    <header className={compact ? undefined : styles.toolbar}><h2>{title}</h2>
+      <button type="button" className={compact ? "secondary eva-dialog-close" : "secondary"} disabled={busy} onClick={onClose} aria-label="Cerrar"><Icon name="close" /></button>
     </header>
     {children}
   </dialog>;
@@ -296,21 +328,25 @@ function DeliveryDialog({ title, onClose, busy = false, children }: {
 function DriverSellerContact({ companyId, day, stop, onClose }: {
   companyId: string; day: string; stop: RouteStop; onClose: () => void;
 }) {
-  const [result, setResult] = useState<{ seller?: string | null; phone?: string | null; error?: string }>();
+  const t = usePortalText();
+  const [result, setResult] = useState<{ seller?: string | null; phone?: string | null; alternate_phone?: string | null; email?: string | null; error?: string }>();
   useEffect(() => {
     const controller = new AbortController();
-    void supabase!.rpc("driver_stop_seller", {
-      target_company: companyId, target_day: day, target_sheet: stop.sheet_id, target_row: stop.row_key,
-    }).abortSignal(controller.signal).maybeSingle<{ seller: string; phone: string | null }>()
+    void supabase!.rpc("eva_driver_rep_contact", { c: companyId, d: day, s: stop.sheet_id, r: stop.row_key
+    }).abortSignal(controller.signal).maybeSingle<{ seller: string; phone: string | null; alternate_phone: string | null; email: string | null }>()
       .then(({ data, error }) => {
         if (!controller.signal.aborted) setResult(error ? { error: error.message } : data ?? {});
       });
     return () => controller.abort();
   }, [companyId, day, stop]);
-  return <DeliveryDialog title={result?.seller || "Vendedor"} onClose={onClose}>
-    {!result ? <p role="status">Buscando contacto…</p> : result.error ? <p role="alert">{result.error}</p> :
-      result.phone ? <a className={routeStyles.call} href={`tel:${result.phone}`}><Icon name="phone" /> Llamar al vendedor</a> :
-      <p>Sin teléfono disponible para este vendedor.</p>}
+  return <DeliveryDialog title={result?.seller || t("Vendedor", "Sales rep")} onClose={onClose} compact>
+    {!result ? <p role="status">{t("Buscando contacto…", "Loading contact…")}</p> : result.error ? <p role="alert">{result.error}</p> :
+      <div>
+        {[...new Set([result.phone,result.alternate_phone])].filter((phone): phone is string => Boolean(phone)).map((phone) =>
+          <div key={phone}><a className={routeStyles.call} href={`tel:${phone.replace(/[^+0-9]/g,"")}`}><Icon name="phone" /> {phone}</a></div>)}
+        {result.email && <p><a href={`mailto:${encodeURIComponent(result.email)}`}>{result.email}</a></p>}
+        {!result.phone && !result.alternate_phone && !result.email && <p>{t("Sin datos de contacto disponibles.", "No contact details available.")}</p>}
+      </div>}
   </DeliveryDialog>;
 }
 
