@@ -33,7 +33,7 @@ export function confirmOperation(title: string, detail: string, acceptLabel?: st
 
 export function showOperationNotice(text: string) {
   const notice = document.createElement("p");
-  notice.className = "eva-operation-toast";
+  notice.className = "eva-operation-toast executive-toast";
   notice.setAttribute("role", "status");
   document.body.append(notice);
   requestAnimationFrame(() => { notice.textContent = text; });

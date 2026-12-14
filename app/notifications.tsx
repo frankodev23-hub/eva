@@ -2,15 +2,18 @@
 
 import { usePortalText } from "./account-menu";
 import { InternalTab } from "./internal-tab";
+import { NotificationCenter } from "./executive-components";
 import { Icon } from "./eva-icon";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "./client";
+import { CustomerDialog, type Customer } from "./customer-catalog";
+import { ExactDocumentDialog, findExactDocuments } from "./exact-documents";
 
 type Task = { id: string; customer_name: string; body: string; due_at: string | null;
   created_at: string; completed_at: string | null; attachment_name: string | null; attachment_path: string | null;
-  read_at?: string | null; sender?: string | null };
-type NotificationMetadata = { id: string; read_at: string | null; sender: string | null };
+  read_at?: string | null; sender?: string | null; customer_id?: string };
+type NotificationMetadata = { id: string; read_at: string | null; sender: string | null; customer_id: string };
 
 function useNotificationRefresh(company: string, load: () => Promise<void>) {
   useEffect(() => {
@@ -64,7 +67,7 @@ export function NotificationBell({ company, onOpen }: { company: string; onOpen:
   </button>;
 }
 
-export function Notifications({ company }: { company: string }) {
+export function Notifications({ company, sellerAccount }: { company: string; sellerAccount?: string | null }) {
   const t = usePortalText();
   const [pending, setPending] = useState<Task[]>([]);
   const [history, setHistory] = useState<Task[]>([]);
@@ -72,6 +75,8 @@ export function Notifications({ company }: { company: string }) {
   const [selectedId, setSelectedId] = useState<string>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string>();
+  const [customer, setCustomer] = useState<Customer>();
+  const [selectedDocument, setSelectedDocument] = useState<Awaited<ReturnType<typeof findExactDocuments>>[number]>();
   const requestNumber = useRef(0);
   const load = useCallback(async () => {
     const request = ++requestNumber.current;
@@ -139,7 +144,27 @@ export function Notifications({ company }: { company: string }) {
 
   const tasks = completed ? history : pending;
   const selected = tasks.find(({ id }) => id === selectedId);
-  return <section className="card notification-panel" aria-label={t("Notificaciones", "Notifications")}>
+  const seller = sellerAccount !== undefined;
+
+  async function openCustomer(customerId: string) {
+    setError("");
+    const result = await supabase!.from("customers").select("internal_id,fields")
+      .eq("company_id",company).eq("internal_id",customerId).maybeSingle();
+    if (result.error || !result.data) setError(t("El cliente no está disponible en tu cartera.", "The customer is unavailable in your portfolio."));
+    else setCustomer(result.data as Customer);
+  }
+
+  async function openDocument(reference: string) {
+    setError("");
+    try {
+      const matches = await findExactDocuments(company, reference, "sales");
+      if (matches.length === 1) setSelectedDocument(matches[0]);
+      else setError(t("El documento no está disponible en tu cartera.", "The document is unavailable in your portfolio."));
+    } catch {
+      setError(t("No se pudo consultar el documento.", "Could not load the document."));
+    }
+  }
+  return <NotificationCenter label={t("Notificaciones", "Notifications")}>
     <div className="eva-dashboard-heading"><h2><Icon name="bell" /> {t("Notificaciones", "Notifications")}</h2>
       <span className="notification-count">{pending.length}{pending.length === 100 ? "+" : ""} {t("pendientes", "pending")}</span>
     </div>
@@ -149,26 +174,29 @@ export function Notifications({ company }: { company: string }) {
     </div>
     {error && <p className="eva-feedback" role="alert">{error}</p>}
     <div className={selected ? "eva-workbench-pair eva-workbench-directory" : undefined}>
-    <div className="table-scroll"><table className="eva-mobile-records"><thead><tr>
-      <th scope="col">{t("Cliente", "Customer")}</th><th scope="col">{t("Mensaje", "Message")}</th>
-      <th scope="col">{t("Remitente y fecha", "Sender and date")}</th><th scope="col">{t("Vencimiento", "Due")}</th><th scope="col">{t("Acciones", "Actions")}</th>
-    </tr></thead><tbody>
-    {!tasks.length && <tr><td colSpan={5} className="eva-empty-cell">{completed ? t("Sin tareas completadas.", "No completed tasks.") : t("Sin tareas pendientes.", "No pending tasks.")}</td></tr>}
-    {tasks.map((task) => <tr key={task.id}>
-      <th scope="row"><button type="button" className="link eva-record-select" aria-pressed={selected?.id === task.id}
-        onClick={() => selectTask(task.id)}>{task.customer_name}</button>
-        {task.read_at !== undefined && <small>{task.read_at ? t("Leída", "Read") : t("Sin leer", "Unread")}</small>}</th>
-      <td className="preserve-lines" data-label={t("Mensaje", "Message")}>{task.body}</td>
-      <td data-label={t("Remitente y fecha", "Sender and date")}>{task.sender || "—"}<br />
-        <time dateTime={task.created_at}>{new Date(task.created_at).toLocaleString(t("es-US", "en-US"))}</time></td>
-      <td data-label={t("Vencimiento", "Due")} className={task.due_at && new Date(task.due_at) <= new Date() && !task.completed_at ? "task-overdue" : undefined}>
-        {task.due_at ? new Date(task.due_at).toLocaleString(t("es-US", "en-US")) : "—"}</td>
-      <td data-label={t("Acciones", "Actions")}><div className="row">
-        <button type="button" className="secondary" onClick={() => selectTask(task.id)}>{t("Ver actividad", "Open activity")}</button>
-        {task.attachment_path && <button className="secondary" onClick={() => void attachment(task)}>{task.attachment_name || t("Descargar adjunto", "Download attachment")}</button>}
-        {!task.completed_at && <button disabled={Boolean(busy)} onClick={() => void complete(task.id)}><Icon name="done" />{t("Completar", "Complete")}</button>}
-      </div></td>
-    </tr>)}</tbody></table></div>
+    <ul className="eva-seller-notices">
+      {!tasks.length && <li>{completed ? t("Sin tareas completadas.", "No completed tasks.") : t("Sin tareas pendientes.", "No pending tasks.")}</li>}
+      {tasks.map((task) => {
+        const tone = /incidencia|no entreg|rechaz/i.test(task.body) ? "error" :
+          /promesa|parcial|reprogram/i.test(task.body) ? "warning" : /entregad[ao]|cobro/i.test(task.body) ? "success" : "info";
+        const reference = task.body.match(/\b(?:INV|CM)\d+\b/i)?.[0];
+        return <li key={task.id} data-tone={tone}>
+          <header><Icon name={tone === "error" ? "alert" : tone === "success" ? "done" : "bell"}/>
+            <strong>{task.customer_name}</strong>
+            {task.read_at === null && <span className="eva-status-tag eva-tone" data-tone="info">{t("Sin leer", "Unread")}</span>}
+          </header>
+          <p className="preserve-lines">{task.body}</p>
+          <small>{task.sender || "—"} · <time dateTime={task.created_at}>{new Date(task.created_at).toLocaleString(t("es-US", "en-US"))}</time></small>
+          <div className="eva-button-group">
+            <button type="button" className="secondary" onClick={() => selectTask(task.id)}>{t("Ver actividad", "Open activity")}</button>
+            {seller && task.customer_id && <button type="button" className="secondary" onClick={() => { selectTask(task.id); void openCustomer(task.customer_id!); }}>
+              <Icon name="store"/>{t("Cliente", "Customer")}</button>}
+            {seller && reference && <button type="button" className="secondary" onClick={() => { selectTask(task.id); void openDocument(reference); }}>
+              <Icon name="invoice"/>{reference}</button>}
+          </div>
+        </li>;
+      })}
+    </ul>
     {selected && <aside className="eva-record-detail" aria-label={t("Detalle del aviso", "Notification details")}>
       <div className="eva-dashboard-heading"><h3>{selected.customer_name}</h3>
         <button type="button" className="secondary" aria-label={t("Cerrar detalle", "Close details")} onClick={() => setSelectedId(undefined)}><Icon name="close" /></button>
@@ -182,5 +210,9 @@ export function Notifications({ company }: { company: string }) {
       </div>
     </aside>}
     </div>
-  </section>;
+    {customer && <CustomerDialog customer={customer} companyId={company} account={sellerAccount ?? null}
+      internalOnly showHistory onClose={() => setCustomer(undefined)} />}
+    {selectedDocument && <ExactDocumentDialog companyId={company} document={selectedDocument} reference={selectedDocument.number}
+      context="sales" onClose={() => setSelectedDocument(undefined)} />}
+  </NotificationCenter>;
 }

@@ -9,6 +9,7 @@ import { Loading } from "./dashboard-ui";
 import { Icon } from "./eva-icon";
 import { WorkbenchChart } from "./workbench-chart";
 import { InternalTab } from "./internal-tab";
+import { CompactDateNavigation, CompactMetrics } from "./workspace-controls";
 import type { CatalogEntry } from "./route-catalog";
 import { CommercialRepDirectory } from "./commercial-rep-directory";
 import styles from "./sales-visit-board.module.css";
@@ -173,12 +174,12 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
       <CommercialRepDirectory companyId={companyId} routes={routeCatalog} onManageEmployee={onManageEmployee} /> : <>
     <div className={styles.toolbar}>
       <h2>{personal ? "Mi rutero" : showSummary ? "Ventas · actividad de campo" : "Rutas y visitas"}</h2>
-      <label>Vista<select value={period} onChange={(event) => {
+      <CompactDateNavigation day={anchor} onStep={shift} onChange={(value)=>{setAnchor(value);setPickerDay(undefined);setEditing(undefined);}}>
+      <select aria-label={t("Vista","View")} value={period} onChange={(event) => {
         setPeriod(event.target.value as typeof period); setPickerDay(undefined); setEditing(undefined);
-      }}><option value="day">Día</option><option value="week">Semana</option><option value="month">Mes</option></select></label>
-      <button type="button" className="secondary" aria-label="Período anterior" onClick={() => shift(-1)}><Icon name="left" /></button>
-      <strong>{rangeLabel}</strong>
-      <button type="button" className="secondary" aria-label="Período siguiente" onClick={() => shift(1)}><Icon name="right" /></button>
+      }}><option value="day">{t("Día","Day")}</option><option value="week">{t("Semana","Week")}</option><option value="month">{t("Mes","Month")}</option></select>
+      </CompactDateNavigation>
+      {period !== "day" && <small>{rangeLabel}</small>}
       <button type="button" className="secondary" onClick={() => { setAnchor(dateInNY()); setPickerDay(undefined); setEditing(undefined); }}>Hoy</button>
       {!personal && <label>{t("Vendedor", "Sales rep")}<select value={seller} onChange={(event) => { setSeller(event.target.value); setTerritory(""); setRoute(""); }}>
         <option value="">{t("Todos", "All")}</option>{sellers.map((name) => <option key={name}>{name}</option>)}
@@ -202,12 +203,12 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
       </>}
       <label className={styles.check}><input type="checkbox" checked={onlyFollowups} onChange={(event) => setOnlyFollowups(event.target.checked)} /> Por atender</label>
     </div>
-    {showSummary && <div className={styles.summary}>
-      <div><Icon name="calendar" /> Programadas <strong>{visible.filter((visit) => visit.outcome === "planned").length}</strong></div>
-      <div><Icon name="done" /> Realizadas <strong>{visible.filter((visit) => visit.outcome === "visited").length}</strong></div>
-      <div><Icon name="wallet" /> Cobrado <strong>{new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(
-        visible.reduce((total, visit) => total + Number(visit.amount ?? 0), 0))}</strong></div>
-    </div>}
+    {showSummary && <CompactMetrics items={[
+      { icon:"calendar",label:t("Programadas","Scheduled"),value:visible.filter((visit) => visit.outcome === "planned").length },
+      { icon:"done",label:t("Realizadas","Completed"),value:visible.filter((visit) => visit.outcome === "visited").length },
+      { icon:"wallet",label:t("Cobrado","Collected"),value:new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(
+        visible.reduce((total,visit)=>total+Number(visit.amount ?? 0),0)) },
+    ]}/>}
     {showSummary && (!performance || view === "activity") && !loading && !error && visible.length > 0 && <section className="card">
       <WorkbenchChart title={t("Volumen de visitas por fecha", "Visits by date")}
         items={days.map((day) => ({ label: dateFormat.format(new Date(day + "T00:00Z")),
@@ -236,7 +237,7 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
         const todayVisits = visible.filter((visit) => visit.visit_date === day);
         return <section className={styles.day} key={day}>
           <h3><Icon name="calendar" /> {dateFormat.format(new Date(day + "T00:00Z"))}</h3>
-          {!todayVisits.length && <small>Sin visitas</small>}
+          {!todayVisits.length && <p className="eva-dense-empty">{t("No hay visitas programadas.","No visits scheduled.")}</p>}
           {canEdit && <button type="button" className="secondary" onClick={() => {
             setPickerDay(day); setEditing(undefined);
           }}><Icon name="plus" /> Agregar cliente</button>}

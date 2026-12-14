@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./styles.css";
 import "./theme.css";
 import "./operations-ui.css";
+import "./executive-design.css";
 import { InstallProvider } from "./install-app";
 import { DialogDismissal } from "./dialog-dismissal";
 

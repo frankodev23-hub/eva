@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "./client";
 import { transactionLink } from "./document-links";
 import { Icon } from "./eva-icon";
+import { CustomerCue, CustomerSummary } from "./customer-cue";
 import styles from "./customer-catalog.module.css";
 
 export type DriverFinanceStop = { day: string; sheet: string; row: string };
@@ -75,13 +76,16 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
 
   const pending = authorized === undefined && !errors.general;
   const dots = <span className={styles.loadingDots} role="status" aria-label={t("Cargando", "Loading")}><i /><i /><i /></span>;
-  if (compact) return <div className={styles.financeIcons}>
-    <div className={`${styles.searchAmount} ${styles.searchBalance}`}><small>{t("Balance", "Balance")}</small><b>{pending ? dots : balance}</b></div>
+  if (compact) return <div className={`${styles.financeIcons} eva-search-finances`}>
+    <div className={`${styles.searchAmount} ${styles.searchBalance}`}><small><Icon name="wallet"/>{t("Balance", "Balance")}</small><b>{pending ? dots : balance}</b></div>
     {kinds.map((kind) => {
       const snapshot = cached.find((row) => row.kind === kind);
       const docs = snapshot?.documents ?? [];
-      return <div className={`${styles.searchAmount} ${kind === "credits" ? styles.searchCredit : styles.searchInvoice}`} key={kind}>
-        <small>{kind === "invoices" ? t("Facturas", "Invoices") : kind === "credits" ? t("Créditos", "Credits") : labels[kind]}</small>
+      if (kind === "unappliedPayments" && !docs.length) return null;
+      return <div className={`${styles.searchAmount} ${kind === "credits" ? styles.searchCredit : styles.searchInvoice}`}
+        data-secondary={kind === "unappliedPayments"} key={kind}>
+        <small><Icon name={kind === "credits" ? "credit" : kind === "invoices" ? "invoice" : "wallet"}/>
+          {kind === "invoices" ? t("Facturas", "Invoices") : kind === "credits" ? t("Créditos", "Credits") : labels[kind]}</small>
         <b>{pending ? dots : snapshot ? money.format(docs.reduce((sum, item) => sum + item.cents, 0) / 100) : "—"}</b>
       </div>;
     })}
@@ -96,9 +100,10 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
       const docs = snapshot?.documents ?? [];
       const total = docs.reduce((sum, document) => sum + document.cents, 0);
       return <section className={kind === "credits" ? styles.creditCard : styles.invoiceCard} key={kind}>
-        <span><Icon name={kind === "credits" ? "wallet" : "invoice"} /> {labels[kind]}{snapshot && ` · ${docs.length}`}</span>
+        <CustomerCue icon={kind === "credits" ? "credit" : kind === "invoices" ? "invoice" : "wallet"}
+          tone={kind === "credits" ? "credit" : "information"}>{labels[kind]}{snapshot && ` · ${docs.length}`}</CustomerCue>
         <strong>{pending ? dots : snapshot ? money.format((kind === "credits" ? Math.abs(total) : total) / 100) : "—"}</strong>
-        {docs.length > 0 && <details><summary>{t("Ver documentos", "View documents")}</summary><ul>{docs.map((document) => <li className={styles.documentRow} key={document.id || document.number}>
+        {docs.length > 0 && <details><CustomerSummary icon="folder">{t("Ver documentos", "View documents")}</CustomerSummary><ul>{docs.map((document) => <li className={styles.documentRow} key={document.id || document.number}>
           {internalOnly ? <span>{document.number}</span> : <a href={transactionLink(document.number, document.id)} target="_blank" rel="noreferrer">{document.number}</a>}
           {!compact && <span>{money.format((kind === "credits" ? Math.abs(document.cents) : document.cents) / 100)}</span>}
           {document.memo && <small>{t("Memo", "Memo")} · {document.memo}</small>}
