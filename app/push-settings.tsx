@@ -12,10 +12,13 @@ export async function disableDevicePush() {
   const registration = await navigator.serviceWorker.getRegistration("/");
   const subscription = await registration?.pushManager?.getSubscription();
   if (!subscription) return;
-  await Promise.allSettled([
+  const [browser, server] = await Promise.allSettled([
     subscription.unsubscribe(),
     supabase!.rpc("eva_push_unregister", { target: subscription.endpoint }).abortSignal(AbortSignal.timeout(3000)),
   ]);
+  const browserDisabled = browser.status === "fulfilled" && browser.value;
+  const serverDisabled = server.status === "fulfilled" && !server.value.error;
+  if (!browserDisabled && !serverDisabled) throw new Error("Notification subscription could not be disabled");
 }
 
 function subscriptionKey(value: string) {

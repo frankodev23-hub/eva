@@ -206,7 +206,8 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
         }}><Icon name="settings" />{t("Preferencias", "Preferences")}</button>
         <button type="button" className="secondary eva-account-signout" title={t("Cerrar sesión", "Sign out")}
           aria-label={t("Cerrar sesión", "Sign out")} onClick={async () => {
-            try { await disableDevicePush(); } finally { await supabase?.auth.signOut(); }
+            await disableDevicePush().catch(() => undefined);
+            await supabase?.auth.signOut();
           }}><Icon name="logout" /></button>
       </div>
       <InstallApp english={prefs.language === "en"} />
