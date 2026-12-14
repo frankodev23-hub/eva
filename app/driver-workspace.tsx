@@ -51,18 +51,15 @@ function weekStart(day: string) {
   return shiftDay(day, -((date.getUTCDay() + 6) % 7));
 }
 
-export function DriverWorkspace({ companyId }: { companyId: string; account: string | null }) {
+export function DriverWorkspace({ companyId, account }: { companyId: string; account: string | null }) {
   const t = usePortalText();
   const [day, setDay] = useState(today);
   const [link, setLink] = useState<string | null>();
   const [result, setResult] = useState<{ day: string; stops: RouteStop[]; error?: string }>();
-  const [customer, setCustomer] = useState<{ stop: RouteStop; documents: boolean }>();
+  const [customer, setCustomer] = useState<RouteStop>();
   const [editing, setEditing] = useState<RouteStop>();
-  const [eventStop, setEventStop] = useState<RouteStop>();
-  const [messageStop, setMessageStop] = useState<RouteStop>();
   const [cancelled, setCancelled] = useState<RouteNotice>();
   const [activity, setActivity] = useState<{ day: string; rows: Activity[]; error?: string }>();
-  const [sellerStop, setSellerStop] = useState<RouteStop>();
   const [routeDates, setRouteDates] = useState<{ first: string; days: string[]; error?: string }>();
   const [revision, setRevision] = useState(0);
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -167,7 +164,7 @@ export function DriverWorkspace({ companyId }: { companyId: string; account: str
 
   function changeDay(value: string) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.slice(0, 4) < "0002") return;
-    setEditing(undefined); setEventStop(undefined); setMessageStop(undefined); setSellerStop(undefined); setCustomer(undefined); setDay(value);
+    setEditing(undefined); setCustomer(undefined); setDay(value);
   }
 
   const unread = notices.filter((notice) => !notice.read_at).length;
@@ -252,8 +249,8 @@ export function DriverWorkspace({ companyId }: { companyId: string; account: str
     </section>}
     {activity?.day === day && activity.error && <p role="alert">No se pudo consultar la actividad de la ruta.</p>}
     {[...routes].map(([sheet, stops]) => {
-      const lastRecorded = stops.findLastIndex(({row_key}) => deliveries.get(JSON.stringify([sheet,row_key]))?.outcome);
-      const nextStop = stops.findIndex(({row_key}) => !deliveries.get(JSON.stringify([sheet,row_key]))?.outcome);
+      const nextStop = day === currentDay && recorded && !recorded.error
+        ? stops.findIndex(({row_key}) => !deliveries.get(JSON.stringify([sheet,row_key]))?.outcome) : -1;
       const cards = stops.map((stop,index) => {
             const entry = stop.customer_id && stop.fields ? { internal_id: stop.customer_id, fields: stop.fields } : null;
             const name = entry ? customerName(entry) : stop.customer;
@@ -264,10 +261,9 @@ export function DriverWorkspace({ companyId }: { companyId: string; account: str
             const delivery = deliveries.get(stopKey);
             const event = latestActivity.get(stopKey);
             const operation = operationalStatus.get(stopKey);
-            const missed = !delivery?.outcome && index < lastRecorded;
-            const state = delivery?.outcome ?? (event?.kind === "issue" ? "issue" : operation ?? (missed ? "missed" : "pending"));
-            const status = operation === "en_route" || operation === "rescheduled" ? activityLabels[operation] :
-              outcomes[delivery?.outcome as keyof typeof outcomes] ?? (missed ? "Falta registrar esta parada" : "Pendiente");
+            const state = delivery?.outcome ?? (event?.kind === "issue" ? "issue" : operation ?? "pending");
+            const status = outcomes[delivery?.outcome as keyof typeof outcomes] ??
+              (operation === "rescheduled" ? activityLabels[operation] : t("Pendiente", "Pending"));
             return <article className={routeStyles.stop} key={stop.row_key} data-state={state} data-next={index === nextStop}>
               <div className={routeStyles.stopInfo}>
                 {index === nextStop && <small className={routeStyles.nextLabel}>Próxima parada</small>}
@@ -277,21 +273,14 @@ export function DriverWorkspace({ companyId }: { companyId: string; account: str
                 {event && <small>{activityLabels[event.kind] ?? event.kind} · {new Date(event.recorded_at).toLocaleString("es-US")}</small>}
               </div>
               <div className={routeStyles.actions} role="group" aria-label={t("Acciones de parada", "Stop actions")}>
-                {address && <a aria-label={t("Navegar a", "Navigate to") + " " + name}
-                  href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer"><Icon name="mapPin" /></a>}
-                {!future && <button type="button" className="secondary" aria-label={t("Llamar al vendedor de", "Call sales rep for") + " " + name}
-                  onClick={() => setSellerStop(stop)}><Icon name="phone" /></button>}
+                {address ? <a aria-label={t("Navegar a", "Navigate to") + " " + name}
+                  href={navigationUrl(address)} target="_blank" rel="noreferrer"><Icon name="mapPin" /></a>
+                  : <button type="button" className="secondary" disabled aria-label={t("Dirección sin registrar", "No address registered")}><Icon name="mapPin" /></button>}
                 <button type="button" className="secondary" aria-label={t("Ficha del cliente", "Customer card") + " · " + name}
-                  onClick={() => setCustomer({ stop, documents: false })}><Icon name="people" /></button>
-                <button type="button" className="secondary" aria-label={t("Consultar facturas y créditos de", "View invoices and credits for") + " " + name}
-                  onClick={() => setCustomer({ stop, documents: true })}><Icon name="invoice" /></button>
-                {!future && <button type="button" className="secondary" aria-label={t("Enviar mensaje al vendedor de", "Message sales rep for") + " " + name}
-                  onClick={() => setMessageStop(stop)}><Icon name="message" /></button>}
-                {!future && <button type="button" className="secondary" aria-label={t("Registrar actividad de", "Record activity for") + " " + name}
-                  onClick={() => setEventStop(stop)}><Icon name="calendar" /></button>}
-                {!future && <button type="button" className="secondary" data-register aria-label={delivery?.outcome ? `Editar entrega de ${name}` : `Registrar entrega de ${name}`}
-                  title={missed ? "Falta registrar" : delivery?.outcome ? "Editar entrega" : "Registrar entrega"}
-                  onClick={() => setEditing(stop)}><Icon name={missed ? "alert" : delivery?.outcome ? "edit" : "delivery"} /></button>}
+                  onClick={() => setCustomer(stop)}><Icon name="store" /></button>
+                <button type="button" className="secondary" data-register disabled={future}
+                  aria-label={(delivery?.outcome ? t("Editar entrega de", "Edit delivery for") : t("Registrar entrega de", "Record delivery for")) + " " + name}
+                  onClick={() => setEditing(stop)}><Icon name="delivery" /></button>
               </div>
             </article>;
           });
@@ -324,12 +313,7 @@ export function DriverWorkspace({ companyId }: { companyId: string; account: str
     })}
     {!future && editing && <DeliveryEditor key={JSON.stringify([day,editing.sheet_id,editing.row_key])} companyId={companyId} day={day} stop={editing}
       onClose={() => setEditing(undefined)} onSave={() => { setEditing(undefined); setRevision((value) => value + 1); }} />}
-    {sellerStop && <DriverSellerContact companyId={companyId} day={day} stop={sellerStop} onClose={() => setSellerStop(undefined)} />}
-    {!future && eventStop && <DriverEventEditor companyId={companyId} day={day} stop={eventStop} onClose={() => setEventStop(undefined)}
-      onSave={() => { setEventStop(undefined); setRevision((value) => value + 1); }} />}
-    {!future && messageStop && <DriverEventEditor companyId={companyId} day={day} stop={messageStop} messageOnly onClose={() => setMessageStop(undefined)}
-      onSave={() => { setMessageStop(undefined); setRevision((value) => value + 1); }} />}
-    {customer && <DriverStopCard companyId={companyId} day={day} stop={customer.stop} documents={customer.documents} onClose={() => setCustomer(undefined)} />}
+    {customer && <DriverStopCard companyId={companyId} day={day} stop={customer} defaultNANP={account === "5616726"} onClose={() => setCustomer(undefined)} />}
   </section>;
 
 }
@@ -367,73 +351,106 @@ function DeliveryDialog({ title, onClose, busy = false, children, compact = fals
   </dialog>;
 }
 
-function DriverSellerContact({ companyId, day, stop, onClose }: {
-  companyId: string; day: string; stop: RouteStop; onClose: () => void;
-}) {
-  const t = usePortalText();
-  const [result, setResult] = useState<{ seller?: string | null; phone?: string | null; alternate_phone?: string | null; email?: string | null; error?: string }>();
-  useEffect(() => {
-    const controller = new AbortController();
-    void supabase!.rpc("eva_driver_rep_contact", { c: companyId, d: day, s: stop.sheet_id, r: stop.row_key
-    }).abortSignal(controller.signal).maybeSingle<{ seller: string; phone: string | null; alternate_phone: string | null; email: string | null }>()
-      .then(({ data, error }) => {
-        if (!controller.signal.aborted) setResult(error ? { error: error.message } : data ?? {});
-      });
-    return () => controller.abort();
-  }, [companyId, day, stop]);
-  return <DeliveryDialog title={result?.seller || t("Vendedor", "Sales rep")} onClose={onClose} compact>
-    {!result ? <p role="status">{t("Buscando contacto…", "Loading contact…")}</p> : result.error ? <p role="alert">{result.error}</p> :
-      <div>
-        {[...new Set([result.phone,result.alternate_phone])].filter((phone): phone is string => Boolean(phone)).map((phone) =>
-          <div key={phone}><a className={routeStyles.call} href={`tel:${phone.replace(/[^+0-9]/g,"")}`}><Icon name="phone" /> {phone}</a></div>)}
-        {result.email && <p><a href={`mailto:${encodeURIComponent(result.email)}`}>{result.email}</a></p>}
-        {!result.phone && !result.alternate_phone && !result.email && <p>{t("Sin datos de contacto disponibles.", "No contact details available.")}</p>}
-      </div>}
-  </DeliveryDialog>;
+function navigationUrl(address: string) {
+  return "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(address);
 }
 
-function DriverStopCard({ companyId, day, stop, documents, onClose }: {
-  companyId: string; day: string; stop: RouteStop; documents: boolean; onClose: () => void;
+function phoneNumber(value: string, defaultNANP: boolean, internationalOnly = false) {
+  const plain = value.trim().replace(/\s*(?:ext\.?|x|#)\s*\d+$/i, "");
+  if (!/^(?:\+|00)?[\d\s().-]+$/.test(plain)) return null;
+  const digits = plain.replace(/\D/g, "");
+  if (plain.startsWith("+") && /^[1-9]\d{7,14}$/.test(digits)) return "+" + digits;
+  if (plain.startsWith("00") && /^00[1-9]\d{7,14}$/.test(digits)) return "+" + digits.slice(2);
+  if (defaultNANP && /^[2-9]\d{2}[2-9]\d{6}$/.test(digits)) return "+1" + digits;
+  if (defaultNANP && /^1[2-9]\d{2}[2-9]\d{6}$/.test(digits)) return "+" + digits;
+  return !internationalOnly && /^\d{7,15}$/.test(digits) && !plain.startsWith("+") && !plain.startsWith("00") ? digits : null;
+}
+
+type StopCard = {
+  customer: string; address: string | null; phone: string | null; terms: string | null; discount: number | null;
+  business_hours: string | null; delivery_hours: string | null; account_balance: number | null; account_balance_at: string | null;
+  seller: string | null; seller_phone: string | null; seller_alternate_phone: string | null;
+  route_net: number | null;
+  documents: { number: string; type: string; date: string | null; original: number | null; available: number | null; status: string | null }[];
+};
+
+function DriverStopCard({ companyId, day, stop, defaultNANP, onClose }: {
+  companyId: string; day: string; stop: RouteStop; defaultNANP: boolean; onClose: () => void;
 }) {
   const t = usePortalText();
-  const [result, setResult] = useState<{ customer?: string; address?: string; phone?: string; seller?: string;
-    documents?: { number: string; type: string; order: number }[]; error?: string }>();
+  const [result, setResult] = useState<{ data: StopCard | null }>();
   useEffect(() => {
     const controller = new AbortController();
     void supabase!.rpc("eva_driver_stop_card", { c: companyId, d: day, s: stop.sheet_id, r: stop.row_key })
       .abortSignal(controller.signal).then(({data,error}) => {
-        if (!controller.signal.aborted) setResult(error || !data ? { error: t("Parada no disponible.", "Stop unavailable.") } : data);
+        if (!controller.signal.aborted) setResult({data:error ? null : data});
       });
     return () => controller.abort();
-  }, [companyId,day,stop]); // The content is linked to the authorized stop.
-  return <DeliveryDialog title={documents ? t("Facturas y créditos","Invoices and credits") : result?.customer || t("Ficha del cliente","Customer card")}
-    onClose={onClose} compact>
-    {!result ? <p role="status">{t("Consultando parada…","Loading stop…")}</p> : result.error ? <p role="alert">{result.error}</p> : <>
-      {!documents && <dl className="eva-document-fields">
-        <div><dt>{t("Dirección","Address")}</dt><dd>{result.address || "—"}</dd></div>
-        <div><dt>{t("Teléfono registrado","Phone on file")}</dt><dd>{result.phone || "—"}</dd></div>
-        <div><dt>{t("Vendedor","Sales rep")}</dt><dd>{result.seller || "—"}</dd></div>
-      </dl>}
-      {result.documents?.length ? <ul>{result.documents.map((item) => <li key={item.order}>
-        <Icon name="invoice" /> {item.type === "CREDIT" ? t("Crédito","Credit") : t("Factura","Invoice")} · {item.number}
-      </li>)}</ul> : <p>{t("Sin documentos de esta parada.","No documents for this stop.")}</p>}
-    </>}
+  }, [companyId,day,stop]);
+  const card = result?.data;
+  const cod = /^(COD(?:HOT)?|CASHONDELIVERY)$/.test(card?.terms?.toUpperCase().replace(/[^A-Z0-9]/g,"") ?? "");
+  const storePhone = card?.phone ? phoneNumber(card.phone, defaultNANP) : null;
+  const value = (amount: number | null | undefined) => amount == null ? "—" : money.format(amount);
+  return <DeliveryDialog title={card?.customer || stop.customer || t("Ficha del cliente","Customer card")} onClose={onClose} compact>
+    {!result ? <p role="status">{t("Consultando parada…","Loading stop…")}</p> : !card ? <p role="alert">{t("Parada no disponible.","Stop unavailable.")}</p> :
+      <div className={routeStyles.customerCard}>
+        <section>
+          <h3>{t("Términos de pago","Payment terms")}</h3>
+          {cod ? <span className="eva-tone eva-status-tag" data-tone="success">{t("Cobrar al momento de la entrega","Collect on delivery")}</span>
+            : <p>{card.terms || t("Sin registrar","Not recorded")}</p>}
+          <dl className="eva-document-fields">
+            <div><dt>{t("Dirección","Address")}</dt><dd>{card.address || "—"}
+              {card.address && <a className={routeStyles.call} href={navigationUrl(card.address)} target="_blank" rel="noreferrer">
+                <Icon name="mapPin" /> {t("Navegar","Navigate")}</a>}</dd></div>
+            <div><dt>{t("Teléfono de la tienda","Store phone")}</dt><dd>{storePhone ? <a className={routeStyles.call} href={"tel:"+storePhone}>
+              <Icon name="phone" /> {card.phone}</a> : "—"}</dd></div>
+            <div><dt>{t("Descuento autorizado","Authorized discount")}</dt><dd>{card.discount == null ? "—" : card.discount+" %"}</dd></div>
+            <div><dt>{t("Horario de atención","Business hours")}</dt><dd>{card.business_hours || "—"}</dd></div>
+            <div><dt>{t("Horario de entrega","Delivery hours")}</dt><dd>{card.delivery_hours || "—"}</dd></div>
+            <div><dt>{t("Saldo total de la cuenta","Total account balance")}</dt><dd>{value(card.account_balance)}
+              {card.account_balance_at && <small> · {new Date(card.account_balance_at).toLocaleDateString(t("es-US","en-US"),{timeZone:"America/New_York"})}</small>}</dd></div>
+          </dl>
+        </section>
+        <section>
+          <h3>{t("Documentos de esta entrega","Delivery documents")}</h3>
+          {card.documents?.length ? <ul className={routeStyles.documentList}>{card.documents.map((item,index)=><li key={index}>
+            <strong><Icon name="invoice" /> {item.number} · {item.type==="CREDIT"?t("Crédito","Credit"):t("Factura","Invoice")}</strong>
+            <small>{[item.date,item.status].filter(Boolean).join(" · ")}</small>
+            <span>{t("Original","Original")} {value(item.original)} · {t("Saldo disponible","Available balance")} {value(item.available)}</span>
+          </li>)}</ul> : <p>{t("Sin documentos verificados.","No verified documents.")}</p>}
+          <p><strong>{t("Importe neto de la hoja","Net route-sheet amount")} · {value(card.route_net)}</strong></p>
+        </section>
+        <section>
+          <h3>{t("Vendedor asignado","Assigned sales rep")}</h3>
+          <p>{card.seller || "—"}</p>
+          {[...new Set([card.seller_phone,card.seller_alternate_phone])].filter((phone):phone is string=>Boolean(phone)).map((phone)=>{
+            const international=phoneNumber(phone,defaultNANP,true);
+            const dial=international??phoneNumber(phone,defaultNANP);
+            return <div className={routeStyles.repContacts} key={phone}>
+              {dial ? <a className={routeStyles.call} href={"tel:"+dial} aria-label={t("Llamar al vendedor","Call sales rep")+" "+phone}>
+                <Icon name="phone" />{phone}</a> : <span>{phone}</span>}
+              {international && <a className={routeStyles.call} href={"https://wa.me/"+international.slice(1)} target="_blank" rel="noreferrer"
+                aria-label={"WhatsApp · "+phone}><Icon name="message" />WhatsApp</a>}
+            </div>;
+          })}
+          {!card.seller_phone && !card.seller_alternate_phone && <p className="muted">{t("Sin teléfono comercial registrado.","No sales phone on file.")}</p>}
+        </section>
+      </div>}
   </DeliveryDialog>;
 }
 
-function DriverEventEditor({ companyId, day, stop, onClose, onSave, messageOnly = false }: {
-  companyId: string; day: string; stop: RouteStop; onClose: () => void; onSave: () => void; messageOnly?: boolean;
+function DriverEventForm({ companyId, day, stop, onSave, pending, onPending }: {
+  companyId: string; day: string; stop: RouteStop; onSave: () => void; pending: boolean; onPending: (pending: boolean) => void;
 }) {
-  const [action, setAction] = useState(messageOnly ? "message" : "");
+  const [action, setAction] = useState("");
   const [notes, setNotes] = useState("");
   const [due, setDue] = useState("");
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const needsDue = action === "promise" || action === "rescheduled";
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!action || pending) return;
-    setPending(true);
+    onPending(true);
     setError("");
     try {
       const { error } = await submitEvent(supabase!, "eva_driver_event", {
@@ -445,25 +462,23 @@ function DriverEventEditor({ companyId, day, stop, onClose, onSave, messageOnly 
     } catch (failure) {
       setError(message(failure));
     } finally {
-      setPending(false);
+      onPending(false);
     }
   }
-  return <DeliveryDialog title={messageOnly ? "Mensaje al vendedor" : `Actividad · ${stop.invoice || stop.customer}`} onClose={onClose} busy={pending}>
-    <form className={routeStyles.eventForm} onSubmit={save}>
-      {!messageOnly && <label>Actividad<select required value={action} onChange={(event) => setAction(event.target.value)}>
+  return <form className={routeStyles.eventForm} onSubmit={save}>
+      <label>Actividad<select required value={action} onChange={(event) => setAction(event.target.value)}>
         <option value="">Seleccionar</option>
-        {Object.entries(activityLabels).filter(([key]) => !["delivery","delivery_corrected","message"].includes(key)).map(([key, label]) =>
+        {Object.entries(activityLabels).filter(([key]) => !["delivery","delivery_corrected","en_route"].includes(key)).map(([key, label]) =>
           <option key={key} value={key}>{label}</option>)}
-      </select></label>}
+      </select></label>
       {needsDue && <label>Fecha y hora local del dispositivo
         <input type="datetime-local" required value={due} onChange={(event) => setDue(event.target.value)} />
       </label>}
-      <label>{messageOnly ? "Mensaje" : "Notas"}<textarea value={notes} maxLength={2000} required={["issue","return","message","rejected"].includes(action)}
+      <label>{action === "message" ? "Mensaje" : "Observaciones"}<textarea value={notes} maxLength={2000} required={["issue","return","message","rejected"].includes(action)}
         onChange={(event) => setNotes(event.target.value)} /></label>
       {error && <p role="alert">{error}</p>}
-      <button type="submit" disabled={pending || !action}>{pending ? "Guardando…" : messageOnly ? "Enviar mensaje" : "Registrar actividad"}</button>
-    </form>
-  </DeliveryDialog>;
+      <button type="submit" disabled={pending || !action}>{pending ? "Guardando…" : action === "message" ? "Enviar mensaje" : "Registrar actividad"}</button>
+    </form>;
 }
 
 type DispatchData = {
@@ -586,6 +601,7 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [mode, setMode] = useState<"delivery" | "activities">("delivery");
   const payment = paymentChoice ?? existing?.payment ?? "unpaid";
   const paid = !["pending","unpaid"].includes(payment);
   const correction = Boolean(existing?.outcome);
@@ -625,9 +641,14 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
     } catch (reason) { setError(message(reason)); }
     finally { setBusy(false); }
   }
-  return <DeliveryDialog title={`${stop.invoice} · ${stop.customer}`} onClose={notice ? onSave : onClose} busy={busy}>
+  return <DeliveryDialog title={`${stop.invoice} · ${stop.customer}`} onClose={notice ? onSave : onClose} busy={busy} compact>
     {notice ? <><p role="status">{notice}</p><button type="button" onClick={onSave}>Listo</button></> : <>
-      {!result ? <p role="status">Cargando entrega…</p> : result.error ? <p role="alert">{result.error}</p> :
+      <div className={routeStyles.controls}>
+        <InternalTab active={mode==="delivery"} disabled={busy} onClick={() => setMode("delivery")}><Icon name="delivery" /> Entrega y cobro</InternalTab>
+        <InternalTab active={mode==="activities"} disabled={busy} onClick={() => setMode("activities")}><Icon name="calendar" /> Otras actividades</InternalTab>
+      </div>
+      {mode==="activities" ? <DriverEventForm companyId={companyId} day={day} stop={stop} onSave={onSave} pending={busy} onPending={setBusy} /> :
+        !result ? <p role="status">Cargando entrega…</p> : result.error ? <p role="alert">{result.error}</p> :
         requiresCollections ? <p role="status">Esta entrega tiene un cobro. Solicita a Cobranzas una corrección autorizada.</p> :
         <form className={styles.board} onSubmit={save}>
           <label>Estado<select required name="outcome" defaultValue={existing?.outcome ?? ""}>
@@ -693,12 +714,14 @@ export function SellerDeliveries({ companyId }: { companyId: string }) {
   const [result,setResult] = useState<{day:string;error?:string;rows: {
     customer:string;document:string;route:string;driver:string|null;vehicle:string|null;outcome:string|null;
     payment:string|null;amount:number|null;last_activity:string|null;event:string|null;notes:string|null;promise_due:string|null;
+    next_stop:boolean;portfolio_completed:number;portfolio_stops:number;
+    related_documents:{number:string;type:string}[]|null;
   }[]}>();
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
       if (document.hidden) return;
-      const {data,error} = await supabase!.rpc("eva_seller_delivery_day",{c:companyId,d:day}).abortSignal(controller.signal);
+      const {data,error} = await supabase!.rpc("eva_seller_delivery_progress",{c:companyId,d:day}).abortSignal(controller.signal);
       if (!controller.signal.aborted) setResult({ day,rows:data??[],error:error?.message });
     }
     void load();
@@ -719,11 +742,19 @@ export function SellerDeliveries({ companyId }: { companyId: string }) {
       <div className="table-scroll"><table className="eva-mobile-records">
         <thead><tr><th>{t("Cliente y documento","Customer and document")}</th><th>{t("Ruta, conductor y vehículo","Route, driver and vehicle")}</th>
           <th>{t("Entrega y cobro informado","Delivery and reported payment")}</th><th>{t("Última actividad","Last activity")}</th></tr></thead>
-        <tbody>{current.rows.map((row,index)=><tr key={index}>
-          <th scope="row">{row.customer}<br/><small>{row.document}</small></th>
-          <td data-label={t("Ruta","Route")}>{[row.route,row.driver,row.vehicle].filter(Boolean).join(" · ")||"—"}</td>
+        <tbody>{current.rows.map((row,index)=><tr key={index} className={routeStyles.salesStop} data-next={row.next_stop} data-state={row.outcome ?? "pending"}>
+          <th scope="row">{row.customer}<br/><small>{row.document}</small>
+            {row.related_documents && row.related_documents.length > 1 && <details>
+              <summary>{t("Ver documentos","View documents")}</summary>
+              <ul>{row.related_documents.map((doc,number)=><li key={number}>{doc.type==="CREDIT"?t("Crédito","Credit"):t("Factura","Invoice")} · {doc.number}</li>)}</ul>
+            </details>}
+          </th>
+          <td data-label={t("Ruta","Route")}>{[row.route,row.driver,row.vehicle].filter(Boolean).join(" · ")||"—"}
+            {row.portfolio_stops>0&&<div><progress aria-label={t("Progreso de mi cartera","Portfolio progress")}
+              max={row.portfolio_stops} value={row.portfolio_completed} /> <small>{row.portfolio_completed}/{row.portfolio_stops}</small></div>}</td>
           <td data-label={t("Estado","Status")}><span className="eva-status-tag eva-tone" data-tone={row.outcome==="delivered"?"success":row.outcome==="failed"?"error":"warning"}>
-            {outcomes[row.outcome as keyof typeof outcomes]??t("Programada","Scheduled")}</span>
+            {outcomes[row.outcome as keyof typeof outcomes]??t("Pendiente","Pending")}</span>
+            {row.next_stop&&<span className={routeStyles.nextLabel}>{t("Próxima parada","Next stop")}</span>}
             {row.amount!=null && <> · {money.format(Number(row.amount))}</>}</td>
           <td data-label={t("Actividad","Activity")}>{activityLabels[row.event??""]??row.event??"—"}
             {row.last_activity && <> · {new Date(row.last_activity).toLocaleString(t("es","en"),{timeZone:"America/New_York"})}</>}
