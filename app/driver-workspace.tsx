@@ -32,14 +32,25 @@ type RouteStop = Pick<Stop, "sheet_id" | "row_key" | "route" | "customer" | "inv
   customer_id: string | null; fields: Customer["fields"] | null;
 };
 
-const driverDate = new Intl.DateTimeFormat("es-US", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 function shiftDay(day: string, offset: number) {
   const date = new Date(day + "T00:00:00Z");
   date.setUTCDate(date.getUTCDate() + offset);
   return date.toISOString().slice(0, 10);
 }
 
+function monthStart(day: string, offset = 0) {
+  const date = new Date(day.slice(0, 7) + "-01T00:00:00Z");
+  date.setUTCMonth(date.getUTCMonth() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+function weekStart(day: string) {
+  const date = new Date(day + "T00:00:00Z");
+  return shiftDay(day, -((date.getUTCDay() + 6) % 7));
+}
+
 export function DriverWorkspace({ companyId, account }: { companyId: string; account: string | null }) {
+  const t = usePortalText();
   const [day, setDay] = useState(today);
   const [link, setLink] = useState<string | null>();
   const [result, setResult] = useState<{ day: string; stops: RouteStop[]; error?: string }>();
@@ -48,14 +59,22 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
   const [eventStop, setEventStop] = useState<RouteStop>();
   const [activity, setActivity] = useState<{ day: string; rows: Activity[]; error?: string }>();
   const [sellerStop, setSellerStop] = useState<RouteStop>();
-  const [routeDates, setRouteDates] = useState<string[]>([]);
+  const [routeDates, setRouteDates] = useState<{ first: string; days: string[]; error?: string }>();
   const [revision, setRevision] = useState(0);
   const currentDay = today();
-  const monday = shiftDay(day, -((new Date(day + "T00:00:00Z").getUTCDay() + 6) % 7));
-  const days = Array.from({ length: 7 }, (_, index) => shiftDay(monday, index)).filter((value) => value <= currentDay);
+  const future = day > currentDay;
+  const first = weekStart(monthStart(day));
+  const last = shiftDay(weekStart(shiftDay(monthStart(day, 1), -1)), 6);
+  const days = Array.from({ length: (Date.parse(last) - Date.parse(first)) / 86400000 + 1 },
+    (_, index) => shiftDay(first, index));
+  const locale = t("es", "en");
+  const monthLabel = new Intl.DateTimeFormat(locale, { month: "long", year: "numeric", timeZone: "UTC" });
+  const dayLabel = new Intl.DateTimeFormat(locale, { dateStyle: "full", timeZone: "UTC" });
+  const weekdayLabel = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" });
   const current = result?.day === day ? result : undefined;
-  const previousRoute = routeDates.find((date) => date < day);
-  const recorded = useDeliveries(companyId, day, null, revision);
+  const visibleDates = routeDates?.first === first ? routeDates : undefined;
+  const previousRoute = visibleDates?.days.find((date) => date < day);
+  const recorded = useDeliveries(companyId, day, null, revision, false, !future);
   const deliveries = new Map(recorded?.rows.map((row) => [JSON.stringify([row.sheet_id,row.row_key]),row]));
   const routes = new Map<string, RouteStop[]>();
   const latestActivity = new Map<string, Activity>();
@@ -73,13 +92,14 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
     routes.set(stop.sheet_id, rows);
   }
   useEffect(() => {
+    if (future) return;
     const controller = new AbortController();
     void supabase!.rpc("eva_driver_activity", { c: companyId, d: day })
       .abortSignal(controller.signal).then(({ data, error }) => {
         if (!controller.signal.aborted) setActivity({ day, rows: data ?? [], error: error?.message });
       });
     return () => controller.abort();
-  }, [companyId, day, revision]);
+  }, [companyId, day, revision, future]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -101,45 +121,49 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
 
   useEffect(() => {
     const controller = new AbortController();
-    const last = today();
-    const first = shiftDay(last, -366);
     void supabase!.rpc("driver_route_dates", { target_company: companyId, first_day: first, last_day: last })
       .abortSignal(controller.signal).then(({data,error}) => {
-        if (!controller.signal.aborted && !error) setRouteDates((data ?? []).map(({route_day}: {route_day: string}) => route_day));
+        if (!controller.signal.aborted) setRouteDates({ first, days: (data ?? []).map(({route_day}: {route_day: string}) => route_day), error: error?.message });
       });
     return () => controller.abort();
-  }, [companyId, revision]);
+  }, [companyId, first, last, revision]);
 
   function changeDay(value: string) {
-    if (!value || value > currentDay) return;
-    setEditing(undefined); setEventStop(undefined); setSellerStop(undefined); setDay(value);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.slice(0, 4) < "0002") return;
+    setEditing(undefined); setEventStop(undefined); setSellerStop(undefined); setCustomer(undefined); setDay(value);
   }
 
   return <section className={routeStyles.workspace}>
     <div className={routeStyles.heading}>
-      <h2><Icon name="truck" /> Mi ruta</h2>{link && <span>{link}</span>}
+      <h2><Icon name="truck" /> {t("Mi ruta", "My route")}</h2>{link && <span>{link}</span>}
     </div>
     <div className={routeStyles.controls}>
-      <button type="button" className="secondary" aria-label="Semana anterior" title="Semana anterior" onClick={() => changeDay(shiftDay(monday,-7))}><Icon name="left" /></button>
-      <input type="date" aria-label="Fecha de ruta" value={day} max={currentDay} onChange={(event) => changeDay(event.target.value)} />
-      <button type="button" className="secondary" aria-label="Semana siguiente" title="Semana siguiente"
-        disabled={shiftDay(monday,7)>currentDay} onClick={() => changeDay(shiftDay(monday,7))}><Icon name="right" /></button>
-      <button type="button" className="secondary" onClick={() => changeDay(currentDay)}>Hoy</button>
-      <button type="button" className="secondary" aria-label="Actualizar rutas" title="Actualizar rutas"
+      <input type="date" aria-label={t("Fecha de ruta", "Route date")} lang={locale} value={day} onChange={(event) => changeDay(event.target.value)} />
+      {[[-1, t("Ayer", "Yesterday")], [0, t("Hoy", "Today")], [1, t("Mañana", "Tomorrow")]].map(([offset, label]) =>
+        <InternalTab key={offset} active={day === shiftDay(currentDay, Number(offset))}
+          onClick={() => changeDay(shiftDay(currentDay, Number(offset)))}>{label}</InternalTab>)}
+      <button type="button" className="secondary" aria-label={t("Actualizar rutas", "Refresh routes")}
         onClick={() => setRevision((value) => value + 1)}><Icon name="refresh" /></button>
     </div>
-    <nav className={routeStyles.week} aria-label="DÃ­as de la semana">
+    <div className={routeStyles.controls}>
+      <button className="secondary" type="button" onClick={() => changeDay(monthStart(day, -1))}>{t("Mes anterior", "Previous month")}</button>
+      <button className="secondary" type="button" onClick={() => changeDay(shiftDay(day, -7))}>{t("Semana anterior", "Previous week")}</button>
+      <strong>{monthLabel.format(new Date(day + "T00:00:00Z"))}</strong>
+      <button className="secondary" type="button" onClick={() => changeDay(shiftDay(day, 7))}>{t("Semana siguiente", "Next week")}</button>
+      <button className="secondary" type="button" onClick={() => changeDay(monthStart(day, 1))}>{t("Mes siguiente", "Next month")}</button>
+    </div>
+    <nav className={routeStyles.week} aria-label={t("Calendario de rutas", "Route calendar")}>
+      {days.slice(0, 7).map((value) => <small key={value}>{weekdayLabel.format(new Date(value + "T00:00:00Z"))}</small>)}
       {days.map((value) => {
         const date = new Date(value + "T00:00:00Z");
-        const hasRoute = routeDates.includes(value);
-        return <button type="button" className="secondary" key={value} aria-pressed={day === value}
-          data-route={hasRoute} aria-label={driverDate.format(date) + (hasRoute ? ", con ruta" : "")}
-          onClick={() => changeDay(value)}>
-          <small>{new Intl.DateTimeFormat("es-US", { weekday: "short", timeZone: "UTC" }).format(date)}</small>
-          <strong>{date.getUTCDate()}</strong>
-        </button>;
+        const hasRoute = visibleDates?.days.includes(value) ?? false;
+        return <InternalTab key={value} active={day === value} data-outside={!value.startsWith(day.slice(0, 7))}
+          data-route={hasRoute} aria-label={dayLabel.format(date) + (hasRoute ? t(", con ruta", ", route assigned") : "")}
+          onClick={() => changeDay(value)}><strong>{date.getUTCDate()}</strong></InternalTab>;
       })}
     </nav>
+    {visibleDates?.error && <p role="status">{t("No se pudieron marcar los días con rutas.", "Route dates could not be marked.")}</p>}
+    {future && <p role="status">{t("Ruta futura. Podrás registrar actividad desde la fecha de la ruta.", "Future route. Activity opens on the route date.")}</p>}
     {!current ? <p role="status">Cargando rutaâ€¦</p> : current.error ? <p role="alert">{current.error}</p>
       : !routes.size && <div className={routeStyles.empty}>
         <Icon name="route" /> <span>{link === null ? "Conductor sin vincular en Equipo." : "Sin rutas para este dÃ­a."}</span>
@@ -190,25 +214,25 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
                 </div>
               </div>
               <div className={routeStyles.actions}>
-                <button type="button" className="secondary" aria-label={`Registrar actividad de ${name}`} title="Registrar actividad"
-                  onClick={() => setEventStop(stop)}><Icon name="calendar" /></button>
+                {!future && <button type="button" className="secondary" aria-label={`Registrar actividad de ${name}`} title="Registrar actividad"
+                  onClick={() => setEventStop(stop)}><Icon name="calendar" /></button>}
                 <button type="button" className="secondary" disabled={!entry} aria-label={`Ver ficha de ${name}`} title="Ver ficha"
                   onClick={() => entry && setCustomer({ details: entry, stop: { day, sheet, row: stop.row_key } })}><Icon name="view" /></button>
                 <button type="button" className="secondary" disabled={!entry} aria-label={`Llamar al vendedor de ${name}`} title="Llamar al vendedor"
                   onClick={() => setSellerStop(stop)}><Icon name="people" /></button>
-                <button type="button" className="secondary" data-register aria-label={delivery?.outcome ? `Editar entrega de ${name}` : `Registrar entrega de ${name}`}
+                {!future && <button type="button" className="secondary" data-register aria-label={delivery?.outcome ? `Editar entrega de ${name}` : `Registrar entrega de ${name}`}
                   title={missed ? "Falta registrar" : delivery?.outcome ? "Editar entrega" : "Registrar entrega"}
-                  onClick={() => setEditing(stop)}><Icon name={missed ? "alert" : delivery?.outcome ? "edit" : "delivery"} /></button>
+                  onClick={() => setEditing(stop)}><Icon name={missed ? "alert" : delivery?.outcome ? "edit" : "delivery"} /></button>}
               </div>
             </article>;
           })}
         </div>
       </section>;
     })}
-    {editing && <DeliveryEditor key={JSON.stringify([day,editing.sheet_id,editing.row_key])} companyId={companyId} day={day} stop={editing}
+    {!future && editing && <DeliveryEditor key={JSON.stringify([day,editing.sheet_id,editing.row_key])} companyId={companyId} day={day} stop={editing}
       onClose={() => setEditing(undefined)} onSave={() => { setEditing(undefined); setRevision((value) => value + 1); }} />}
     {sellerStop && <DriverSellerContact companyId={companyId} day={day} stop={sellerStop} onClose={() => setSellerStop(undefined)} />}
-    {eventStop && <DriverEventEditor companyId={companyId} day={day} stop={eventStop} onClose={() => setEventStop(undefined)}
+    {!future && eventStop && <DriverEventEditor companyId={companyId} day={day} stop={eventStop} onClose={() => setEventStop(undefined)}
       onSave={() => { setEventStop(undefined); setRevision((value) => value + 1); }} />}
     {customer && <CustomerDialog customer={customer.details} driverStop={customer.stop} companyId={companyId} account={account} readOnly internalOnly onClose={() => setCustomer(undefined)} />}
   </section>;
@@ -217,9 +241,10 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
 
 type Delivery = Stop & { receipt_name: string | null; delivery_day: string };
 
-function useDeliveries(companyId: string, day: string, sheet: string | null, revision = 0, logistics = false) {
+function useDeliveries(companyId: string, day: string, sheet: string | null, revision = 0, logistics = false, enabled = true) {
   const [result, setResult] = useState<{ day: string; sheet: string | null; rows: Delivery[]; error?: string }>();
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     const request = logistics ? supabase!.rpc("eva_logistics_stops", { c: companyId, d: day, s: sheet })
       : supabase!.rpc("eva_delivery_detail", { target_company: companyId, target_day: day, target_sheet: sheet });
@@ -228,8 +253,8 @@ function useDeliveries(companyId: string, day: string, sheet: string | null, rev
         if (!controller.signal.aborted) setResult({ day, sheet, rows: data ?? [], error: error?.message });
       });
     return () => controller.abort();
-  }, [companyId, day, sheet, revision, logistics]);
-  return result?.day === day && result.sheet === sheet ? result : undefined;
+  }, [companyId, day, sheet, revision, logistics, enabled]);
+  return enabled && result?.day === day && result.sheet === sheet ? result : undefined;
 }
 
 function DeliveryDialog({ title, onClose, busy = false, children }: {

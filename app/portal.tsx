@@ -19,6 +19,7 @@ import { DriverWorkspace, SellerDeliveries } from "./driver-workspace";
 import { LogisticsCenter } from "./logistics-center";
 import { useDriverLinkDirectory, type DriverResource } from "./driver-account-links";
 import { InternalTab } from "./internal-tab";
+import { MultiSelectOptions } from "./multi-select-options";
 import { confirmOperation, showOperationNotice } from "./operation-feedback";
 import { SyncPublicationIndicator } from "./sync-publication-indicator";
 import { ManualSyncSettings } from "./manual-sync-settings";
@@ -300,7 +301,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   const [chat, setChat] = useState(false);
   const [syncRevision, setSyncRevision] = useState(0);
   const [panel, setPanel] = useState<BusinessPanel>("dashboard");
-  const [invitationRevision, setInvitationRevision] = useState(0);
+  const [inviting, setInviting] = useState(false);
   const [settingsPane, setSettingsPane] = useState<"general" | "netsuite" | "locations" | "security" | "notifications" | "appearance" | "integrations" | "system">("general");
   const [editingMember, setEditingMember] = useState<string>();
   const [teamSearch, setTeamSearch] = useState("");
@@ -390,7 +391,6 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     try {
       const response = await action<{ email_submitted?: boolean } | null>(session.access_token, command, { ...values, target_company: id });
       form?.reset();
-      if (form && command === "invite_employee_with_assignment") setInvitationRevision((value) => value + 1);
       setStatus(command === "invite_employee_with_assignment"
         ? response?.email_submitted
           ? "Invitación registrada y correo enviado al servicio de entrega."
@@ -734,28 +734,41 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
         }} />}
     </Section>
     <div className="eva-workbench-stack">
-    <Section title="Invitar empleado">
-      <p className="muted">La persona invitada debe entrar con ese correo para aceptar.</p>
-
-      <form className={teamStyles.form} key={invitationRevision} onSubmit={(event) => formAction(event, "invite_employee_with_assignment", (input) => ({
-        ...assignmentValues(input), employee_email: input.get("email"),
-      }), "Invitación registrada. Disponible durante siete días.")}>
-        <label>Correo<input name="email" type="email" autoComplete="off" maxLength={254} required /></label>
-        <AssignmentFields roles={assignable} locations={locations} salesReps={salesReps} />
-        <button disabled={busy}><Icon name="plus" />Crear invitación</button>
-      </form>
-      {invitations.map((item) => <div className={teamStyles.invitation} key={item.email}>
-        <span>{item.email} · {[...new Set([displayRoleName(findRole(item.role_id)?.name), ...item.operational_roles.map((key) => operationalLabels[key]), ...item.additional_role_ids.map((roleId) => displayRoleName(findRole(roleId)?.name)).filter(Boolean)])].join(", ")} · {(item.driver_label || assignmentText(findRole(item.role_id)?.name, item))} · {new Date(item.expires_at) > new Date() ? "Pendiente" : "Vencida"}</span>
-        {assignable.some((role) => role.id === item.role_id) && <>
+    <Section title={t("Invitaciones pendientes", "Pending invitations")}>
+      <button type="button" aria-haspopup="dialog" disabled={busy} onClick={() => setInviting(true)}>
+        <Icon name="plus" />{t("Invitar empleado", "Invite employee")}
+      </button>
+      {inviting && <InvitationEditor companyId={id} token={session.access_token} roles={assignable}
+        locations={locations} salesReps={salesReps} invitations={invitations} members={members}
+        assignmentValues={assignmentValues} onClose={() => setInviting(false)} onSaved={(sent) => {
+          setInviting(false);
+          showOperationNotice(sent ? t("Invitación registrada y correo enviado.", "Invitation saved and email sent.")
+            : t("Invitación registrada. El correo se puede reenviar desde la lista.", "Invitation saved. You can resend the email from the list."));
+          void load().catch(() => setError(t("La invitación se guardó. No se pudo actualizar la lista.", "The invitation was saved. The list could not be refreshed.")));
+        }} />}
+      {invitations.length ? <div className="table-scroll"><table><thead><tr>
+        <th>{t("Correo", "Email")}</th><th>{t("Roles", "Roles")}</th><th>{t("Locaciones", "Locations")}</th>
+        <th>{t("Estado", "Status")}</th><th>{t("Acciones", "Actions")}</th>
+      </tr></thead><tbody>
+      {invitations.map((item) => <tr key={item.email}>
+        <th scope="row">{item.email}</th>
+        <td>{[...new Set([displayRoleName(findRole(item.role_id)?.name), ...item.operational_roles.map((key) => operationalLabels[key]),
+          ...item.additional_role_ids.map((roleId) => displayRoleName(findRole(roleId)?.name))].filter(Boolean))].join(", ")}</td>
+        <td>{[...new Set([item.customer_location, ...item.additional_locations].filter(Boolean))].join(", ") || "—"}</td>
+        <td>{new Date(item.expires_at) > new Date() ? t("Pendiente", "Pending") : t("Vencida", "Expired")}</td>
+        <td>{assignable.some((role) => role.id === item.role_id) && <div className="eva-button-group">
           <button className="secondary" disabled={busy} onClick={() => void change("invite_employee_with_assignment", {
-            employee_email: item.email, target_role: item.role_id, extra_roles: item.operational_roles, additional_role_ids: item.additional_role_ids, additional_locations: item.additional_locations,
-            target_location: item.customer_location || "", target_sales_rep: item.sales_rep || "",
+            employee_email: item.email, target_role: item.role_id, extra_roles: item.operational_roles, additional_role_ids: item.additional_role_ids,
+            additional_locations: item.additional_locations, target_location: item.customer_location || "", target_sales_rep: item.sales_rep || "",
             ...(item.driver_label ? { target_driver_label: item.driver_label } : {}),
-          }, "")}>Reenviar correo</button>
+          }, "")}>{t("Reenviar correo", "Resend email")}</button>
           <button className="link" disabled={busy}
-            onClick={() => void change("cancel_employee_invitation", { employee_email: item.email }, "Invitación cancelada.")}>Cancelar</button>
-        </>}
-      </div>)}
+            onClick={() => void change("cancel_employee_invitation", { employee_email: item.email }, t("Invitación cancelada.", "Invitation canceled."))}>
+            {t("Cancelar", "Cancel")}
+          </button>
+        </div>}</td>
+      </tr>)}
+      </tbody></table></div> : <p className="muted">{t("No hay invitaciones pendientes.", "No pending invitations.")}</p>}
     </Section>
     <Section title="Roles">
         <ul className={teamStyles.roleList}>{roles.map((role) => <li key={role.id}>{displayRoleName(role.name)}</li>)}</ul>
@@ -893,6 +906,7 @@ function EmployeeEditor({ companyId, member, roles, locations, salesReps, assign
         onClick={() => dialog.current?.close()}><Icon name="close" /></button>
     </header>
     <form onSubmit={(event) => void save(event)}>
+      <div className="eva-employee-fields">
       <fieldset><legend>{t("Información del empleado", "Employee information")}</legend>
         <p className="eva-employee-contact">{member.email}</p>
       </fieldset>
@@ -904,8 +918,68 @@ function EmployeeEditor({ companyId, member, roles, locations, salesReps, assign
         </select></label>
       </fieldset>
       {(error || directoryError) && <p role="alert">{error || directoryError}</p>}
+      </div>
       <footer><button type="button" className="secondary" disabled={saving} onClick={() => dialog.current?.close()}>{t("Cancelar", "Cancel")}</button>
         <button type="submit" disabled={saving || !directory}>{saving ? t("Guardando…", "Saving…") : t("Guardar", "Save")}</button>
+      </footer>
+    </form>
+  </dialog>;
+}
+
+function InvitationEditor({ companyId, token, roles, locations, salesReps, invitations, members, assignmentValues, onClose, onSaved }: {
+  companyId: string; token: string; roles: Role[]; locations: CustomerLocation[]; salesReps: SalesRep[];
+  invitations: Invitation[]; members: Member[]; assignmentValues: (input: FormData) => Record<string, unknown>;
+  onClose: () => void; onSaved: (sent: boolean) => void;
+}) {
+  const t = usePortalText();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const inFlight = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const { directory } = useDriverLinkDirectory(companyId, true);
+  useEffect(() => { if (!dialog.current?.open) dialog.current?.showModal(); }, []);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (inFlight.current) return;
+    const fields = new FormData(event.currentTarget);
+    const email = String(fields.get("email") ?? "").trim().toLowerCase();
+    if (invitations.some((item) => item.email.trim().toLowerCase() === email) || members.some((item) => item.email.trim().toLowerCase() === email)) {
+      setError(t("El correo ya pertenece a un empleado o a una invitación. Revisa la lista antes de continuar.",
+        "This email already belongs to an employee or invitation. Check the list before continuing."));
+      return;
+    }
+    inFlight.current = true;
+    setSaving(true);
+    setError("");
+    try {
+      const driver = fields.get("target_driver_label");
+      const values = assignmentValues(fields);
+      const driverLocation = String(fields.get("driver_location") ?? "");
+      const response = await action<{ email_submitted?: boolean } | null>(token, "invite_employee_with_assignment", {
+        ...values, target_company: companyId, employee_email: email,
+        ...(driverLocation ? { additional_locations: [...new Set([...fields.getAll("additional_locations").map(String), driverLocation])] } : {}),
+        ...(driver ? { target_driver_label: driver } : {}),
+      });
+      onSaved(Boolean(response?.email_submitted));
+    } catch (failure) { setError(message(failure)); }
+    finally { inFlight.current = false; setSaving(false); }
+  }
+
+  const title = t("Invitar empleado", "Invite employee");
+  return <dialog ref={dialog} className="eva-profile-dialog eva-employee-editor" aria-label={title}
+    onClose={onClose} onCancel={(event) => { if (saving) event.preventDefault(); }}>
+    <header><h2>{title}</h2><button className="secondary eva-dialog-close" type="button" disabled={saving}
+      aria-label={t("Cerrar", "Close")} onClick={() => dialog.current?.close()}><Icon name="close" /></button></header>
+    <form onSubmit={(event) => void save(event)}>
+      <div className="eva-employee-fields">
+        <label>{t("Correo electrónico", "Email address")}<input name="email" type="email" maxLength={254} required /></label>
+        <AssignmentFields roles={roles} locations={locations} salesReps={salesReps} driverChoices={directory?.drivers} />
+        {error && <p role="alert">{error}</p>}
+      </div>
+      <footer>
+        <button type="button" className="secondary" disabled={saving} onClick={() => dialog.current?.close()}>{t("Cancelar", "Cancel")}</button>
+        <button type="submit" disabled={saving}>{saving ? t("Enviando…", "Sending…") : t("Enviar invitación", "Send invitation")}</button>
       </footer>
     </form>
   </dialog>;
@@ -915,145 +989,108 @@ function AssignmentFields({ roles, locations, salesReps, member, driverChoices, 
   roles: Role[]; locations: CustomerLocation[]; salesReps: SalesRep[]; member?: Member;
   driverChoices?: DriverResource[]; currentDriver?: string | null;
 }) {
+  const t = usePortalText();
   const [roleId, setRoleId] = useState(member?.role_id || "");
   const kind = assignmentType(roles.find((role) => role.id === roleId)?.name);
-  const isSales = kind === "sales";
-  const value = isSales ? member?.sales_rep : member?.customer_location;
-  const options = isSales ? salesReps.map(({ sales_rep }) => sales_rep) : locations.map(({ location }) => location);
-  const label = isSales ? "Vendedor" : "Locación principal";
-
   const [extra, setExtra] = useState<OperationalRole[]>(member?.operational_roles ?? []);
   const [primaryLocation, setPrimaryLocation] = useState(member?.customer_location ?? "");
   const [selectedLocations, setSelectedLocations] = useState(member?.additional_locations ?? []);
   const [additional, setAdditional] = useState(member?.additional_role_ids ?? []);
   const [selectedDriver, setSelectedDriver] = useState<string>();
   const mainName = displayRoleName(roles.find((role) => role.id === roleId)?.name);
-  const hasKind = (assignment: string) => [roleId, ...additional].some((id) =>
-    assignmentType(roles.find((role) => role.id === id)?.name) === assignment);
   const hasDriver = hasKind("driver");
+  const mainLocation = kind === "location" || kind === "driver" || Boolean(member && hasDriver);
+  const invitedDriverLocation = !member && kind === "driver";
   const hasSeller = hasKind("sales");
   const driver = driverChoices?.find((item) => item.id === (selectedDriver ?? currentDriver));
+  const locationKey = (value: string) => value.trim().toLocaleLowerCase();
   const hasDriverLocation = !driver?.location || [primaryLocation, ...selectedLocations].some((loc) =>
-    loc.trim().toLocaleLowerCase() === driver.location?.trim().toLocaleLowerCase());
+    locationKey(loc) === locationKey(driver.location ?? ""));
+  const roleChoices = [
+    ...roles.filter((role) => role.id !== roleId && role.access_level === "employee" &&
+      !Object.values(operationalLabels).includes(displayRoleName(role.name))).map((role) => ({
+        name: "additional_role_ids", value: role.id, label: displayRoleName(role.name),
+        selected: additional.includes(role.id), onChange: (enabled: boolean) => setAdditional((previous) => toggle(previous, role.id, enabled)),
+      })),
+    ...(Object.keys(operationalLabels) as OperationalRole[]).filter((role) => operationalLabels[role] !== mainName)
+      .map((role) => ({
+        name: "operational_roles", value: role, label: operationalLabels[role], selected: extra.includes(role),
+        onChange: (enabled: boolean) => setExtra((previous) => toggle(previous, role, enabled)),
+      })),
+  ];
+
+  function hasKind(assignment: string) {
+    return [roleId, ...additional].some((id) => assignmentType(roles.find((role) => role.id === id)?.name) === assignment);
+  }
+  function toggle<T extends string,>(values: T[], value: T, enabled: boolean) {
+    return enabled ? [...new Set([...values,value])] : values.filter((item) => item !== value);
+  }
+  function selectPrimary(next: string) {
+    setPrimaryLocation(next);
+    setSelectedLocations((previous) => previous.filter((loc) => locationKey(loc) !== locationKey(next)));
+  }
 
   return <>
-    <fieldset><legend>Roles</legend><div className={teamStyles.roleFields}>
-      <label>Rol principal
-        <select name="role" value={roleId} required onChange={(event) => {
-          const next = event.target.value;
-          const nextName = displayRoleName(roles.find((role) => role.id === next)?.name);
-          setRoleId(next);
-          setAdditional((previous) => previous.filter((role) => role !== next));
-          setExtra((previous) => previous.filter((role) => operationalLabels[role] !== nextName));
-        }}>
-          <option value="" disabled>Selecciona un rol</option>
-          {roles.map((role) => <option key={role.id} value={role.id}>{displayRoleName(role.name)}</option>)}
-        </select>
-      </label>
-      <fieldset className={teamStyles.permissions}>
-        <legend>Roles adicionales</legend>
-        <div className={teamStyles.options}>
-          {roles.filter((role) => role.access_level === "employee" &&
-            !Object.values(operationalLabels).some((label) => label === displayRoleName(role.name))).map((role) => {
-            const isMain = roleId === role.id;
-            return <label key={role.id}>
-              <input type="checkbox" name="additional_role_ids" value={role.id} disabled={isMain}
-                checked={isMain || additional.includes(role.id)}
-                onChange={(event) => {
-                  const enabled = event.target.checked;
-                  setAdditional((previous) => enabled ? [...previous, role.id] : previous.filter((value) => value !== role.id));
-                }} />
-              {displayRoleName(role.name)}{isMain && <small>Principal</small>}
-            </label>;
-          })}
-          {(Object.keys(operationalLabels) as OperationalRole[]).map((role) => {
-            const isMain = operationalLabels[role] === mainName;
-            return <label key={role}>
-              <input type="checkbox" name="operational_roles" value={role} disabled={isMain}
-                checked={isMain || extra.includes(role)}
-                onChange={(event) => {
-                  const enabled = event.target.checked;
-                  setExtra((previous) => enabled ? [...previous, role] : previous.filter((value) => value !== role));
-                }} />
-              {operationalLabels[role]}{isMain && <small>Principal</small>}
-            </label>;
-          })}
-        </div>
-      </fieldset>
-    </div></fieldset>
-    {member ? <>
-      <fieldset><legend>Locaciones</legend>
-        {(kind === "location" || hasDriver) && <label>Locación principal
-          <select name="location" value={primaryLocation} onChange={(event) => {
-            setPrimaryLocation(event.target.value);
-            setSelectedLocations((previous) => previous.filter((item) => item !== event.target.value));
-          }}>
-            <option value="">Sin locación asignada</option>
-            {[...new Set([primaryLocation, ...locations.map(({ location }) => location)])].filter(Boolean).map((loc) => <option key={loc}>{loc}</option>)}
-          </select>
-        </label>}
-        <fieldset className={teamStyles.permissions}><legend>Locaciones adicionales</legend>
-          <div className={teamStyles.options}>
-            {[...new Set([...locations.map(({ location }) => location), ...selectedLocations])].sort().map((loc) =>
-              <label key={loc}><input type="checkbox" name="additional_locations" value={loc}
-                disabled={loc === primaryLocation && (kind === "location" || hasDriver)}
-                checked={selectedLocations.includes(loc) || (loc === primaryLocation && (kind === "location" || hasDriver))}
-                onChange={(event) => {
-                  const checked = event.target.checked;
-                  setSelectedLocations((previous) => checked ? [...previous, loc] : previous.filter((item) => item !== loc));
-                }} />{loc}</label>)}
-          </div>
-        </fieldset>
-      </fieldset>
-      {(hasDriver || hasSeller) && <fieldset><legend>Vinculaciones operativas</legend>
-        {hasSeller && <label>Vendedor<select name="sales_rep" defaultValue={member.sales_rep ?? ""}>
-          <option value="">Seleccionar</option>
-          {[...new Set([member.sales_rep, ...salesReps.map(({ sales_rep }) => sales_rep)])].filter(Boolean)
-            .map((rep) => <option key={rep}>{rep}</option>)}
-        </select></label>}
-        {hasDriver && <label>Conductor del catálogo<select name="driver_resource" value={selectedDriver ?? currentDriver ?? ""}
-          disabled={!driverChoices} onChange={(event) => setSelectedDriver(event.target.value)}>
-          <option value="">Sin vinculación</option>
-          {driverChoices?.filter((item) => item.active || item.id === currentDriver).map((item) => <option key={item.id} value={item.id}
-            disabled={item.ambiguous}>{item.name} · {item.location || "Sin locación"}{item.employee && item.employee !== member.user_id ? " · Vinculado a otra cuenta" : ""}</option>)}
-        </select></label>}
-        {hasDriver && driver?.location && !hasDriverLocation && <p role="status">Esta vinculación requiere {driver.location}.
-          {" "}<button type="button" className="secondary" onClick={() => {
-            setPrimaryLocation(driver.location!);
-            setSelectedLocations((previous) => previous.filter((loc) => loc !== driver.location));
-          }}>Usar como locación principal</button></p>}
-      </fieldset>}
-    </> : <>
-    {roleId && (kind === "sales" || kind === "location" || kind === "driver") && <label>{label}
-      <select key={kind} name={isSales ? "sales_rep" : "location"} defaultValue={value || ""} required={!member}
-        onChange={(event) => {
-          if (isSales) return;
-          const next = event.target.value;
-          setPrimaryLocation(next);
-          setSelectedLocations((previous) => previous.filter((location) => location !== next));
-        }}>
-        <option value="" disabled>{options.length ? "Seleccionar" : "Actualiza el catálogo de clientes para cargar opciones"}</option>
-        {value && !options.includes(value) && <option value={value}>{value}</option>}
-        {options.map((option) => <option key={option} value={option}>{option}</option>)}
+    <label>{t("Rol principal", "Primary role")}
+      <select name="role" value={roleId} required onChange={(event) => {
+        const next = event.target.value;
+        const nextName = displayRoleName(roles.find((role) => role.id === next)?.name);
+        setRoleId(next);
+        setAdditional((previous) => previous.filter((role) => role !== next));
+        setExtra((previous) => previous.filter((role) => operationalLabels[role] !== nextName));
+      }}>
+        <option value="" disabled>{t("Selecciona un rol", "Select a role")}</option>
+        {roles.map((role) => <option key={role.id} value={role.id}>{displayRoleName(role.name)}</option>)}
       </select>
-    </label>}
-    {roleId && !isSales && additional.some((id) => assignmentType(roles.find((role) => role.id === id)?.name) === "sales") &&
-      <label>Vendedor<select name="sales_rep" required>
-        <option value="">Seleccionar</option>{salesReps.map(({ sales_rep }) => <option key={sales_rep}>{sales_rep}</option>)}
-      </select></label>}
-    {roleId && <fieldset className={teamStyles.permissions}>
-      <legend>Locaciones adicionales</legend>
-      <div className={teamStyles.options}>
-        {[...new Set([...locations.map(({ location }) => location), ...selectedLocations])].sort().map((location) =>
-          <label key={location}><input type="checkbox" name="additional_locations" value={location}
-            disabled={!isSales && location === primaryLocation}
-            checked={!isSales && location === primaryLocation || selectedLocations.includes(location)}
-            onChange={(event) => {
-              const checked = event.target.checked;
-              setSelectedLocations((previous) => checked ? [...previous, location] : previous.filter((item) => item !== location));
-            }} />{location}</label>)}
-      </div>
-    </fieldset>}
+    </label>
+    {roleId && <>
+      <MultiSelectOptions title={t("Roles adicionales", "Additional roles")} choices={roleChoices}
+        primary={t("Rol principal", "Primary role") + " · " + mainName} />
+      {mainLocation && <label>{invitedDriverLocation ? t("Locación del conductor", "Driver location") : t("Locación principal", "Primary location")}
+        <select name={invitedDriverLocation ? "driver_location" : "location"} value={primaryLocation}
+          required={!member && (kind === "location" || kind === "driver")}
+          onChange={(event) => selectPrimary(event.target.value)}>
+          <option value="">{t("Sin locación asignada", "No assigned location")}</option>
+          {[...new Set([primaryLocation, ...locations.map(({ location }) => location)])].filter(Boolean)
+            .map((loc) => <option key={loc}>{loc}</option>)}
+        </select>
+      </label>}
+      <MultiSelectOptions title={t("Locaciones adicionales", "Additional locations")}
+        primary={mainLocation && primaryLocation ? (invitedDriverLocation ? t("Locación del conductor", "Driver location")
+          : t("Locación principal", "Primary location")) + " · " + primaryLocation : undefined}
+        choices={[...new Set([...locations.map(({ location }) => location), ...selectedLocations])].sort()
+          .filter((loc) => !mainLocation || locationKey(loc) !== locationKey(primaryLocation))
+          .map((loc) => ({
+            name: "additional_locations", value: loc, label: loc, selected: selectedLocations.includes(loc),
+            onChange: (enabled: boolean) => setSelectedLocations((previous) => toggle(previous, loc, enabled)),
+          }))} />
     </>}
+    {(hasDriver || hasSeller) && <fieldset><legend>{t("Vinculaciones operativas", "Operational links")}</legend>
+      {hasSeller && <label>{t("Vendedor", "Sales rep")}<select name="sales_rep" defaultValue={member?.sales_rep ?? ""} required={!member}>
+        <option value="">{t("Seleccionar", "Select")}</option>
+        {[...new Set([member?.sales_rep, ...salesReps.map(({ sales_rep }) => sales_rep)])].filter(Boolean)
+          .map((rep) => <option key={rep}>{rep}</option>)}
+      </select></label>}
+      {hasDriver && member && <label>{t("Conductor del catálogo", "Catalog driver")}
+        <select name="driver_resource" value={selectedDriver ?? currentDriver ?? ""}
+          disabled={!driverChoices} onChange={(event) => setSelectedDriver(event.target.value)}>
+          <option value="">{t("Sin vinculación", "No link")}</option>
+          {driverChoices?.filter((item) => item.active || item.id === currentDriver).map((item) => <option key={item.id} value={item.id}
+            disabled={item.ambiguous}>{item.name} · {item.location || t("Sin locación", "No location")}
+              {item.employee && item.employee !== member.user_id ? t(" · Vinculado a otra cuenta", " · Linked to another account") : ""}</option>)}
+        </select></label>}
+      {hasDriver && !member && <label>{t("Conductor del catálogo", "Catalog driver")}
+        <select name="target_driver_label" key={JSON.stringify([primaryLocation, selectedLocations])}>
+          <option value="">{t("Sin vinculación", "No link")}</option>
+          {driverChoices?.filter((item) => item.active && !item.ambiguous && !item.employee && item.location &&
+            [mainLocation ? primaryLocation : "", ...selectedLocations].some((loc) => locationKey(item.location ?? "") === locationKey(loc))).map((item) =>
+            <option key={item.id} value={item.label}>{item.name}</option>)}
+        </select></label>}
+      {hasDriver && driver?.location && !hasDriverLocation && <p role="status">
+        {t("Esta vinculación requiere", "This link requires")} {driver.location}.
+        {" "}<button type="button" className="secondary" onClick={() => selectPrimary(driver.location!)}>
+          {t("Usar como locación principal", "Use as primary location")}</button>
+      </p>}
+    </fieldset>}
   </>;
 }

@@ -31,7 +31,8 @@ test("logistics keeps legacy references, validates linkage and scopes route deta
       create table billing_route_folders(id uuid primary key,company_id uuid,route_date date,name text,sheets jsonb,updated_at timestamptz default now());
       grant select,insert,update,delete on driver_route_assignments to authenticated;
       create table driver_delivery_results(company_id uuid,delivery_day date,sheet_id text,row_key text,invoice text,customer text,
-        outcome text,payment text,amount numeric,notes text,receipt_name text,receipt_type text,receipt bytea,driver_id uuid,updated_at timestamptz default now());
+        outcome text,payment text,amount numeric,notes text,receipt_name text,receipt_type text,receipt bytea,driver_id uuid,
+        updated_at timestamptz default now(),returned boolean,complaint boolean);
       create table customers(company_id uuid,internal_id text,location_key text,fields jsonb);
       create table eva_sync.invoices(company_id uuid,internal_id text,payload jsonb);
       create table eva_sync.credit_memos(like eva_sync.invoices);
@@ -168,5 +169,47 @@ test("logistics keeps legacy references, validates linkage and scopes route deta
     await run("select eva_dispatch_set_unlocated_vehicle($1,$2,'sheet','Van libre')",[company,today]);
     assert.equal((await value("select eva_dispatch_candidates($1,$2)",[company,today])).routes[0].vehicle,"Van libre");
     await db.exec(linkVerify);
+
+    const driverHistory = await sql("supabase/migrations/20261204015000_driver_route_history_ui.sql");
+    const extract = (source, signature) => {
+      const start = source.indexOf(signature);
+      return source.slice(start, source.indexOf("$$;",start)+3);
+    };
+    await db.exec(extract(driverHistory,"create or replace function public.driver_delivery_stops")
+      .replace("private.driver_sheet_matches(a.company_id,a.route_label,sheet#>>'{header,driver}')",
+        "private.eva_driver_route_matches(a.company_id,f.route_day,sheet->>'id',a.route_label,sheet#>>'{header,driver}',a.user_id)"));
+    await db.exec(extract(driverHistory,"create or replace function private.assigned_driver_customers"));
+    await db.exec(extract(driverHistory,"create function public.driver_route_dates")
+      .replace("private.field_workspace(target_company)='driver'","private.eva_has_driver_role(target_company,a.user_id)")
+      .replace("private.driver_sheet_matches(f.company_id,a.route_label,f.sheet#>>'{header,driver}')",
+        "private.eva_driver_route_matches(f.company_id,f.route_day,f.sheet->>'id',a.route_label,f.sheet#>>'{header,driver}',a.user_id)"));
+    const workspace = await sql("supabase/migrations/20261204010000_seller_and_driver_workspaces.sql");
+    await db.exec(extract(workspace,"create function public.driver_route_day"));
+    await db.exec(`revoke all on function public.driver_route_day(uuid,date),public.driver_route_dates(uuid,date,date) from public;
+      grant execute on function public.driver_route_day(uuid,date),public.driver_route_dates(uuid,date,date) to authenticated`);
+    const calendar = await sql("supabase/migrations/20261215090000_eva_driver_calendar.sql");
+    const calendarVerify = (await sql("diagnostics/eva-driver-calendar-verify.sql")).replace(/^\\set.*\r?\n/,"");
+    const calendarRollback = (await sql("diagnostics/eva-driver-calendar-rollback.sql")).replace(/^\\set.*\r?\n/,"");
+    await db.exec(calendar);
+    await db.exec(calendarVerify);
+    const tomorrow = await value("select ($1::date+1)::text",[today]);
+    await run("insert into billing_route_folders values($1,$2,$3,'Tomorrow',$4)",[uuid(25),company,tomorrow,JSON.stringify([sheet])]);
+    await actor(employee);
+    assert.equal((await run("select * from driver_route_day($1,$2)",[company,day])).length,1);
+    assert.deepEqual(await run("select * from driver_route_day($1,$2)",[company,tomorrow]),[]);
+    await actor(admin);
+    await run("select eva_dispatch_assign($1,$2,'sheet',$3,$4)",[company,tomorrow,employee,uuid(26)]);
+    await actor(employee);
+    assert.deepEqual(await run("select invoice,customer_id from driver_route_day($1,$2)",[company,tomorrow]),
+      [{ invoice:"INV10",customer_id:null }]);
+    assert.deepEqual(await run("select route_day::text from driver_route_dates($1,$2,$3)",[company,today,tomorrow]),
+      [{route_day:tomorrow},{route_day:today}]);
+    assert.deepEqual(await run("select * from driver_delivery_stops($1,$2)",[company,tomorrow]),[]);
+    await actor(other);
+    assert.deepEqual(await run("select * from driver_route_day($1,$2)",[company,tomorrow]),[]);
+    assert.deepEqual(await run("select * from driver_route_dates($1,$2,$3)",[company,today,tomorrow]),[]);
+    await db.exec(calendarRollback);
+    await actor(employee);
+    assert.deepEqual(await run("select * from driver_route_day($1,$2)",[company,tomorrow]),[]);
   } finally { await db.close(); }
 });
