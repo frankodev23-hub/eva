@@ -13,7 +13,34 @@ type Monitor={sources:{source:string;interval_minutes:number;published_at:string
 const names:Record<string,string>={history:'Importación histórica',openInvoices:'Facturas abiertas · 2883',openCreditMemos:'Créditos abiertos · 2884',customerBalances:'Saldos de clientes',customers:'Clientes',invoices:'Facturas',creditMemos:'Notas de crédito',payments:'Pagos',paymentApplications:'Aplicaciones de pagos',unappliedPayments:'Pagos no aplicados',salesDetails:'Ventas',salesOrders:'Órdenes de venta',fulfillments:'Despachos',items:'Productos',inventory:'Inventario'};
 const fmt=(v:string|number|null|undefined)=>{if(!v)return '—';const d=new Date(v);return Number.isNaN(d.getTime())?'—':new Intl.DateTimeFormat('es-US',{timeZone:'America/New_York',day:'2-digit',month:'short',year:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',hour12:true}).format(d).replace(/, (?=\d{1,2}:)/,' · ');};
 const logText=(line:string)=>line.replace(/^\d{4}-\d{2}-\d{2}T\S+Z/,v=>fmt(v));
-export default function Page(){const [checks,setChecks]=useState<Check[]>([]);const [checkError,setCheckError]=useState('');const [now,setNow]=useState(Date.now());const [refreshing,setRefreshing]=useState(false);useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(t);},[]);const [status,setStatus]=useState<Status|null>(null);const [error,setError]=useState('');const [busy,setBusy]=useState(false);const [monitor,setMonitor]=useState<Monitor|null>(null);const [monitorError,setMonitorError]=useState('');const [filter,setFilter]=useState('');const [kind,setKind]=useState('');
+export default function Page() {
+ const [access,setAccess]=useState<"checking"|"allowed"|"denied">("checking");
+ useEffect(() => {
+  if (!supabase) { setAccess("denied"); return; }
+  const client=supabase;
+  let attempt=0;
+  let active=true;
+  async function verify() {
+   const request=++attempt;
+   setAccess("checking");
+   const {data:companies,error}=await client.from("companies").select("id").eq("netsuite_account","5616726").ilike("name","cad import inc");
+   const allowed=!error&&companies?.length===1
+    ? await client.rpc("eva_admin_can_view_sync",{c:companies[0].id}) : null;
+   if (active&&request===attempt) setAccess(!allowed?.error&&allowed?.data===true?"allowed":"denied");
+  }
+  void verify();
+  const {data:{subscription}}=client.auth.onAuthStateChange((event)=>{
+   if (event==="SIGNED_OUT") { attempt++; setAccess("denied"); }
+   if (event==="SIGNED_IN") window.setTimeout(() => { if(active) void verify(); },0);
+  });
+  return () => { active=false; subscription.unsubscribe(); };
+ },[]);
+ return access==="allowed" ? <ConsoleContent/> : <main className="ev-console"><p role="status">
+  {access==="checking" ? "Verificando acceso administrativo?" : "La consola de NetSuite requiere acceso administrativo."}
+ </p></main>;
+}
+
+function ConsoleContent(){const [checks,setChecks]=useState<Check[]>([]);const [checkError,setCheckError]=useState('');const [now,setNow]=useState(Date.now());const [refreshing,setRefreshing]=useState(false);useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(t);},[]);const [status,setStatus]=useState<Status|null>(null);const [error,setError]=useState('');const [busy,setBusy]=useState(false);const [monitor,setMonitor]=useState<Monitor|null>(null);const [monitorError,setMonitorError]=useState('');const [filter,setFilter]=useState('');const [kind,setKind]=useState('');
  const monitorInFlight=useRef(false);
  async function refreshMonitor(){
   if(monitorInFlight.current || document.visibilityState==='hidden') return;
@@ -42,13 +69,13 @@ export default function Page(){const [checks,setChecks]=useState<Check[]>([]);co
   document.addEventListener('visibilitychange',poll);
   return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',poll);};
  },[]);
- async function refresh(){try{setStatus(await requestNetSuite<Status>({type:'eva-background-status'}));}catch(e){setError(e instanceof Error?e.message:'Error');setStatus(null);}}
- useEffect(()=>{void refresh();const timer=setInterval(()=>void refresh(),2000);return()=>clearInterval(timer);},[]);
+ async function refresh(){try{setStatus(await schedulerControl<Status>({type:'eva-background-status'}));}catch(e){setError(e instanceof Error?e.message:'Error');setStatus(null);}}
+ useEffect(()=>{void refresh();const timer=setInterval(()=>void refresh(),15000);return()=>clearInterval(timer);},[]);
  async function control(start:boolean){setBusy(true);setError('');try{if(start){if(!status?.sources?.includes("openInvoices"))throw Error("Actualiza y recarga la extensión financiera de Chrome antes de activar.");if(!supabase)throw Error('Supabase no configurado');const {data}=await supabase.auth.getSession();if(!data.session)throw Error('Inicia sesión en Business');const {data:companies,error}=await supabase.from('companies').select('id').eq('netsuite_account','5616726').ilike('name','cad import inc');if(error||companies?.length!==1)throw Error('Empresa CAD no disponible');await requestNetSuite({type:'eva-background-start',auth:{url:process.env.NEXT_PUBLIC_SUPABASE_URL,key:process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,token:data.session.access_token,refresh:data.session.refresh_token,expires:data.session.expires_at,company:companies[0].id}});}else await schedulerControl({type:'eva-background-pause'});await refresh();}catch(e){setError(e instanceof Error?e.message:'Error');}finally{setBusy(false);}}
  async function clearHistory(scope:string){setBusy(true);setError('');try{await schedulerControl({type:'eva-background-clear',scope});await refresh();}catch(e){setError(e instanceof Error?e.message:'Error');}finally{setBusy(false);}}
  const [tab,setTab]=useState('summary');
  const [openBusy,setOpenBusy]=useState(false);
- async function schedulerControl(payload:object){if(!supabase)throw Error('Supabase no configurado');const {data}=await supabase.auth.getSession();if(!data.session)throw Error('Inicia sesión en Business');const {data:companies,error}=await supabase.from('companies').select('id').eq('netsuite_account','5616726').ilike('name','cad import inc');if(error||companies?.length!==1)throw Error('Empresa CAD no disponible');return requestNetSuite({...payload,controlAuth:{token:data.session.access_token,company:companies[0].id,url:process.env.NEXT_PUBLIC_SUPABASE_URL,key:process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}});}
+ async function schedulerControl<T = unknown>(payload:object){if(!supabase)throw Error('Supabase no configurado');const {data}=await supabase.auth.getSession();if(!data.session)throw Error('Inicia sesión en Business');const {data:companies,error}=await supabase.from('companies').select('id').eq('netsuite_account','5616726').ilike('name','cad import inc');if(error||companies?.length!==1)throw Error('Empresa CAD no disponible');return requestNetSuite<T>({...payload,controlAuth:{token:data.session.access_token,company:companies[0].id,url:process.env.NEXT_PUBLIC_SUPABASE_URL,key:process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}});}
  const [localControls,setLocalControls]=useState(false);
  useEffect(()=>setLocalControls(window.location.origin==='http://localhost:3000'),[]);
  const schedulerReady=Boolean(status?.controlVersion===7&&monitor&&!monitorError);

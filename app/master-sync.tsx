@@ -74,7 +74,6 @@ export function MasterSync({ companyId, token, cad, admin, reload, manualVisible
   const running = useRef(false);
   const activeUpdate = useRef<AbortController | null>(null);
   const [cancelling, setCancelling] = useState(false);
-  const nextAuto = useRef(Date.now() + 300_000);
   const [syncing, setSyncing] = useState(false);
   const [allowed, setAllowed] = useState<Report[]>([]);
   const [selected, setSelected] = useState<Report[]>([]);
@@ -88,7 +87,7 @@ export function MasterSync({ companyId, token, cad, admin, reload, manualVisible
   useEffect(() => {
     if (!cad || (!admin && !allowed.length)) return;
     let active = true;
-    void supabase!.rpc("last_eva_netsuite_sync", { target_company: companyId }).then(({ data, error }) => {
+    void supabase!.rpc("eva_admin_last_manual_sync", { c: companyId }).then(({ data, error }) => {
       if (!active) return;
       if (typeof data === "string" && Number.isFinite(Date.parse(data))) {
         setLastSync((current) => !current || Date.parse(data) > Date.parse(current) ? data : current);
@@ -140,20 +139,10 @@ export function MasterSync({ companyId, token, cad, admin, reload, manualVisible
     reload();
   }
 
-  const autoSync = useEffectEvent(() => {
-    if (!running.current && Date.now() >= nextAuto.current) void synchronize(true);
-  });
-
-  useEffect(() => {
-    if (!cad || !admin) return;
-    const timer = window.setInterval(() => autoSync(), 15_000);
-    return () => window.clearInterval(timer);
-  }, [cad, admin, companyId]);
-
-  async function synchronize(automatic = false) {
-    const requested = automatic ? reports.map(({ id }) => id) : selected.filter((id) => admin || allowed.includes(id));
-    if (!cad || (automatic && !admin) || running.current || !requested.length) return;
-    const period = automatic ? undefined : { from: creditFrom, to: creditTo || creditSyncToday() };
+  async function synchronize() {
+    const requested = selected.filter((id) => admin || allowed.includes(id));
+    if (!cad || running.current || !requested.length) return;
+    const period = { from: creditFrom, to: creditTo || creditSyncToday() };
     if (period && (!period.from || period.from > period.to || period.to > creditSyncToday())) {
       setNotice(t("Indica un rango de fechas válido hasta hoy.", "Enter a valid date range ending no later than today."));
       return;
@@ -171,11 +160,9 @@ export function MasterSync({ companyId, token, cad, admin, reload, manualVisible
     try {
       const { available, verifiedSession } = await requestNetSuite<{ available: boolean; verifiedSession?: boolean }>({ type: "eva-has-netsuite-tab" }, signal);
       if (!verifiedSession) throw new Error(t("Actualiza la extensión EVA CAD a 1.9.29 para verificar la sesión de NetSuite.", "Update the EVA CAD extension to 1.9.29 to verify the NetSuite session."));
-      if (!available && automatic) return;
       if (!available) throw new Error(t("Abre NetSuite en otra pestaña e inicia sesión.", "Open NetSuite in another tab and sign in."));
-      const claim = await supabase!.rpc("claim_eva_netsuite_sync", { target_company: companyId, on_entry: !automatic });
+      const claim = await supabase!.rpc("claim_eva_netsuite_sync", { target_company: companyId, on_entry: true });
       if (claim.error) throw claim.error;
-      if (!claim.data && automatic) return;
       if (!claim.data) throw new Error(t("Ya hay una actualización en curso para esta empresa.", "An update is already running for this company."));
       lease = claim.data as string;
       const to = purchasesEndDate();
@@ -214,7 +201,7 @@ export function MasterSync({ companyId, token, cad, admin, reload, manualVisible
             if (saved?.error) throw saved.error;
             result = { report: id, count: Number(saved?.data ?? 0) };
           } else {
-            const { count, unverified, reconciliationError } = await syncTransactionArchive(companyId, id, undefined, !automatic && !period, period, signal);
+            const { count, unverified, reconciliationError } = await syncTransactionArchive(companyId, id, undefined, false, period, signal);
             const detail = reconciliationError || (unverified ? t(`Créditos anteriores sin verificar: ${unverified}`, `Older credits not verified: ${unverified}`) : undefined);
             result = { report: id, count, detail };
             if (id === "credit") {
@@ -249,7 +236,7 @@ export function MasterSync({ companyId, token, cad, admin, reload, manualVisible
           const release = await supabase!.rpc("release_eva_netsuite_sync", { target_company: companyId, lease, succeeded });
           if (release.error) throw release.error;
           if (succeeded) {
-            const { data, error } = await supabase!.rpc("last_eva_netsuite_sync", { target_company: companyId });
+            const { data, error } = await supabase!.rpc("eva_admin_last_manual_sync", { c: companyId });
             if (error) throw error;
             if (typeof data === "string" && Number.isFinite(Date.parse(data))) setLastSync(data);
           }
@@ -257,7 +244,6 @@ export function MasterSync({ companyId, token, cad, admin, reload, manualVisible
       } catch (error) {
         setNotice(errorDetail(error, fallback));
       } finally {
-        nextAuto.current = Date.now() + 300_000;
         running.current = false;
         activeUpdate.current = null;
         setCancelling(false);
