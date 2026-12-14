@@ -8,7 +8,6 @@ import { CustomerDialog, customerName, type Customer } from "./customer-catalog"
 import type { DriverFinanceStop } from "./customer-finances";
 import { Icon } from "./eva-icon";
 import { WorkbenchChart } from "./workbench-chart";
-import { useTeamDriverCatalog } from "./route-catalog";
 import routeStyles from "./driver-route.module.css";
 import styles from "./sales-visit-board.module.css";
 
@@ -20,10 +19,10 @@ type Stop = {
 const outcomes = { delivered: "Entregada", partial: "Entrega parcial", failed: "No entregada" };
 const activityLabels: Record<string, string> = {
   en_route: "En camino", rescheduled: "Reprogramada", promise: "Promesa de pago",
-  issue: "Incidencia", return: "Devolución", delivery: "Resultado registrado",
+  issue: "Incidencia", return: "DevoluciÃ³n", delivery: "Resultado registrado",
 };
 type Activity = { sheet_id: string; row_key: string; kind: string; recorded_at: string };
-const payments = { pending: "Pendiente", unpaid: "No pagó", cash: "Efectivo", check: "Cheque", transfer: "Transferencia", invoice: "Factura", other: "Otro" };
+const payments = { pending: "Pendiente", unpaid: "No pagÃ³", cash: "Efectivo", check: "Cheque", transfer: "Transferencia", invoice: "Factura", other: "Otro" };
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const today = () => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: "America/New_York" }).format(new Date());
 
@@ -127,7 +126,7 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
       <button type="button" className="secondary" aria-label="Actualizar rutas" title="Actualizar rutas"
         onClick={() => setRevision((value) => value + 1)}><Icon name="refresh" /></button>
     </div>
-    <nav className={routeStyles.week} aria-label="Días de la semana">
+    <nav className={routeStyles.week} aria-label="DÃ­as de la semana">
       {days.map((value) => {
         const date = new Date(value + "T00:00:00Z");
         const hasRoute = routeDates.includes(value);
@@ -139,9 +138,9 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
         </button>;
       })}
     </nav>
-    {!current ? <p role="status">Cargando ruta…</p> : current.error ? <p role="alert">{current.error}</p>
+    {!current ? <p role="status">Cargando rutaâ€¦</p> : current.error ? <p role="alert">{current.error}</p>
       : !routes.size && <div className={routeStyles.empty}>
-        <Icon name="route" /> <span>{link === null ? "Conductor sin vincular en Equipo." : "Sin rutas para este día."}</span>
+        <Icon name="route" /> <span>{link === null ? "Conductor sin vincular en Equipo." : "Sin rutas para este dÃ­a."}</span>
         {previousRoute && <button type="button" className="secondary" onClick={() => changeDay(previousRoute)}>Ver ruta anterior</button>}
       </div>}
     {current && !current.error && recorded && !recorded.error && routes.size > 0 && <section className="card">
@@ -178,11 +177,11 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
               outcomes[delivery?.outcome as keyof typeof outcomes] ?? (missed ? "Falta registrar esta parada" : "Pendiente");
             return <article className={routeStyles.stop} key={stop.row_key} data-state={state} data-next={index === nextStop}>
               <div className={routeStyles.stopInfo}>
-                {index === nextStop && <small className={routeStyles.nextLabel}>Próxima parada</small>}
+                {index === nextStop && <small className={routeStyles.nextLabel}>PrÃ³xima parada</small>}
                 <h4 title={name}><span className={routeStyles.marker} aria-hidden="true" />{index + 1}. {name}</h4>
-                <p>{stop.invoice} · {status}</p>
-                <p title={address}><Icon name="mapPin" />{address || "Dirección sin registrar"}</p>
-                {event && <small>{activityLabels[event.kind] ?? event.kind} · {new Date(event.recorded_at).toLocaleString("es-US")}</small>}
+                <p>{stop.invoice} Â· {status}</p>
+                <p title={address}><Icon name="mapPin" />{address || "DirecciÃ³n sin registrar"}</p>
+                {event && <small>{activityLabels[event.kind] ?? event.kind} Â· {new Date(event.recorded_at).toLocaleString("es-US")}</small>}
                 <div className={routeStyles.contactLinks}>
                   {address && <a href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer">Navegar</a>}
                   {phone && <a href={`tel:${phone}`}>Llamar al cliente</a>}
@@ -216,16 +215,18 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
 
 type Delivery = Stop & { receipt_name: string | null; delivery_day: string };
 
-function useDeliveries(companyId: string, day: string, sheet: string | null, revision = 0) {
+function useDeliveries(companyId: string, day: string, sheet: string | null, revision = 0, logistics = false) {
   const [result, setResult] = useState<{ day: string; sheet: string | null; rows: Delivery[]; error?: string }>();
   useEffect(() => {
     const controller = new AbortController();
-    void supabase!.rpc("eva_delivery_detail", { target_company: companyId, target_day: day, target_sheet: sheet })
+    const request = logistics ? supabase!.rpc("eva_logistics_stops", { c: companyId, d: day, s: sheet })
+      : supabase!.rpc("eva_delivery_detail", { target_company: companyId, target_day: day, target_sheet: sheet });
+    void request
       .abortSignal(controller.signal).then(({ data, error }) => {
         if (!controller.signal.aborted) setResult({ day, sheet, rows: data ?? [], error: error?.message });
       });
     return () => controller.abort();
-  }, [companyId, day, sheet, revision]);
+  }, [companyId, day, sheet, revision, logistics]);
   return result?.day === day && result.sheet === sheet ? result : undefined;
 }
 
@@ -259,9 +260,9 @@ function DriverSellerContact({ companyId, day, stop, onClose }: {
     return () => controller.abort();
   }, [companyId, day, stop]);
   return <DeliveryDialog title={result?.seller || "Vendedor"} onClose={onClose}>
-    {!result ? <p role="status">Buscando contacto…</p> : result.error ? <p role="alert">{result.error}</p> :
+    {!result ? <p role="status">Buscando contactoâ€¦</p> : result.error ? <p role="alert">{result.error}</p> :
       result.phone ? <a className={routeStyles.call} href={`tel:${result.phone}`}><Icon name="phone" /> Llamar al vendedor</a> :
-      <p>Sin teléfono disponible para este vendedor.</p>}
+      <p>Sin telÃ©fono disponible para este vendedor.</p>}
   </DeliveryDialog>;
 }
 
@@ -292,7 +293,7 @@ function DriverEventEditor({ companyId, day, stop, onClose, onSave }: {
       setPending(false);
     }
   }
-  return <DeliveryDialog title={`Actividad · ${stop.invoice || stop.customer}`} onClose={onClose} busy={pending}>
+  return <DeliveryDialog title={`Actividad Â· ${stop.invoice || stop.customer}`} onClose={onClose} busy={pending}>
     <form className={routeStyles.eventForm} onSubmit={save}>
       <label>Actividad<select required value={action} onChange={(event) => setAction(event.target.value)}>
         <option value="">Seleccionar</option>
@@ -305,7 +306,7 @@ function DriverEventEditor({ companyId, day, stop, onClose, onSave }: {
       <label>Notas<textarea value={notes} maxLength={2000} required={action === "issue" || action === "return"}
         onChange={(event) => setNotes(event.target.value)} /></label>
       {error && <p role="alert">{error}</p>}
-      <button type="submit" disabled={pending || !action}>{pending ? "Guardando…" : "Registrar actividad"}</button>
+      <button type="submit" disabled={pending || !action}>{pending ? "Guardandoâ€¦" : "Registrar actividad"}</button>
     </form>
   </DeliveryDialog>;
 }
@@ -316,8 +317,11 @@ type DispatchData = {
   drivers: { user_id: string; label: string }[];
 };
 
-export function DispatchRoutes({ companyId }: { companyId: string }) {
-  const [day, setDay] = useState(today);
+export function DispatchRoutes({ companyId, selectedDay, onAssigned }: {
+  companyId: string; selectedDay?: string; onAssigned?: () => void;
+}) {
+  const [localDay, setDay] = useState(today);
+  const day = selectedDay ?? localDay;
   const [result, setResult] = useState<{ day: string; data: DispatchData | null; error?: string }>();
   const [revision, setRevision] = useState(0);
   const [status, setStatus] = useState("");
@@ -341,8 +345,9 @@ export function DispatchRoutes({ companyId }: { companyId: string }) {
     try {
       const { error } = await submitEvent(supabase!, "eva_dispatch_assign", { c: companyId, d: day, s: sheet, driver });
       if (error) throw new Error(error.message);
-      setStatus("Asignación registrada.");
+      setStatus("AsignaciÃ³n registrada.");
       setRevision((value) => value + 1);
+      onAssigned?.();
     } catch (error) {
       setFailure(message(error));
     } finally {
@@ -352,18 +357,18 @@ export function DispatchRoutes({ companyId }: { companyId: string }) {
   const current = result?.day === day ? result : undefined;
   return <section className="card" aria-label="Despachos">
     <h2><Icon name="truck" /> Despachos</h2>
-    <label>Fecha de ruta <input type="date" value={day} disabled={busy} onChange={(event) => {
+    {!selectedDay && <label>Fecha de ruta <input type="date" value={day} disabled={busy} onChange={(event) => {
       if (event.target.value) setDay(event.target.value);
       setStatus(""); setFailure("");
-    }} /></label>
+    }} /></label>}
     <button type="button" className="secondary" disabled={busy} onClick={() => setRevision((value) => value + 1)}>Actualizar progreso</button>
-    {!current ? <p role="status">Cargando rutas…</p> : current.error ? <p role="alert">{current.error}</p> :
+    {!current ? <p role="status">Cargando rutasâ€¦</p> : current.error ? <p role="alert">{current.error}</p> :
       !current.data ? <p role="status">Sin permiso para publicar rutas.</p> :
         !current.data.routes.length && <p role="status">No hay hojas de ruta autorizadas para esta fecha.</p>}
     {current?.data?.routes.map((route) => <form key={`${day}:${route.id}:${route.driver_id}`}
       className={routeStyles.dispatchRow} onSubmit={(event) => void assign(event, route.id)}>
-      <strong>{route.label || route.id} · {route.stops} documentos</strong>
-      <span>{route.recorded}/{route.stops} registradas · {route.delivered} entregadas · {route.partial} parciales · {route.failed} no entregadas</span>
+      <strong>{route.label || route.id} Â· {route.stops} documentos</strong>
+      <span>{route.recorded}/{route.stops} registradas Â· {route.delivered} entregadas Â· {route.partial} parciales Â· {route.failed} no entregadas</span>
       <select name="driver" aria-label="Conductor" required defaultValue={route.driver_id ?? ""} disabled={busy}>
         <option value="">Seleccionar conductor</option>
         {current.data?.drivers.map((driver) => <option key={driver.user_id} value={driver.user_id}>{driver.label}</option>)}
@@ -380,7 +385,7 @@ export function DispatchRoutes({ companyId }: { companyId: string }) {
 async function deliveryEvidence(file: File): Promise<{ blob: Blob; name: string }> {
   const limit = 1_048_576;
   if (["application/pdf", "image/jpeg", "image/png"].includes(file.type) && file.size <= limit) return { blob: file, name: file.name };
-  if (!file.type.startsWith("image/") || file.size > 25 * limit) throw new Error("Adjunta un PDF de hasta 1 MB o una fotografía de hasta 25 MB.");
+  if (!file.type.startsWith("image/") || file.size > 25 * limit) throw new Error("Adjunta un PDF de hasta 1 MB o una fotografÃ­a de hasta 25 MB.");
   const image = await createImageBitmap(file);
   try {
     const canvas = document.createElement("canvas");
@@ -388,13 +393,13 @@ async function deliveryEvidence(file: File): Promise<{ blob: Blob; name: string 
     canvas.width = Math.max(1, Math.round(image.width * ratio));
     canvas.height = Math.max(1, Math.round(image.height * ratio));
     const context = canvas.getContext("2d", { alpha: false });
-    if (!context) throw new Error("No se pudo preparar la fotografía.");
+    if (!context) throw new Error("No se pudo preparar la fotografÃ­a.");
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
     for (const quality of [.8, .65, .5, .35]) {
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
       if (blob && blob.size <= limit) return { blob, name: "foto-entrega.jpg" };
     }
-    throw new Error("No se pudo reducir la fotografía a 1 MB.");
+    throw new Error("No se pudo reducir la fotografÃ­a a 1 MB.");
   } finally { image.close(); }
 }
 
@@ -435,9 +440,9 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
     } catch (reason) { setError(message(reason)); }
     finally { setBusy(false); }
   }
-  return <DeliveryDialog title={`${stop.invoice} · ${stop.customer}`} onClose={notice ? onSave : onClose} busy={busy}>
+  return <DeliveryDialog title={`${stop.invoice} Â· ${stop.customer}`} onClose={notice ? onSave : onClose} busy={busy}>
     {notice ? <><p role="status">{notice}</p><button type="button" onClick={onSave}>Listo</button></> : <>
-      {!result ? <p role="status">Cargando entrega…</p> : result.error ? <p role="alert">{result.error}</p> :
+      {!result ? <p role="status">Cargando entregaâ€¦</p> : result.error ? <p role="alert">{result.error}</p> :
         <form className={styles.board} onSubmit={save}>
           <label>Estado<select required name="outcome" defaultValue={existing?.outcome ?? ""}>
             <option value="">Seleccionar estado</option>
@@ -460,14 +465,16 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
   </DeliveryDialog>;
 }
 
-function DeliveryTable({ companyId, day, sheet = null }: { companyId: string; day: string; sheet?: string | null }) {
-  const result = useDeliveries(companyId, day, sheet);
+export function DeliveryTable({ companyId, day, sheet = null, logistics = false }: { companyId: string; day: string; sheet?: string | null; logistics?: boolean }) {
+  const result = useDeliveries(companyId, day, sheet, 0, logistics);
   const [error, setError] = useState("");
   async function download(row: Delivery) {
     setError("");
-    const { data, error } = await supabase!.rpc("eva_delivery_receipt", {
+    const request = logistics ? supabase!.rpc("eva_logistics_receipt", { c: companyId, d: day, s: row.sheet_id, row_id: row.row_key })
+      : supabase!.rpc("eva_delivery_receipt", {
       target_company: companyId,target_day: day,target_sheet: row.sheet_id,target_row: row.row_key,
-    }).maybeSingle<{ content: string; mime: string; name: string }>();
+    });
+    const { data, error } = await request.maybeSingle<{ content: string; mime: string; name: string }>();
     if (error || !data) { setError(error?.message || "Comprobante no disponible."); return; }
     const bytes = Uint8Array.from(atob(data.content), (char) => char.charCodeAt(0));
     const url = URL.createObjectURL(new Blob([bytes], { type: data.mime }));
@@ -475,7 +482,7 @@ function DeliveryTable({ companyId, day, sheet = null }: { companyId: string; da
     link.href=url; link.download=data.name; link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  if (!result) return <p role="status">Cargando entregas…</p>;
+  if (!result) return <p role="status">Cargando entregasâ€¦</p>;
   if (result.error) return <p role="alert">{result.error}</p>;
   if (!result.rows.length) return <p>Sin entregas asignadas para esta fecha.</p>;
   return <>
@@ -485,9 +492,9 @@ function DeliveryTable({ companyId, day, sheet = null }: { companyId: string; da
       <tbody>{result.rows.map((row) => <tr key={JSON.stringify([row.sheet_id,row.row_key])}>
         <td data-label="Factura">{row.invoice}</td><td data-label="Cliente">{row.customer}</td><td data-label="Ruta">{row.route}</td>
         <td data-label="Entrega">{outcomes[row.outcome as keyof typeof outcomes] ?? "Sin registrar"}</td>
-        <td data-label="Pago">{payments[row.payment as keyof typeof payments] ?? "—"}{row.amount != null && ` · ${money.format(Number(row.amount))}`}</td>
-        <td data-label="Comentario">{row.notes || "—"}</td>
-        <td data-label="Comprobante">{row.receipt_name ? <button type="button" className="secondary" onClick={() => void download(row)}>{row.receipt_name}</button> : "—"}</td>
+        <td data-label="Pago">{payments[row.payment as keyof typeof payments] ?? "â€”"}{row.amount != null && ` Â· ${money.format(Number(row.amount))}`}</td>
+        <td data-label="Comentario">{row.notes || "â€”"}</td>
+        <td data-label="Comprobante">{row.receipt_name ? <button type="button" className="secondary" onClick={() => void download(row)}>{row.receipt_name}</button> : "â€”"}</td>
       </tr>)}</tbody>
     </table></div>
   </>;
@@ -502,65 +509,6 @@ export function SellerDeliveries({ companyId }: { companyId: string }) {
       <button type="button" className="secondary" aria-pressed={yesterday} onClick={() => setYesterday(true)}>Ayer</button>
     </div>
     <DeliveryTable companyId={companyId} day={shiftDay(today(),yesterday ? -1 : 0)} />
-  </section>;
-}
-
-export function DriverAssignments({ companyId, drivers, onChange, onViewRoutes }: { companyId: string; drivers: { user_id: string; email: string; active: boolean }[]; onChange?: () => Promise<void>; onViewRoutes?: (label: string) => void }) {
-  const t = usePortalText();
-  const { drivers: catalog, error: catalogError } = useTeamDriverCatalog(companyId);
-  const [assignments, setAssignments] = useState<Record<string, string>>({});
-  const [driver, setDriver] = useState("");
-  const [label, setLabel] = useState("");
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState(false);
-  const labels = catalog.map(({label}) => label);
-  useEffect(() => {
-    let active = true;
-    void supabase!.from("driver_route_assignments").select("user_id,route_label").eq("company_id", companyId).then(({ data, error }) => {
-      if (!active) return;
-      if (error) setError(error.message);
-      else setAssignments(Object.fromEntries(data.map((row) => [row.user_id, row.route_label])));
-    });
-    return () => { active = false; };
-  }, [companyId]);
-
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setNotice(""); setError("");
-    try {
-      const result = await supabase!.rpc("set_team_driver_assignment", {
-        target_company: companyId, target_user: driver, target_driver_label: label,
-      });
-      if (result.error) throw new Error(result.error.message);
-      await onChange?.();
-      setAssignments((current) => ({ ...current, [driver]: label }));
-      setNotice("Asignación guardada.");
-    } catch (reason) { setError(message(reason)); }
-    finally { setBusy(false); }
-  }
-
-  return <section className={styles.day}>
-    <h3><Icon name="truck" /> {t("Conductores", "Drivers")}</h3>
-    <div className="table-scroll"><table className="eva-mobile-records">
-      <thead><tr><th scope="col">Empleado</th><th scope="col">Nombre en Facturación</th><th scope="col">Estado</th>{onViewRoutes && <th scope="col">Rutas</th>}</tr></thead>
-      <tbody>{drivers.map((item) => <tr key={item.user_id}>
-        <td data-label="Empleado">{item.email}</td><td data-label="Facturación">{assignments[item.user_id] || "Sin vínculo"}</td>
-        <td data-label="Estado">{item.active ? "Activo" : "Inactivo"}</td>
-        {onViewRoutes && <td data-label="Rutas">{assignments[item.user_id] ?
-          <a href="#historial-rutas-conductor" onClick={() => onViewRoutes(assignments[item.user_id])}><Icon name="route" /> Ver rutas</a> : "—"}</td>}
-      </tr>)}{!drivers.length && <tr><td colSpan={onViewRoutes ? 4 : 3}>Sin empleados con rol de conductor.</td></tr>}</tbody>
-    </table></div>
-    <form className={styles.toolbar} onSubmit={save}>
-      <label>{t("Empleado", "Employee")}<select value={driver} required onChange={(event) => {
-        setDriver(event.target.value); setLabel(assignments[event.target.value] ?? ""); setNotice("");
-      }}><option value="">{t("Seleccionar", "Select")}</option>{drivers.filter((item) => item.active).map((item) => <option key={item.user_id} value={item.user_id}>{item.email}</option>)}</select></label>
-      <label>{t("Chofer en hojas de ruta", "Route sheet driver")}<select value={label} onChange={(event) => setLabel(event.target.value)}>
-        <option value="">{t("Sin vínculo", "Not linked")}</option>{[...new Set([...labels, ...(label ? [label] : [])])].map((name) => <option key={name}>{name}</option>)}
-      </select></label>
-      <button disabled={busy || !driver}><Icon name="save" /> {t("Guardar", "Save")}</button>
-    </form>
-    {(error || catalogError) && <p role="alert">{error || catalogError}</p>}
-    {notice && <p role="status">{notice}</p>}
   </section>;
 }
 
@@ -598,21 +546,21 @@ export function DriverRouteHistory({ companyId, initialDriver = "" }: { companyI
       }} /></label>
       <label>Conductor<input type="search" value={driver} onChange={(event) => { setDriver(event.target.value); setPage(0); }} /></label>
     </div>
-    {!current ? <p role="status">Cargando hojas de Facturación…</p> : current.error ? <p role="alert">{current.error}</p> :
+    {!current ? <p role="status">Cargando hojas de FacturaciÃ³nâ€¦</p> : current.error ? <p role="alert">{current.error}</p> :
       <div className="table-scroll"><table>
-        <thead><tr><th>Fecha</th><th>Conductor</th><th>Ruta</th><th>Vehículo</th><th>Hoja</th><th>Facturas</th><th>Detalle</th></tr></thead>
+        <thead><tr><th>Fecha</th><th>Conductor</th><th>Ruta</th><th>VehÃ­culo</th><th>Hoja</th><th>Facturas</th><th>Detalle</th></tr></thead>
         <tbody>{current.rows.slice(0, historyPageSize).map((row) => <tr key={JSON.stringify([row.route_day,row.sheet_id])}>
-          <td>{row.route_day}</td><td>{row.driver}</td><td>{row.route || "—"}</td><td>{row.vehicle || "—"}</td>
+          <td>{row.route_day}</td><td>{row.driver}</td><td>{row.route || "â€”"}</td><td>{row.vehicle || "â€”"}</td>
           <td>{row.sheet_name}</td><td>{row.stops}</td><td><button type="button" className="secondary" onClick={() => setSelected(row)}>Ver detalle</button></td>
         </tr>)}{!current.rows.length && <tr><td colSpan={7}>Sin hojas asignadas para estos filtros.</td></tr>}</tbody>
       </table></div>}
     {(page > 0 || (current?.rows.length ?? 0) > historyPageSize) && <div className="row">
       <button type="button" className="secondary" disabled={!page} onClick={() => setPage(page - 1)}>Anterior</button>
-      <span>Página {page + 1}</span>
+      <span>PÃ¡gina {page + 1}</span>
       <button type="button" className="secondary" disabled={(current?.rows.length ?? 0) <= historyPageSize}
         onClick={() => setPage(page + 1)}>Siguiente</button>
     </div>}
-    {selected && <DeliveryDialog title={`${selected.route_day} · ${selected.driver} · ${selected.sheet_name}`} onClose={() => setSelected(undefined)}>
+    {selected && <DeliveryDialog title={`${selected.route_day} Â· ${selected.driver} Â· ${selected.sheet_name}`} onClose={() => setSelected(undefined)}>
       <DeliveryTable companyId={companyId} day={selected.route_day} sheet={selected.sheet_id} />
     </DeliveryDialog>}
   </section>;
@@ -639,13 +587,13 @@ export function DeliveryResults({ companyId }: { companyId: string }) {
         setStops(undefined); setError(""); setDay(event.target.value);
       }} /></label>
     </header>
-    {error ? <p role="alert">{error}</p> : !stops ? <p role="status">Cargando entregas…</p> :
+    {error ? <p role="alert">{error}</p> : !stops ? <p role="status">Cargando entregasâ€¦</p> :
       stops.length === 0 ? <p>Sin resultados para esta fecha.</p> :
       <div className={styles.days}>{stops.map((stop) => <article className={styles.day} key={JSON.stringify([stop.driver_id, stop.sheet_id, stop.row_key])}>
         <h3>{stop.customer}</h3>
-        <p>{[stop.invoice, stop.route, outcomes[stop.outcome as keyof typeof outcomes]].filter(Boolean).join(" · ")}</p>
-        <p>{payments[stop.payment as keyof typeof payments]}{stop.amount != null && ` · $${Number(stop.amount).toFixed(2)}`}</p>
-        {(stop.returned || stop.complaint) && <p className={styles.followup}>{[stop.returned && "Devolución", stop.complaint && "Queja"].filter(Boolean).join(" · ")}</p>}
+        <p>{[stop.invoice, stop.route, outcomes[stop.outcome as keyof typeof outcomes]].filter(Boolean).join(" Â· ")}</p>
+        <p>{payments[stop.payment as keyof typeof payments]}{stop.amount != null && ` Â· $${Number(stop.amount).toFixed(2)}`}</p>
+        {(stop.returned || stop.complaint) && <p className={styles.followup}>{[stop.returned && "DevoluciÃ³n", stop.complaint && "Queja"].filter(Boolean).join(" Â· ")}</p>}
         {stop.notes && <p>{stop.notes}</p>}
       </article>)}</div>}
   </section>;

@@ -4,7 +4,8 @@ import { usePortalText } from "./account-menu";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { message, supabase } from "./client";
 import type { Transaction } from "./transaction-csv";
-import { CatalogAddDialog, catalogTerritories, useRouteCatalog } from "./route-catalog";
+import { catalogTerritories, useRouteCatalog } from "./route-catalog";
+import { confirmOperation } from "./operation-feedback";
 import { defaultSheetTitle, displayRouteDate, exportDocumentNumber, missingRouteFields, nextRouteDate, sheetDateSerial, routeAssignments, trailingInvoiceWeek } from "./route-export";
 import { Icon } from "./eva-icon";
 import { compareRouteZones, routeZoneKey } from "./route-zone";
@@ -68,7 +69,7 @@ function exactRouteRow(doc: ExactDocument): RouteRow {
 export function NetSuiteLive({ companyId, user, token, territory, active }: { companyId: string; user: string; token: string; territory?: string | null; active: boolean }) {
   const t = usePortalText();
   const [matches, setMatches] = useState<RouteRow[]>([]);
-  const { entries, reload, error: catalogError } = useRouteCatalog(companyId);
+  const { entries, error: catalogError } = useRouteCatalog(companyId);
   const [period, setPeriod] = useState<Period>("today");
   const [documentType, setDocumentType] = useState("all");
   const [invoiceTerritory, setInvoiceTerritory] = useState(territory || "");
@@ -289,8 +290,9 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
       drafts: [...previous.drafts, newDraft(id, `Hoja ${previous.next}`, book.date)],
     }));
   }
-  function deleteDraft(id: string) {
-    if (day.drafts.find((item) => item.id === id)?.rows.length && !window.confirm("¿Eliminar esta hoja de ruta?")) return;
+  async function deleteDraft(id: string) {
+    if (day.drafts.find((item) => item.id === id)?.rows.length && !await confirmOperation("Eliminar hoja de ruta",
+      "Se quitará esta hoja con sus filas del borrador del día.", "Eliminar")) return;
     updateDay((previous) => {
       const drafts = previous.drafts.filter((item) => item.id !== id);
       if (!drafts.length) return { ...newDay(book.date), revision: previous.revision };
@@ -708,7 +710,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
           onChange={(event) => setHeader({ ...header, [field]: event.target.value })}>
           <option value="">{t("Seleccionar", "Select")}</option>
           {[...new Set([header[field], ...visibleLabels(field)])].filter(Boolean).map((name) =>
-            <option key={name} value={name}>{name}</option>)}
+            <option key={name} value={name}>{entries.find((entry) => entry.kind === field && entry.label === name)?.display_name ?? name}</option>)}
         </select>
       </label>)}
     </div>
@@ -865,7 +867,6 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
       onCancel={(event) => { if (exporting) event.preventDefault(); }}>
       <div className="dialog-title"><h2 id="route-preview-title">Vista previa de Google Sheets</h2>
         <div className="row">
-          {!exporting && <CatalogAddDialog companyId={companyId} reload={reload} territories={territories} initialTerritory={invoiceTerritory} />}
           <button type="button" className="secondary" disabled={exporting} onClick={() => preview.current?.close()}>{t("Cerrar", "Close")}</button>
         </div>
       </div>
@@ -878,7 +879,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
         </dl>
         <div className="customer-fields">
           {(["driver", "vehicle"] as const).map((kind) => <datalist key={kind} id={`route-preview-${kind}`}>
-            {visibleLabels(kind).map((label) => <option key={label} value={label} />)}
+            {visibleLabels(kind).map((label) => <option key={label} value={label} label={entries.find((entry) => entry.kind === kind && entry.label === label)?.display_name ?? label} />)}
           </datalist>)}
           {catalogError && <p role="alert">No se pudo cargar el catálogo de rutas.</p>}
           {previewFields.map((field) => <label key={field}>{field === "mileage" ? "Millas" : fields[field]}

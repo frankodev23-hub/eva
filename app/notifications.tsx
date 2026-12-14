@@ -7,7 +7,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "./client";
 
 type Task = { id: string; customer_name: string; body: string; due_at: string | null;
-  created_at: string; completed_at: string | null; attachment_name: string | null; attachment_path: string | null };
+  created_at: string; completed_at: string | null; attachment_name: string | null; attachment_path: string | null;
+  read_at?: string | null; sender?: string | null };
+type NotificationMetadata = { id: string; read_at: string | null; sender: string | null };
 
 function useNotificationRefresh(company: string, load: () => Promise<void>) {
   useEffect(() => {
@@ -49,8 +51,9 @@ export function NotificationBell({ company, onOpen }: { company: string; onOpen:
   const requests = useRef(0);
   const load = useCallback(async () => {
     const request = ++requests.current;
-    const result = await supabase!.rpc("customer_notifications_inbox", { target_company: company, show_completed: false });
-    if (request === requests.current && !result.error) setCount(new Set(result.data.map((task: Task) => task.id)).size);
+    const result = await supabase!.from("customer_notifications").select("followup_id", { count: "exact", head: true })
+      .eq("company_id", company).is("completed_at", null).is("read_at", null);
+    if (request === requests.current && !result.error) setCount(result.count ?? 0);
   }, [company]);
   useEffect(() => () => { requests.current++; }, [company]);
   useNotificationRefresh(company, load);
@@ -72,15 +75,30 @@ export function Notifications({ company }: { company: string }) {
   const load = useCallback(async () => {
     const request = ++requestNumber.current;
     const unique = (data: Task[]) => [...new Map(data.map((task) => [task.id, task])).values()];
+    async function enrich(rows: Task[]) {
+      const tasks = unique(rows);
+      if (!tasks.length) return tasks;
+      const response = await supabase!.rpc("eva_notification_metadata", { c: company, ids: tasks.map((task) => task.id) });
+      if (response.error) return tasks;
+      const metadata = new Map((response.data as NotificationMetadata[]).map((row) => [row.id, row]));
+      return tasks.map((task) => ({ ...task, ...metadata.get(task.id) }));
+    }
     const response = await supabase!.rpc("customer_notifications_inbox", { target_company: company, show_completed: false });
     if (request !== requestNumber.current) return;
     if (response.error) setError(response.error.message);
-    else setPending(unique(response.data as Task[]));
+    else {
+      const tasks = await enrich(response.data as Task[]);
+      if (request !== requestNumber.current) return;
+      setPending(tasks);
+    }
     if (completed) {
       const result = await supabase!.rpc("customer_notifications_inbox", { target_company: company, show_completed: true });
       if (request !== requestNumber.current) return;
       if (result.error) setError(result.error.message);
-      else setHistory(unique(result.data as Task[]));
+      else {
+        const tasks = await enrich(result.data as Task[]);
+        if (request === requestNumber.current) setHistory(tasks);
+      }
     }
   }, [company, completed]);
 
@@ -100,7 +118,9 @@ export function Notifications({ company }: { company: string }) {
 
   function selectTask(id: string) {
     setSelectedId(id);
-    void supabase!.rpc("eva_mark_notification_read", { target_company: company, target_notification: id });
+    void supabase!.rpc("eva_mark_notification_read", { target_company: company, target_notification: id }).then(({ error }) => {
+      if (!error) window.dispatchEvent(new Event("eva-notification-change"));
+    });
   }
 
   async function attachment(task: Task) {
@@ -130,15 +150,20 @@ export function Notifications({ company }: { company: string }) {
     <div className={selected ? "eva-workbench-pair eva-workbench-directory" : undefined}>
     <div className="table-scroll"><table className="eva-mobile-records"><thead><tr>
       <th scope="col">{t("Cliente", "Customer")}</th><th scope="col">{t("Mensaje", "Message")}</th>
-      <th scope="col">{t("Vencimiento", "Due")}</th><th scope="col">{t("Acciones", "Actions")}</th>
+      <th scope="col">{t("Remitente y fecha", "Sender and date")}</th><th scope="col">{t("Vencimiento", "Due")}</th><th scope="col">{t("Acciones", "Actions")}</th>
     </tr></thead><tbody>
-    {!tasks.length && <tr><td colSpan={4} className="eva-empty-cell">{completed ? t("Sin tareas completadas.", "No completed tasks.") : t("Sin tareas pendientes.", "No pending tasks.")}</td></tr>}
+    {!tasks.length && <tr><td colSpan={5} className="eva-empty-cell">{completed ? t("Sin tareas completadas.", "No completed tasks.") : t("Sin tareas pendientes.", "No pending tasks.")}</td></tr>}
     {tasks.map((task) => <tr key={task.id}>
       <th scope="row"><button type="button" className="link eva-record-select" aria-pressed={selected?.id === task.id}
-        onClick={() => selectTask(task.id)}>{task.customer_name}</button></th><td className="preserve-lines" data-label={t("Mensaje", "Message")}>{task.body}</td>
+        onClick={() => selectTask(task.id)}>{task.customer_name}</button>
+        {task.read_at !== undefined && <small>{task.read_at ? t("Leída", "Read") : t("Sin leer", "Unread")}</small>}</th>
+      <td className="preserve-lines" data-label={t("Mensaje", "Message")}>{task.body}</td>
+      <td data-label={t("Remitente y fecha", "Sender and date")}>{task.sender || "—"}<br />
+        <time dateTime={task.created_at}>{new Date(task.created_at).toLocaleString(t("es-US", "en-US"))}</time></td>
       <td data-label={t("Vencimiento", "Due")} className={task.due_at && new Date(task.due_at) <= new Date() && !task.completed_at ? "task-overdue" : undefined}>
         {task.due_at ? new Date(task.due_at).toLocaleString(t("es-US", "en-US")) : "—"}</td>
       <td data-label={t("Acciones", "Actions")}><div className="row">
+        <button type="button" className="secondary" onClick={() => selectTask(task.id)}>{t("Ver actividad", "Open activity")}</button>
         {task.attachment_path && <button className="secondary" onClick={() => void attachment(task)}>{task.attachment_name || t("Descargar adjunto", "Download attachment")}</button>}
         {!task.completed_at && <button disabled={Boolean(busy)} onClick={() => void complete(task.id)}><Icon name="done" />{t("Completar", "Complete")}</button>}
       </div></td>
@@ -148,6 +173,7 @@ export function Notifications({ company }: { company: string }) {
         <button type="button" className="secondary" aria-label={t("Cerrar detalle", "Close details")} onClick={() => setSelectedId(undefined)}><Icon name="close" /></button>
       </div>
       <p className="preserve-lines">{selected.body}</p>
+      <p>{selected.sender || "—"} · <time dateTime={selected.created_at}>{new Date(selected.created_at).toLocaleString(t("es-US", "en-US"))}</time></p>
       {selected.due_at && <p>{t("Vence el", "Due")} <time dateTime={selected.due_at}>{new Date(selected.due_at).toLocaleString(t("es-US", "en-US"))}</time></p>}
       <div className="row">
         {selected.attachment_path && <button type="button" className="secondary" onClick={() => void attachment(selected)}><Icon name="download" />{t("Descargar adjunto", "Download attachment")}</button>}
