@@ -63,6 +63,24 @@
   border-color: var(--accent);
 }
 .nextLabel { display: block; margin-bottom: .25rem; color: var(--accent-ink); font-size: .75rem; font-weight: 700; }
+.salesStop[data-state="delivered"] { background: color-mix(in srgb, var(--eva-success) 10%, var(--surface)); }
+.salesStop[data-next="true"] { background: var(--accent-soft); }
+.customerCard { display: grid; gap: .75rem; padding-block-start: .6rem; }
+.customerCard h3 { margin: 0 0 .3rem; font-size: .95rem; }
+.customerCard p, .customerCard dl { margin: .35rem 0; }
+.customerCard dd { overflow-wrap: anywhere; }
+.documentList { list-style: none; padding: 0; display: grid; gap: .35rem; }
+.documentList li { display: grid; gap: .25rem; border: 1px solid var(--border); border-radius: .55rem; padding: .45rem; }
+.documentList small { color: var(--muted); }
+.repContacts { display: flex; flex-wrap: wrap; column-gap: .75rem; }
+.customerCard .call { min-height: 44px; }
+@media (prefers-reduced-motion: no-preference) {
+  .stop[data-next="true"], .salesStop[data-next="true"] { animation: nextStopPulse 4s ease-in-out infinite; }
+}
+@keyframes nextStopPulse {
+  0%,100% { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 38%, transparent); }
+  50% { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 78%, transparent); }
+}
 .stop[data-next="true"] button[data-register] { background: var(--action); color: var(--on-action); }
 .stop .actions button, .controls button, .controls input { min-height: 44px; }
 .stop .actions button { min-width: 44px; }
