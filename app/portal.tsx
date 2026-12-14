@@ -17,6 +17,9 @@ import { Billing } from "./billing";
 import { LocationSettings } from "./location-settings";
 import { DriverWorkspace, SellerDeliveries } from "./driver-workspace";
 import { LogisticsCenter } from "./logistics-center";
+import { useDriverLinkDirectory, type DriverResource } from "./driver-account-links";
+import { InternalTab } from "./internal-tab";
+import { confirmOperation, showOperationNotice } from "./operation-feedback";
 import { SyncPublicationIndicator } from "./sync-publication-indicator";
 import { ManualSyncSettings } from "./manual-sync-settings";
 import { MasterSync } from "./master-sync";
@@ -30,7 +33,7 @@ import { CreditWorkspace } from "./credit-workspace";
 import teamStyles from "./team-editor.module.css";
 import { RouteCatalogAdmin } from "./route-catalog";
 import { NotificationBell, Notifications } from "./notifications";
-import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 type Company = { id: string; name: string; netsuite_account: string | null };
 type PortalMode = "business" | "registration";
@@ -518,7 +521,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
               showCredits ? <CreditWorkspace companyId={id} token={session.access_token} userLocation={current.customer_location} /> :
               showCollections ? <ReceivablesDashboard key={id} companyId={id} revision={syncRevision} scoped assignedLocations={employeeLocations} operator={receivablesOperator} /> :
               showDriver ? <DriverWorkspace companyId={id} account={company.netsuite_account} /> :
-              showDispatch ? <LogisticsCenter companyId={id} employees={[]} locations={employeeLocations} management={false} /> :
+              showDispatch ? <LogisticsCenter companyId={id} locations={employeeLocations} management={false} /> :
               showNotices ? <Notifications company={id} /> : showRoute ?
               <SalesVisitBoard companyId={id} account={company.netsuite_account} personal canEdit showSummary /> : showDeliveries ?
               <SellerDeliveries companyId={id} /> : (showCustomers || showAgenda) ?
@@ -574,7 +577,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
         userLocation={current?.customer_location} /></div>}
       {collectionRole && activePanel === "receivables" && <ReceivablesDashboard key={id} revision={syncRevision} companyId={id} scoped assignedLocations={employeeLocations} operator={receivablesOperator} />}
       {activePanel === "deliveries" && <DriverWorkspace key={id} companyId={id} account={company.netsuite_account} />}
-      {activePanel === "dispatch" && <LogisticsCenter key={id} companyId={id} employees={[]} locations={employeeLocations} management={false} />}
+      {activePanel === "dispatch" && <LogisticsCenter key={id} companyId={id} locations={employeeLocations} management={false} />}
       {activePanel === "netsuite-settings" && employeeNetSuite}
       {activePanel === "visits" && <SalesDashboard companyId={id} cad={company.netsuite_account === "5616726"} revision={syncRevision} />}
       {activePanel === "notifications" && <Notifications company={id} />}
@@ -604,6 +607,8 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   const visibleMembers = members.filter((member) =>
     member.email.toLowerCase().includes(teamSearch.trim().toLowerCase()) &&
     (teamStatus === "all" || member.active === (teamStatus === "active")));
+  const editedMember = visibleMembers.find((member) => member.user_id === editingMember &&
+    assignable.some((role) => role.id === member.role_id));
 
   return <>
     {master}
@@ -631,8 +636,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       setAdminError(""); void loadTeam().catch((reason) => setAdminError(message(reason)));
     }}>Reintentar</button></div> : <p role="status">Cargando datos de esta sección…</p>)}
     {panel === "drivers" && data && <LogisticsCenter key={id} companyId={id} locations={locations.map(({ location }) => location)}
-      employees={drivers.map((driver) => ({ ...driver, locations: [driver.customer_location, ...driver.additional_locations]
-        .filter((location): location is string => Boolean(location)) }))} />}
+      onManageEmployees={() => setPanel("team")} />}
     {panel === "sellers" && <SalesVisitBoard companyId={id} canEdit showSummary />}
     {panel === "billing" && <Billing company={company} user={session.user.id} token={session.access_token} active />}
     {panel === "credits" && <CreditWorkspace key={id} companyId={id} token={session.access_token}
@@ -649,8 +653,8 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     {panel === "config" && data && <>
       <header className="eva-page-heading"><h1>{t("Configuración", "Settings")}</h1></header>
       <div className="eva-button-group" role="group" aria-label={t("Secciones de configuración", "Settings sections")}>
-        {settingsSections.map(([value, label]) => <button key={value} type="button" className="secondary"
-          aria-pressed={settingsPane === value} onClick={() => setSettingsPane(value)}>{label}</button>)}
+        {settingsSections.map(([value, label]) => <InternalTab key={value} active={settingsPane === value}
+          onClick={() => setSettingsPane(value)}>{label}</InternalTab>)}
       </div>
       {settingsPane === "general" && <Section title={t("Empresa", "Company")}><p>{company.name}</p></Section>}
       {settingsPane === "netsuite" && (hasNetSuiteSettings ? <div>
@@ -706,35 +710,28 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
         {visibleMembers.map((member) => {
           const role = findRole(member.role_id);
           const editable = assignable.some((item) => item.id === member.role_id);
-          const editing = editingMember === member.user_id;
           const driverLabel = driverLinks.find((link) => link.user_id === member.user_id)?.route_label;
           const hasDriver = drivers.some(({ user_id }) => user_id === member.user_id);
           const labels = [...new Set([displayRoleName(role?.name), ...member.operational_roles.map((key) => operationalLabels[key]), ...member.additional_role_ids.map((roleId) => displayRoleName(findRole(roleId)?.name)).filter(Boolean)])];
-          return <Fragment key={member.user_id}>
-            <tr>
+          return <tr key={member.user_id}>
               <th scope="row">{member.email}</th>
               <td data-label="Roles"><div className="team-role-tags">{labels.map((label) => <span key={label}>{label}</span>)}</div></td>
               <td data-label="Asignación">{hasDriver && <span className="eva-assignment"><Icon name="truck" />{driverLabel || "Sin conductor vinculado"}</span>}
                 {assignmentType(role?.name) !== "driver" && <span>{assignmentText(role?.name, member)}</span>}</td>
               <td data-label="Estado"><span className="eva-assignment"><Icon name={member.active ? "done" : "close"} />{member.active ? "Activo" : "Desactivado"}</span></td>
-              <td data-label="Acción">{editable && <button type="button" className="secondary" aria-expanded={editing}
-                onClick={() => setEditingMember(editing ? undefined : member.user_id)}><Icon name={editing ? "close" : "edit"} />{editing ? "Cancelar" : "Editar"}</button>}</td>
-            </tr>
-            {editable && editing && <tr className="team-editor"><td colSpan={5}>
-              <form className={teamStyles.form} onSubmit={(event) => formAction(event, "update_employee_with_assignment", (input) => ({
-                ...assignmentValues(input), employee: member.user_id, employee_active: input.get("active") === "yes",
-              }), "Empleado actualizado.", false)}>
-                <AssignmentFields roles={assignable} locations={locations} salesReps={salesReps} member={member} />
-                <label>Estado<select name="active" defaultValue={member.active ? "yes" : "no"}>
-                  <option value="yes">Activo</option><option value="no">Desactivado</option>
-                </select></label>
-                <button className="secondary" disabled={busy}><Icon name="done" />Guardar</button>
-              </form>
-            </td></tr>}
-          </Fragment>;
+              <td data-label="Acción">{editable && <button type="button" className="secondary" aria-haspopup="dialog"
+                onClick={() => setEditingMember(member.user_id)}><Icon name="edit" />Editar</button>}</td>
+            </tr>;
         })}
       </tbody></table></div>
       {!visibleMembers.length && <p role="status" className="muted">{t("No se encontraron empleados.", "No employees found.")}</p>}
+      {editedMember && <EmployeeEditor key={editedMember.user_id} companyId={id} member={editedMember} roles={assignable}
+        locations={locations} salesReps={salesReps} assignmentValues={assignmentValues}
+        onClose={() => setEditingMember(undefined)} onSaved={() => {
+          setEditingMember(undefined);
+          showOperationNotice(t("Empleado actualizado.", "Employee updated."));
+          void load().catch(() => setError(t("El empleado se guardó. No se pudo actualizar la tabla.", "The employee was saved. The table could not be refreshed.")));
+        }} />}
     </Section>
     <div className="eva-workbench-stack">
     <Section title="Invitar empleado">
@@ -855,8 +852,68 @@ function assignmentText(role: string | undefined, item: Pick<Invitation, "custom
   }
 }
 
-function AssignmentFields({ roles, locations, salesReps, member }: {
+function EmployeeEditor({ companyId, member, roles, locations, salesReps, assignmentValues, onClose, onSaved }: {
+  companyId: string; member: Member; roles: Role[]; locations: CustomerLocation[]; salesReps: SalesRep[];
+  assignmentValues: (input: FormData) => Record<string, unknown>; onClose: () => void; onSaved: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const t = usePortalText();
+  const { directory, error: directoryError } = useDriverLinkDirectory(companyId, true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const current = directory?.accounts.find((account) => account.id === member.user_id);
+  useEffect(() => { if (!dialog.current?.open) dialog.current?.showModal(); }, []);
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!directory || saving) return;
+    const fields = new FormData(event.currentTarget);
+    const driver = directory.drivers.find((resource) => resource.id === fields.get("driver_resource"));
+    const movesAccount = Boolean(current?.resource && current.resource !== driver?.id);
+    const movesDriver = Boolean(driver?.employee && driver.employee !== member.user_id);
+    if ((movesAccount || movesDriver) && !await confirmOperation(t("Cambiar vínculo de conductor", "Change driver link"),
+      t("El historial se conserva. Despachos debe volver a publicar las rutas vigentes que cambien de cuenta.",
+        "History is kept. Dispatch must republish current routes that change accounts."))) return;
+    setSaving(true);
+    setError("");
+    try {
+      const { error } = await supabase!.rpc("eva_update_employee_logistics", {
+        target_company: companyId, ...assignmentValues(fields), employee: member.user_id,
+        employee_active: fields.get("active") === "yes", driver_resource: driver?.id ?? null,
+        reassign: movesAccount || movesDriver,
+      });
+      if (error) setError(error.message);
+      else onSaved();
+    } catch (failure) { setError(message(failure)); }
+    finally { setSaving(false); }
+  }
+  return <dialog ref={dialog} className="eva-profile-dialog eva-employee-editor" aria-label={t("Editar empleado", "Edit employee")}
+    onClose={onClose} onCancel={(event) => { if (saving) event.preventDefault(); }}>
+    <header><h2>{t("Editar empleado", "Edit employee")}</h2>
+      <button type="button" className="secondary eva-dialog-close" aria-label={t("Cerrar", "Close")} disabled={saving}
+        onClick={() => dialog.current?.close()}><Icon name="close" /></button>
+    </header>
+    <form onSubmit={(event) => void save(event)}>
+      <fieldset><legend>{t("Información del empleado", "Employee information")}</legend>
+        <p className="eva-employee-contact">{member.email}</p>
+      </fieldset>
+      <AssignmentFields roles={roles} locations={locations} salesReps={salesReps} member={member}
+        driverChoices={directory?.drivers} currentDriver={current?.resource} />
+      <fieldset><legend>{t("Estado", "Status")}</legend>
+        <label>{t("Acceso a EVA", "EVA access")}<select name="active" defaultValue={member.active ? "yes" : "no"}>
+          <option value="yes">{t("Activo", "Active")}</option><option value="no">{t("Desactivado", "Inactive")}</option>
+        </select></label>
+      </fieldset>
+      {(error || directoryError) && <p role="alert">{error || directoryError}</p>}
+      <footer><button type="button" className="secondary" disabled={saving} onClick={() => dialog.current?.close()}>{t("Cancelar", "Cancel")}</button>
+        <button type="submit" disabled={saving || !directory}>{saving ? t("Guardando…", "Saving…") : t("Guardar", "Save")}</button>
+      </footer>
+    </form>
+  </dialog>;
+}
+
+function AssignmentFields({ roles, locations, salesReps, member, driverChoices, currentDriver }: {
   roles: Role[]; locations: CustomerLocation[]; salesReps: SalesRep[]; member?: Member;
+  driverChoices?: DriverResource[]; currentDriver?: string | null;
 }) {
   const [roleId, setRoleId] = useState(member?.role_id || "");
   const kind = assignmentType(roles.find((role) => role.id === roleId)?.name);
@@ -869,10 +926,18 @@ function AssignmentFields({ roles, locations, salesReps, member }: {
   const [primaryLocation, setPrimaryLocation] = useState(member?.customer_location ?? "");
   const [selectedLocations, setSelectedLocations] = useState(member?.additional_locations ?? []);
   const [additional, setAdditional] = useState(member?.additional_role_ids ?? []);
+  const [selectedDriver, setSelectedDriver] = useState<string>();
   const mainName = displayRoleName(roles.find((role) => role.id === roleId)?.name);
+  const hasKind = (assignment: string) => [roleId, ...additional].some((id) =>
+    assignmentType(roles.find((role) => role.id === id)?.name) === assignment);
+  const hasDriver = hasKind("driver");
+  const hasSeller = hasKind("sales");
+  const driver = driverChoices?.find((item) => item.id === (selectedDriver ?? currentDriver));
+  const hasDriverLocation = !driver?.location || [primaryLocation, ...selectedLocations].some((loc) =>
+    loc.trim().toLocaleLowerCase() === driver.location?.trim().toLocaleLowerCase());
 
   return <>
-    <div className={teamStyles.roleFields}>
+    <fieldset><legend>Roles</legend><div className={teamStyles.roleFields}>
       <label>Rol principal
         <select name="role" value={roleId} required onChange={(event) => {
           const next = event.target.value;
@@ -915,7 +980,50 @@ function AssignmentFields({ roles, locations, salesReps, member }: {
           })}
         </div>
       </fieldset>
-    </div>
+    </div></fieldset>
+    {member ? <>
+      <fieldset><legend>Locaciones</legend>
+        {(kind === "location" || hasDriver) && <label>Locación principal
+          <select name="location" value={primaryLocation} onChange={(event) => {
+            setPrimaryLocation(event.target.value);
+            setSelectedLocations((previous) => previous.filter((item) => item !== event.target.value));
+          }}>
+            <option value="">Sin locación asignada</option>
+            {[...new Set([primaryLocation, ...locations.map(({ location }) => location)])].filter(Boolean).map((loc) => <option key={loc}>{loc}</option>)}
+          </select>
+        </label>}
+        <fieldset className={teamStyles.permissions}><legend>Locaciones adicionales</legend>
+          <div className={teamStyles.options}>
+            {[...new Set([...locations.map(({ location }) => location), ...selectedLocations])].sort().map((loc) =>
+              <label key={loc}><input type="checkbox" name="additional_locations" value={loc}
+                disabled={loc === primaryLocation && (kind === "location" || hasDriver)}
+                checked={selectedLocations.includes(loc) || (loc === primaryLocation && (kind === "location" || hasDriver))}
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  setSelectedLocations((previous) => checked ? [...previous, loc] : previous.filter((item) => item !== loc));
+                }} />{loc}</label>)}
+          </div>
+        </fieldset>
+      </fieldset>
+      {(hasDriver || hasSeller) && <fieldset><legend>Vinculaciones operativas</legend>
+        {hasSeller && <label>Vendedor<select name="sales_rep" defaultValue={member.sales_rep ?? ""}>
+          <option value="">Seleccionar</option>
+          {[...new Set([member.sales_rep, ...salesReps.map(({ sales_rep }) => sales_rep)])].filter(Boolean)
+            .map((rep) => <option key={rep}>{rep}</option>)}
+        </select></label>}
+        {hasDriver && <label>Conductor del catálogo<select name="driver_resource" value={selectedDriver ?? currentDriver ?? ""}
+          disabled={!driverChoices} onChange={(event) => setSelectedDriver(event.target.value)}>
+          <option value="">Sin vinculación</option>
+          {driverChoices?.filter((item) => item.active || item.id === currentDriver).map((item) => <option key={item.id} value={item.id}
+            disabled={item.ambiguous}>{item.name} · {item.location || "Sin locación"}{item.employee && item.employee !== member.user_id ? " · Vinculado a otra cuenta" : ""}</option>)}
+        </select></label>}
+        {hasDriver && driver?.location && !hasDriverLocation && <p role="status">Esta vinculación requiere {driver.location}.
+          {" "}<button type="button" className="secondary" onClick={() => {
+            setPrimaryLocation(driver.location!);
+            setSelectedLocations((previous) => previous.filter((loc) => loc !== driver.location));
+          }}>Usar como locación principal</button></p>}
+      </fieldset>}
+    </> : <>
     {roleId && (kind === "sales" || kind === "location" || kind === "driver") && <label>{label}
       <select key={kind} name={isSales ? "sales_rep" : "location"} defaultValue={value || ""} required={!member}
         onChange={(event) => {
@@ -930,7 +1038,7 @@ function AssignmentFields({ roles, locations, salesReps, member }: {
       </select>
     </label>}
     {roleId && !isSales && additional.some((id) => assignmentType(roles.find((role) => role.id === id)?.name) === "sales") &&
-      <label>Vendedor<select name="sales_rep" defaultValue={member?.sales_rep || ""} required>
+      <label>Vendedor<select name="sales_rep" required>
         <option value="">Seleccionar</option>{salesReps.map(({ sales_rep }) => <option key={sales_rep}>{sales_rep}</option>)}
       </select></label>}
     {roleId && <fieldset className={teamStyles.permissions}>
@@ -946,5 +1054,6 @@ function AssignmentFields({ roles, locations, salesReps, member }: {
             }} />{location}</label>)}
       </div>
     </fieldset>}
+    </>}
   </>;
 }

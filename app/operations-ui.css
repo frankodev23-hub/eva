@@ -526,3 +526,17 @@
 .eva-logistics-metrics { margin-block: .75rem; }
 .eva-logistics-metrics > span { border: 1px solid var(--border); border-radius: .55rem; padding: .45rem .65rem; }
 .eva-logistics-detail table { min-width: 0; }
+.eva-internal-tab[aria-current="page"],
+.eva-button-group > button[aria-current="page"],
+.eva-button-group > button[aria-pressed="true"] {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  outline: none;
+}
+.eva-internal-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.eva-employee-editor { width: min(49rem, calc(100vw - 1.5rem)); }
+.eva-employee-editor > header { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+.eva-employee-editor form > fieldset { min-width: 0; margin: 0; padding: .65rem .75rem; border: 1px solid var(--border); border-radius: .55rem; }
+.eva-employee-editor form > fieldset > legend { padding-inline: .25rem; font-weight: 650; }
+.eva-employee-editor .eva-employee-contact { margin: 0; overflow-wrap: anywhere; }

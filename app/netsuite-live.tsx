@@ -6,6 +6,7 @@ import { message, supabase } from "./client";
 import type { Transaction } from "./transaction-csv";
 import { catalogTerritories, useRouteCatalog } from "./route-catalog";
 import { confirmOperation } from "./operation-feedback";
+import { InternalTab } from "./internal-tab";
 import { defaultSheetTitle, displayRouteDate, exportDocumentNumber, missingRouteFields, nextRouteDate, sheetDateSerial, routeAssignments, trailingInvoiceWeek } from "./route-export";
 import { Icon } from "./eva-icon";
 import { compareRouteZones, routeZoneKey } from "./route-zone";
@@ -514,7 +515,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   const { locations, routes, sellers } = routeAssignments(rows.map((row) => row.assignment));
   const resourceTerritories = locations.length ? locations : invoiceTerritory ? [invoiceTerritory] : [];
   const visibleLabels = (kind: string) => [...new Set(entries
-    .filter((entry) => entry.kind === kind && (!resourceTerritories.length ||
+    .filter((entry) => entry.kind === kind && ((kind === "vehicle" && !entry.territory?.trim()) || !resourceTerritories.length ||
       resourceTerritories.some((location) => key(entry.territory || "") === key(location))))
     .map((entry) => entry.label))];
   const routeHeader = {
@@ -571,8 +572,8 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   return <div className="billing-workbench eva-billing-d" data-pane={pane}>
     <h2 id="billing-heading"><Icon name="invoice" /> {t("Facturación", "Billing")}</h2>
     <div className="eva-billing-switch eva-button-group" role="group" aria-label={t("Vista de facturación", "Billing view")}>
-      <button type="button" className="secondary" aria-controls="eva-billing-inbox" aria-pressed={pane === "inbox"} onClick={() => showPane("inbox")}>{t("Bandeja", "Inbox")}</button>
-      <button type="button" className="secondary" aria-controls="billing-route-day" aria-pressed={pane === "routes"} onClick={() => showPane("routes")}>{t("Hoja de ruta", "Route sheet")}</button>
+      <InternalTab aria-controls="eva-billing-inbox" active={pane === "inbox"} onClick={() => showPane("inbox")}>{t("Bandeja", "Inbox")}</InternalTab>
+      <InternalTab aria-controls="billing-route-day" active={pane === "routes"} onClick={() => showPane("routes")}>{t("Hoja de ruta", "Route sheet")}</InternalTab>
     </div>
     <section id="eva-billing-inbox" className="billing-pane billing-compact eva-billing-inbox" aria-labelledby="eva-inbox-title">
     <h3 id="eva-inbox-title" ref={inboxHeading} tabIndex={-1}><Icon name="invoice" /> {t("Bandeja de documentos", "Document inbox")}</h3>
@@ -801,12 +802,12 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
     </table></div>}
       <div className="route-book-tabs" role="group" aria-label="Hojas del día">
         {day.drafts.map((item) => <div className="route-tab" key={item.id}>
-          <button type="button" className="secondary" aria-pressed={item.id === draft.id} disabled={exporting}
+          <InternalTab active={item.id === draft.id} disabled={exporting}
             onClick={() => setBook((previous) => ({ ...previous, days: { ...previous.days,
               [book.date]: { ...(previous.days[book.date] ?? day), activeId: item.id },
             } }))}>
             {item.name} · {item.rows.length}
-          </button>
+          </InternalTab>
           <button type="button" className="secondary route-tab-delete" aria-label={`Eliminar ${item.name}`}
             disabled={exporting} onClick={() => deleteDraft(item.id)}><Icon name="close" /></button>
         </div>)}

@@ -21,7 +21,7 @@ export function useRouteCatalog(companyId: string) {
     if (result.error) setError(result.error.message);
     else {
       setEntries((result.data as CatalogEntry[]).filter((entry) =>
-        !["driver", "vehicle"].includes(entry.kind) || Boolean(entry.territory?.trim())));
+        entry.kind !== "driver" || Boolean(entry.territory?.trim())));
       setError("");
     }
   }, [companyId]);
