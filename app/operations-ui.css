@@ -515,3 +515,14 @@
 .eva-field-workspace .table-scroll tbody tr:hover { background:var(--accent-soft); }
 .eva-field-workspace .eva-feedback { padding:1rem; border-radius:10px; }
 @media(max-width:650px) { .eva-personal-sales .eva-sales-filter-grid { grid-template-columns:1fr; } .eva-field-workspace .eva-followup-calendar .calendar-day { min-height:2.5rem; } }
+.eva-operation-confirmation > h2 { margin: 0; font-size: 1.2rem; }
+.eva-operation-confirmation footer { margin-top: 1rem; }
+.eva-operation-toast { position: fixed; z-index: 100; inset-inline-end: .85rem; inset-block-end: .85rem;
+  max-width: min(26rem, calc(100% - 1.7rem)); margin: 0; padding: .7rem .85rem;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--border); border-radius: .65rem; box-shadow: var(--shadow); }
+.eva-sync-indicator { color: var(--muted); font-size: .8rem; }
+.eva-sync-indicator[data-attention="true"] { color: var(--alert-ink); }
+.eva-logistics-detail { width: min(62rem, calc(100vw - 1.5rem)); }
+.eva-logistics-metrics { margin-block: .75rem; }
+.eva-logistics-metrics > span { border: 1px solid var(--border); border-radius: .55rem; padding: .45rem .65rem; }
+.eva-logistics-detail table { min-width: 0; }

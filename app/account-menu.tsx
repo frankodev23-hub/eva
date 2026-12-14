@@ -41,6 +41,16 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
   }, [draft]);
 
   useEffect(() => {
+    function showPreferences() {
+      setPreferencesError("");
+      setDraft(prefs);
+      if (validHex(prefs.palette)) setNewColor(prefs.palette);
+    }
+    window.addEventListener("eva-open-preferences", showPreferences);
+    return () => window.removeEventListener("eva-open-preferences", showPreferences);
+  }, [prefs]);
+
+  useEffect(() => {
     if (!open) return;
     function dismiss(event: PointerEvent) {
       if (event.target instanceof Node && !account.current?.contains(event.target)) setOpen(false);

@@ -66,8 +66,8 @@ function creditSyncToday() {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York", dateStyle: "short" }).format(new Date());
 }
 
-export function MasterSync({ companyId, token, cad, admin, reload }: {
-  companyId: string; token: string; cad: boolean; admin: boolean; reload: () => void;
+export function MasterSync({ companyId, token, cad, admin, reload, manualVisible = true }: {
+  companyId: string; token: string; cad: boolean; admin: boolean; reload: () => void; manualVisible?: boolean;
 }) {
   const t = usePortalText();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -267,7 +267,7 @@ export function MasterSync({ companyId, token, cad, admin, reload }: {
     }
   }
 
-  if (!admin && (!cad || !allowed.length)) return null;
+  if (!manualVisible || (!admin && (!cad || !allowed.length))) return null;
   return <div className="eva-master-sync">
     <button type="button" className="secondary" aria-busy={syncing}
       aria-haspopup={cad ? "dialog" : undefined}

@@ -1,0 +1,119 @@
+import { test } from "node:test";
+import { readFile } from "node:fs/promises";
+import assert from "node:assert/strict";
+import { PGlite } from "@electric-sql/pglite";
+
+const uuid = (n) => `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`;
+const [company, admin, employee, other, dispatcher] = [1,2,3,4,5].map(uuid);
+const sql = (path) => readFile(path,"utf8");
+
+test("logistics keeps legacy references, validates linkage and scopes route details", async () => {
+  const db = new PGlite();
+  const run = async (query, args = []) => (await db.query(query,args)).rows;
+  const actor = (user) => run("select set_config('request.jwt.claim.sub',$1,false)",[user]);
+  const value = async (query,args) => Object.values((await run(query,args))[0])[0];
+  try {
+    await db.exec(`
+      create role anon; create role authenticated; create role service_role;
+      create schema private; create schema auth; create schema eva_sync;
+      create function auth.uid() returns uuid language sql stable as $$select current_setting('request.jwt.claim.sub',true)::uuid$$;
+      create table auth.users(id uuid,raw_user_meta_data jsonb);
+      create table company_roles(company_id uuid,id uuid,name text);
+      create table company_members(company_id uuid,user_id uuid,role_id uuid,additional_role_ids uuid[] default '{}',
+        active boolean default true,locations text[],access_level text,email text,primary key(company_id,user_id));
+      create table company_invitations(company_id uuid,driver_label text,email text,expires_at timestamptz);
+      create table route_catalog(company_id uuid,kind text,label text,territory text);
+      create table driver_route_assignments(company_id uuid,user_id uuid,route_label text,primary key(company_id,user_id),unique(company_id,route_label));
+      create table private.eva_route_dispatch(company_id uuid,day date,sheet_id text,driver_id uuid,primary key(company_id,day,sheet_id));
+      create table private.eva_route_activity(id bigint generated always as identity,company_id uuid,day date,sheet_id text,row_key text,
+        actor_id uuid,driver_id uuid,kind text,details jsonb,recorded_at timestamptz default now());
+      create table billing_route_folders(id uuid primary key,company_id uuid,route_date date,name text,sheets jsonb);
+      create table driver_delivery_results(company_id uuid,delivery_day date,sheet_id text,row_key text,invoice text,customer text,
+        outcome text,payment text,amount numeric,notes text,receipt_name text,receipt_type text,receipt bytea,driver_id uuid,updated_at timestamptz default now());
+      create table customers(company_id uuid,internal_id text,location_key text,fields jsonb);
+      create table eva_sync.invoices(company_id uuid,internal_id text,payload jsonb);
+      create table eva_sync.credit_memos(like eva_sync.invoices);
+      create table eva_transaction_archive(company_id uuid,kind text,record_id text,document jsonb);
+      create table eva_sync.publication_pilot(company_id uuid,source text,published_at timestamptz);
+      create table eva_sync.sync_runs(company_id uuid,id uuid,source text,started_at timestamptz,status text);
+      create table customer_followups(id uuid,company_id uuid,internal_id text,author_id uuid);
+      create table customer_notifications(company_id uuid,followup_id uuid,recipient_id uuid,read_at timestamptz);
+      create function private.eva_notification_visible(uuid,uuid) returns boolean language sql as $$select true$$;
+      create function private.location_key(text) returns text language sql immutable as $$select nullif(lower(btrim($1)),'')$$;
+      create function private.followup_name_key(text) returns text language sql immutable as $$select lower(btrim($1))$$;
+      create function private.role_assignment(text) returns text language sql immutable as $$select lower($1)$$;
+      create function private.eva_employee_permissions(c uuid,u uuid)
+        returns table(access_level text,locations text[],billing boolean) language sql stable as $$
+        select m.access_level,m.locations,false from public.company_members m where (m.company_id,m.user_id)=(c,u) and m.active
+      $$;
+      create function private.company_access(c uuid) returns text language sql stable as
+        $$select access_level from private.eva_employee_permissions(c,auth.uid())$$;
+      create function private.is_location_admin(c uuid) returns boolean language sql stable as
+        $$select private.company_access(c) in ('owner','admin')$$;
+      create function private.driver_sheet_matches(uuid,text,text) returns boolean language sql stable as $$select $2=$3$$;
+      create function private.eva_claim_event(uuid,uuid,jsonb) returns integer language sql as $$select null::integer$$;
+      create function private.eva_finish_event(uuid,uuid,integer) returns integer language sql as $$select $3$$;
+      create function public.list_route_catalog_by_territory(uuid) returns table(kind text,label text,territory text)
+        language sql as $$select c.kind,c.label,c.territory from public.route_catalog c where c.company_id=$1$$;
+      create view private.delivery_sheets as
+        select f.company_id,f.id,f.name,f.route_date route_day,s.sheet,s.sheet_order
+        from billing_route_folders f cross join lateral jsonb_array_elements(f.sheets) with ordinality s(sheet,sheet_order);
+    `);
+    const oldDriver = await sql("supabase/migrations/20261204014000_team_driver_assignment.sql");
+    await db.exec(oldDriver.slice(oldDriver.indexOf("create function private.driver_catalog_label"),oldDriver.indexOf("create function public.list_team_driver_catalog")));
+    const oldVehicle = await sql("supabase/migrations/20261204012000_seller_catalog_and_delivery_updates.sql");
+    await db.exec(oldVehicle.slice(oldVehicle.indexOf("create function public.edit_catalog_vehicle"),oldVehicle.indexOf("revoke all on function public.record_driver_delivery")));
+    const driver = await sql("supabase/migrations/20261214090000_eva_driver_operations.sql");
+    await db.exec(driver.slice(driver.indexOf("create function private.eva_dispatch_member"),driver.indexOf("alter policy billing_route_folders_read")));
+    await db.exec(driver.slice(driver.indexOf("create function private.eva_driver_route_matches"),driver.indexOf("-- Keep every existing driver reader")));
+    await db.exec(driver.slice(driver.indexOf("create function public.eva_dispatch_candidates"),driver.indexOf("create function public.eva_driver_activity")));
+    await run("insert into company_roles values($1,$2,'driver'),($1,$3,'dispatch')",[company,uuid(10),uuid(11)]);
+    for (const [u,role,location,access] of [[admin,uuid(10),"north","owner"],[employee,uuid(10),"north","employee"],
+      [other,uuid(10),"south","employee"],[dispatcher,uuid(11),"south","employee"]]) {
+      await run("insert into company_members(company_id,user_id,role_id,locations,access_level,email) values($1,$2,$3,array[$4],$5,$6)",
+        [company,u,role,location,access,u+"@example.test"]);
+    }
+    await run("insert into route_catalog values($1,'driver','Nombre legado','North'),($1,'vehicle','Van 1','North')",[company]);
+    await run("insert into driver_route_assignments values($1,$2,'Nombre legado')",[company,employee]);
+    const migration = await sql("supabase/migrations/20261214220000_eva_logistics_center.sql");
+    const verify = (await sql("diagnostics/eva-logistics-center-verify.sql")).replace(/^\\set.*\r?\n/,"");
+    const rollback = (await sql("diagnostics/eva-logistics-center-rollback.sql")).replace(/^\\set.*\r?\n/,"");
+    await db.exec(migration);
+    await db.exec(verify);
+    await db.exec(rollback);
+    await db.exec(migration);
+    await actor(admin);
+    const catalog = await run("select * from eva_logistics_catalog($1)",[company]);
+    const driverId = catalog.find((row) => row.kind==="driver").id;
+    const vehicleId = catalog.find((row) => row.kind==="vehicle").id;
+    const save = "select eva_save_logistics_resource($1,$2,$3,$4,$5,$6,$7,$8,$9)";
+    await run(save,[company,driverId,"driver","Nombre nuevo","North",true,null,null,employee]);
+    await run(save,[company,vehicleId,"vehicle","Van Norte","North",true,"NJ-12",driverId,null]);
+    await assert.rejects(run(save,[company,driverId,"driver","Nombre nuevo","North",true,null,null,other]),/esta locación/);
+    await assert.rejects(run(save,[company,null,"driver","Nombre nuevo","North",true,null,null,null]),/Ya existe/);
+    const independent = await value(save,[company,null,"driver","Sin cuenta","North",true,null,null,null]);
+    assert.ok(independent);
+    const day = "2026-12-11";
+    const sheet = {id:"sheet",header:{route:"R1",driver:"Nombre legado",vehicle:"Van 1"},rows:[
+      {key:"stop",kind:"INVOICE",invoiceId:"10",document:"INV10",customer:"Buyer"},
+    ]};
+    await run("insert into billing_route_folders values($1,$2,$3,'Route',$4)",[uuid(20),company,day,JSON.stringify([sheet])]);
+    await run("insert into customers values($1,'30','north',$2)",[company,JSON.stringify({"Customer Location":"North"})]);
+    await run("insert into eva_sync.invoices values($1,'10',$2)",[company,JSON.stringify({customer_id:"30",document_number:"INV10"})]);
+    await run("select eva_dispatch_assign($1,$2,'sheet',$3,$4)",[company,day,employee,uuid(21)]);
+    const [route] = await run("select * from eva_logistics_routes($1,$2)",[company,day]);
+    assert.deepEqual([route.driver,route.vehicle,route.stops,route.status],["Nombre nuevo","Van Norte",1,"assigned"]);
+    await run(save,[company,driverId,"driver","Nombre nuevo","North",false,null,null,employee]);
+    const candidates = await value("select eva_dispatch_candidates($1,$2)",[company,day]);
+    assert.deepEqual(candidates.drivers,[]);
+    await run(save,[company,driverId,"driver","Nombre nuevo","North",false,null,null,null]);
+    assert.equal(await value("select driver from eva_logistics_routes($1,$2)",[company,day]),"Nombre nuevo");
+    assert.equal((await run("select * from eva_logistics_stops($1,$2,'sheet')",[company,day])).length,1);
+    await actor(dispatcher);
+    assert.deepEqual(await run("select * from eva_logistics_stops($1,$2,'sheet')",[company,day]),[]);
+    assert.deepEqual(await run("select * from eva_logistics_routes($1,$2)",[company,day]),[]);
+    await assert.rejects(run(save,[company,null,"vehicle","Van","South",true,null,null,null]),{code:"42501"});
+    await assert.rejects(db.exec(rollback),/Hay datos logísticos nuevos/);
+    await db.exec("rollback");
+  } finally { await db.close(); }
+});
