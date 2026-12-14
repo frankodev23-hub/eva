@@ -45,6 +45,7 @@ test("logistics keeps legacy references, validates linkage and scopes route deta
       create function private.location_key(text) returns text language sql immutable as $$select nullif(lower(btrim($1)),'')$$;
       create function private.followup_name_key(text) returns text language sql immutable as $$select lower(btrim($1))$$;
       create function private.role_assignment(text) returns text language sql immutable as $$select lower($1)$$;
+      create function private.legacy_route_date(text) returns date language sql immutable as $$select $1::date$$;
       create function private.eva_employee_permissions(c uuid,u uuid)
         returns table(access_level text,locations text[],billing boolean) language sql stable as $$
         select m.access_level,m.locations||array_remove(array_prepend(private.location_key(m.customer_location),m.additional_locations),null),false
@@ -211,5 +212,37 @@ test("logistics keeps legacy references, validates linkage and scopes route deta
     await db.exec(calendarRollback);
     await actor(employee);
     assert.deepEqual(await run("select * from driver_route_day($1,$2)",[company,tomorrow]),[]);
+    await db.exec(calendar);
+    const publicationSync = await sql("supabase/migrations/20261215100000_eva_route_publication_sync.sql");
+    const publicationVerify = (await sql("diagnostics/eva-route-publication-sync-verify.sql")).replace(/^\\set.*\r?\n/,"");
+    const publicationRollback = (await sql("diagnostics/eva-route-publication-sync-rollback.sql")).replace(/^\\set.*\r?\n/,"");
+    await db.exec(publicationSync);
+    await db.exec(publicationVerify);
+    await actor(admin);
+    await run("update company_members set locations=array['north'] where user_id=$1",[other]);
+    await run(edit,[company,independent,"driver","Sin cuenta","North",true,null,null,other,false]);
+    const updateHeader = "update billing_route_folders set sheets=jsonb_set(sheets,array['0','header',$2],to_jsonb($3::text)) where id=$1";
+    const futureFolder = uuid(25);
+    await run(updateHeader,[futureFolder,"vehicle","Van libre"]);
+    await run(updateHeader,[futureFolder,"driver","Sin cuenta"]);
+    await actor(employee);
+    assert.deepEqual(await run("select * from driver_route_day($1,$2)",[company,tomorrow]),[]);
+    await actor(other);
+    assert.equal((await run("select * from driver_route_day($1,$2)",[company,tomorrow])).length,1);
+    await actor(admin);
+    const moved = await value("select ($1::date+1)::text",[tomorrow]);
+    await run("update billing_route_folders set route_date=$2 where id=$1",[futureFolder,moved]);
+    assert.equal(await value("select count(*)::int from private.eva_route_dispatch where (day,driver_id)=($1,$2)",[moved,other]),1);
+    await run("insert into private.eva_route_activity(company_id,day,sheet_id,driver_id,kind,details) values($1,$2,'sheet',$3,'promise','{}')",[company,moved,other]);
+    await assert.rejects(run(updateHeader,[futureFolder,"driver","Nombre legado"]),/historial o actividad/);
+    await assert.rejects(run("delete from billing_route_folders where id=$1",[futureFolder]),/hoja publicada/);
+    await assert.rejects(run("update billing_route_folders set sheets=jsonb_set(sheets,'{0,rows}','[]') where id=$1",[futureFolder]),/historial o actividad/);
+    await run(updateHeader,[futureFolder,"vehicle","Van histórica"]);
+    assert.equal(await value("select count(*)::int from private.eva_route_activity where kind='promise'"),1);
+    const draftFolder = uuid(28);
+    await run("insert into billing_route_folders values($1,$2,$3,'Draft',$4)",[draftFolder,company,tomorrow,JSON.stringify([{...sheet,id:"draft"}])]);
+    await run(updateHeader,[draftFolder,"driver","Sin cuenta"]);
+    assert.equal(await value("select count(*)::int from private.eva_route_dispatch where sheet_id='draft'"),0);
+    await db.exec(publicationRollback);
   } finally { await db.close(); }
 });
