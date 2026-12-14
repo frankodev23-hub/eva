@@ -1,7 +1,7 @@
 export type Preferences = { theme: "light" | "dark" | "auto"; palette: string; customColors?: string[]; language: "es" | "en" };
 
-export const defaultPreferences: Preferences = { theme: "light", palette: "blue", language: "es" };
-export const palettes = { blue: "#315ac4", green: "#12685e", violet: "#6746ad", pink: "#a62d68" };
+export const defaultPreferences: Preferences = { theme: "light", palette: "executive", language: "es" };
+export const palettes = { executive: "#047857", green: "#047857", violet: "#6746ad", pink: "#a62d68" };
 export const validHex = (color: unknown): color is string => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color);
 export const preferenceKey = (userId: string) => `eva:preferences:${userId}`;
 

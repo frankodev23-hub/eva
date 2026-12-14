@@ -296,7 +296,7 @@ export function FollowupDialog({ company, customer, token, user, canManage, init
   const person = (id: string | null) => team.find((item) => item.user_id === id)?.email || "Empleado";
   return <dialog ref={dialog} className={`customer-dialog followup-dialog${chat ? " eva-chat-window" : ""}`} onKeyDown={(event) => { if (chat && event.key === "Escape") dialog.current?.close(); }} aria-labelledby={title} onClose={onClose}>
     <div className="dialog-title">
-      <div><h2 id={title}>Hablar con EVA</h2>
+      <div><h2 id={title}>{chat && <img className="executive-assistant-mark" src="/eva-mark.svg" width={24} height={24} alt="" />}Hablar con EVA</h2>
         {customer && <p className="muted">{customer.name} · {internalId}
           {customer.phone && <> · <a href={dial(customer.phone)}>{customer.phone}</a></>}
         </p>}

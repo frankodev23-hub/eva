@@ -34,6 +34,7 @@ export function DialogDismissal() {
 
     function snapshot(dialog: HTMLDialogElement) {
       return JSON.stringify([...dialog.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea")]
+        .filter((field) => !field.closest("[data-eva-query-controls]"))
         .map((field) => field instanceof HTMLInputElement && (field.type === "checkbox" || field.type === "radio") ? field.checked
           : field instanceof HTMLInputElement && field.type === "file" ? [...(field.files ?? [])].map((file) => [file.name, file.size, file.lastModified])
           : field.value));

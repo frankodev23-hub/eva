@@ -4,8 +4,12 @@ import { usePortalText } from "./account-menu";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { supabase, message } from "./client";
 import { submitEvent } from "./retry-event";
-import { customerName, type Customer } from "./customer-catalog";
+import { CustomerDialog, customerName, type Customer } from "./customer-catalog";
+import { exactDocumentMoney, findExactDocuments, type ExactDocument } from "./exact-documents";
+import { DeliveryRow, EmptyState, StatusBadge } from "./executive-components";
+import { CustomerCue, CustomerSummary } from "./customer-cue";
 import { Icon } from "./eva-icon";
+import { CompactDateNavigation } from "./workspace-controls";
 import { WorkbenchChart } from "./workbench-chart";
 import { useRouteCatalog } from "./route-catalog";
 import { InternalTab } from "./internal-tab";
@@ -171,14 +175,11 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
   return <section className={routeStyles.workspace}>
     <div className={routeStyles.heading}>
       <h2><Icon name="truck" /> {t("Mi ruta", "My route")}</h2>
-      <div className={routeStyles.datePicker}>
-        <button type="button" className="secondary" aria-label={t("Día anterior", "Previous day")} onClick={() => changeDay(shiftDay(day,-1))}><Icon name="left" /></button>
-        <button type="button" className="secondary" aria-haspopup="dialog" aria-expanded={calendarOpen}
+      <CompactDateNavigation day={day} onChange={changeDay} onStep={(direction)=>changeDay(shiftDay(day,direction))}
+        dateTrigger={<button type="button" className="secondary" aria-haspopup="dialog" aria-expanded={calendarOpen}
           aria-label={t("Elegir fecha de ruta", "Choose route date")} onClick={() => setCalendarOpen(true)}>
           <Icon name="calendar" />{new Intl.DateTimeFormat(locale,{day:"numeric",month:"short",timeZone:"UTC"}).format(new Date(day + "T00:00:00Z"))}
-        </button>
-        <button type="button" className="secondary" aria-label={t("Día siguiente", "Next day")} onClick={() => changeDay(shiftDay(day,1))}><Icon name="right" /></button>
-      </div>
+        </button>}/>
       <button type="button" className={`secondary eva-notification-bell ${routeStyles.noticeBell}`}
         aria-haspopup="dialog" aria-label={t("Avisos de rutas", "Route notices") + (unread ? ` · ${unread}` : "")}
         onClick={() => setNoticesOpen(true)}><Icon name="bell" />{!!unread && <span>{unread}</span>}</button>
@@ -398,15 +399,15 @@ function DriverStopCard({ companyId, day, stop, defaultNANP, onClose }: {
     {!result ? <p role="status">{t("Consultando parada…","Loading stop…")}</p> : !card ? <p role="alert">{t("Parada no disponible.","Stop unavailable.")}</p> :
       <div className={routeStyles.customerCard}>
         <section>
-          <h3>{t("Términos de pago","Payment terms")}</h3>
+          <h3><CustomerCue icon="wallet" tone={cod ? "success" : "neutral"}>{t("Términos de pago","Payment terms")}</CustomerCue></h3>
           {cod ? <span className="eva-tone eva-status-tag" data-tone="success">{t("Cobrar al momento de la entrega","Collect on delivery")}</span>
             : <p>{card.terms || t("Sin registrar","Not recorded")}</p>}
         </section>
         <section className={routeStyles.stopFinances} aria-label={t("Resumen financiero", "Financial summary")}>
           <div data-card-tone="balance">
-            <small>{t("Balance general", "Account balance")}</small><strong>{value(card.account_balance)}</strong>
+            <small><CustomerCue icon="wallet" tone="information">{t("Balance general", "Account balance")}</CustomerCue></small><strong>{value(card.account_balance)}</strong>
             {card.overdue_balance != null && card.overdue_balance !== card.account_balance &&
-              <small>{t("Vencido", "Overdue")} · {value(card.overdue_balance)}</small>}
+              <small><CustomerCue icon="alert" tone="warning">{t("Vencido", "Overdue")} · {value(card.overdue_balance)}</CustomerCue></small>}
           </div>
           {(["invoices", "credits"] as const).map((kind) => {
             const snapshot = card.financial?.find((entry) => entry.kind === kind);
@@ -414,7 +415,8 @@ function DriverStopCard({ companyId, day, stop, defaultNANP, onClose }: {
             const label = kind === "invoices" ? t("Facturas abiertas", "Open invoices") : t("Créditos disponibles", "Available credits");
             const total = snapshot ? value(Math.abs(docs.reduce((sum, document) => sum + document.cents, 0)) / 100) : "—";
             return <details key={kind} data-card-tone={kind === "invoices" ? "invoice" : "credit"}>
-              <summary><span>{label}{snapshot && ` · ${docs.length}`}</span><strong>{total}</strong></summary>
+              <CustomerSummary icon={kind === "invoices" ? "invoice" : "credit"}
+                tone={kind === "invoices" ? "information" : "credit"} amount={total}>{label}{snapshot && ` · ${docs.length}`}</CustomerSummary>
               {docs.length ? <ul className={routeStyles.documentList}>{docs.map((document) => <li key={document.id || document.number}>
                 <strong>{document.number} · {value(Math.abs(document.cents) / 100)}</strong>
                 {document.memo && <small className={routeStyles.stopMemo}>{t("Memo del documento", "Document memo")} · {document.memo}</small>}
@@ -422,21 +424,21 @@ function DriverStopCard({ companyId, day, stop, defaultNANP, onClose }: {
             </details>;
           })}
         </section>
-        <section data-card-tone="discount"><h3>{t("Descuento autorizado","Authorized discount")}</h3>
+        <section data-card-tone="discount"><h3><CustomerCue icon="tag">{t("Descuento autorizado","Authorized discount")}</CustomerCue></h3>
           <strong>{card.discount == null ? t("Sin registrar", "Not set") : `${card.discount} %`}</strong></section>
         {(card.customer_comment || Boolean(card.notes?.length)) && <section data-card-tone="instructions">
-          <h3>{t("Comentarios e instrucciones", "Comments and instructions")}</h3>
+          <h3><CustomerCue icon="message" tone="warning">{t("Comentarios e instrucciones", "Comments and instructions")}</CustomerCue></h3>
           {card.customer_comment && <><small>NetSuite</small><p className={routeStyles.stopMemo}>{card.customer_comment}</p></>}
           {card.notes?.map((note) => <div key={note.id}><small>{note.origin === "workbook" ? t("Importación", "Import") : "EVA"} ·
             {" "}{new Date(note.created_at).toLocaleDateString(t("es-US","en-US"))}</small><p className={routeStyles.stopMemo}>{note.body}</p></div>)}
         </section>}
         <section>
-          <h3>{t("Documentos de esta entrega","Delivery documents")}</h3>
+          <h3><CustomerCue icon="folder">{t("Documentos de esta entrega","Delivery documents")}</CustomerCue></h3>
           {card.documents?.length ? <ul className={routeStyles.documentList}>{card.documents.map((item,index) => {
             const credit = item.type === "CREDIT";
             const remaining = credit ? t("Crédito disponible", "Available credit") : t("Saldo pendiente", "Remaining balance");
             return <li key={index} data-card-tone={credit ? "credit" : "invoice"}>
-              <strong><Icon name="invoice" /> {item.number} · {credit ? t("Crédito","Credit") : t("Factura","Invoice")}</strong>
+              <strong><Icon name={credit ? "credit" : "invoice"} /> {item.number} · {credit ? t("Crédito","Credit") : t("Factura","Invoice")}</strong>
               <small>{[item.date,item.status].filter(Boolean).join(" · ")}</small>
               <span>{item.original != null && item.available != null && item.original !== item.available
                 ? <>{t("Original","Original")} {value(item.original)} · {remaining} {value(item.available)}</>
@@ -446,21 +448,21 @@ function DriverStopCard({ companyId, day, stop, defaultNANP, onClose }: {
           })}</ul> : <p>{t("Sin documentos verificados.","No verified documents.")}</p>}
           <p><strong>{t("Importe neto de la hoja","Net route-sheet amount")} · {value(card.route_net)}</strong></p>
         </section>
-        <details><summary>{t("Dirección y datos de la tienda", "Address and store details")}</summary>
+        <details><CustomerSummary icon="mapPin">{t("Dirección y datos de la tienda", "Address and store details")}</CustomerSummary>
           <dl className="eva-document-fields">
             <div><dt>{t("Dirección","Address")}</dt><dd>{card.address || "—"}
               {card.address && <a className={routeStyles.call} href={navigationUrl(card.address)} target="_blank" rel="noreferrer">
                 <Icon name="mapPin" /> {t("Navegar","Navigate")}</a>}</dd></div>
             <div><dt>{t("Teléfono de la tienda","Store phone")}</dt><dd>{storePhone ? <a className={routeStyles.call} href={"tel:"+storePhone}>
               <Icon name="phone" /> {card.phone}</a> : "—"}</dd></div>
-            <div><dt>{t("Horario de atención","Business hours")}</dt><dd>{card.business_hours || "—"}</dd></div>
-            <div><dt>{t("Horario de entrega","Delivery hours")}</dt><dd>{card.delivery_hours || "—"}</dd></div>
+            <div><dt><CustomerCue icon="clock">{t("Horario de atención","Business hours")}</CustomerCue></dt><dd>{card.business_hours || "—"}</dd></div>
+            <div><dt><CustomerCue icon="truck">{t("Horario de entrega","Delivery hours")}</CustomerCue></dt><dd>{card.delivery_hours || "—"}</dd></div>
             <div><dt>{t("Territorio","Territory")}</dt><dd>{card.territory || "—"}</dd></div>
             <div><dt>{t("Locación","Location")}</dt><dd>{card.location || "—"}</dd></div>
           </dl>
         </details>
         <section data-card-tone="seller">
-          <h3>{t("Vendedor asignado","Assigned sales rep")}</h3>
+          <h3><CustomerCue icon="people">{t("Vendedor asignado","Assigned sales rep")}</CustomerCue></h3>
           <p>{card.seller || "—"}</p>
           {[...new Set([card.seller_phone,card.seller_alternate_phone])].filter((phone):phone is string=>Boolean(phone)).map((phone)=>{
             const international=phoneNumber(phone,defaultNANP,true);
@@ -747,7 +749,7 @@ export function DeliveryTable({ companyId, day, sheet = null, logistics = false 
   </>;
 }
 
-export function SellerDeliveries({ companyId }: { companyId: string }) {
+export function SellerDeliveries({ companyId, account }: { companyId: string; account?: string | null }) {
   const t = usePortalText();
   const [day,setDay] = useState(today);
   const [result,setResult] = useState<{day:string;error?:string;rows: {
@@ -769,38 +771,91 @@ export function SellerDeliveries({ companyId }: { companyId: string }) {
     return () => {controller.abort();window.clearInterval(timer);document.removeEventListener("visibilitychange",load);};
   },[companyId,day]);
   const current=result?.day===day?result:undefined;
+  const [customer, setCustomer] = useState<Customer>();
+  const [customerError, setCustomerError] = useState(false);
+  const groups = new Map<string, NonNullable<typeof current>["rows"]>();
+  for (const row of current?.rows ?? []) {
+    const key = JSON.stringify([row.route,row.driver,row.vehicle]);
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key,[row]);
+  }
+  async function openCustomer(label: string) {
+    setCustomerError(false);
+    const {data,error} = await supabase!.rpc("filtered_customer_catalog",{
+      target_company:companyId,query_text:label,page_number:0,shared_catalog:false,
+      filter_location:null,filter_route:null,filter_seller:null,filter_terms:null,
+    });
+    const matches = ((data ?? []) as Customer[]).filter((row) => customerName(row).trim().toLocaleLowerCase() === label.trim().toLocaleLowerCase());
+    if (!error && matches.length === 1) setCustomer(matches[0]);
+    else setCustomerError(true);
+  }
   return <section className="card">
     <div className={styles.toolbar}>
       <h2><Icon name="truck" /> {t("Entregas de mis clientes","Customer deliveries")}</h2>
-      <label>{t("Fecha","Date")}<input type="date" value={day}
-        min={shiftDay(today(),-31)} max={shiftDay(today(),31)} onChange={(event)=>event.target.value&&setDay(event.target.value)}/></label>
+      <CompactDateNavigation day={day} onChange={setDay} onStep={(direction)=>setDay(shiftDay(day,direction))}/>
     </div>
     {!current ? <p role="status">{t("Consultando entregas…","Loading deliveries…")}</p> : current.error ?
-      <p role="alert">{current.error}</p> : !current.rows.length ? <p>{t("Sin entregas de tu cartera para esta fecha.","No portfolio deliveries on this date.")}</p> :
-      <><p>{current.rows.filter(row=>row.outcome==="delivered").length}/{current.rows.length} {t("entregadas","delivered")}</p>
-      <div className="table-scroll"><table className="eva-mobile-records">
-        <thead><tr><th>{t("Cliente y documento","Customer and document")}</th><th>{t("Ruta, conductor y vehículo","Route, driver and vehicle")}</th>
-          <th>{t("Entrega y cobro informado","Delivery and reported payment")}</th><th>{t("Última actividad","Last activity")}</th></tr></thead>
-        <tbody>{current.rows.map((row,index)=><tr key={index} className={routeStyles.salesStop} data-next={row.next_stop} data-state={row.outcome ?? "pending"}>
-          <th scope="row">{row.customer}<br/><small>{row.document}</small>
-            {row.related_documents && row.related_documents.length > 1 && <details>
-              <summary>{t("Ver documentos","View documents")}</summary>
-              <ul>{row.related_documents.map((doc,number)=><li key={number}>{doc.type==="CREDIT"?t("Crédito","Credit"):t("Factura","Invoice")} · {doc.number}</li>)}</ul>
+      <p role="alert">{t("No se pudieron consultar las entregas.","Could not load deliveries.")}</p> : !current.rows.length ? <EmptyState icon="truck">{t("Sin entregas de tu cartera para esta fecha.","No portfolio deliveries on this date.")}</EmptyState> :
+      <div className="eva-seller-delivery-groups">{[...groups.entries()].map(([key,rows]) => {
+        const head = rows[0];
+        const completed = rows.filter((row) => row.outcome === "delivered").length;
+        const exceptions = rows.filter((row) => row.outcome === "failed" || row.outcome === "partial" || row.event === "issue").length;
+        const status = completed === rows.length ? t("Completada","Completed") :
+          exceptions ? t("Con incidencias","With exceptions") : completed ? t("En curso","In progress") : t("Programada","Scheduled");
+        return <section className="eva-seller-delivery-group" key={key}>
+          <header><div><h3><Icon name="route" /> {head.route || t("Ruta","Route")}</h3>
+            <small>{[head.driver,head.vehicle,day].filter(Boolean).join(" · ")}</small></div>
+            <StatusBadge tone={completed === rows.length ? "success" : exceptions ? "error" : "info"}>{status}</StatusBadge>
+          </header>
+          <div className="eva-seller-delivery-progress">
+            <progress aria-label={t("Entregas completadas de mi cartera","Completed deliveries in my portfolio")} max={rows.length} value={completed}/>
+            <small>{completed}/{rows.length} {t("entregadas","delivered")}</small>
+          </div>
+          <ul>{rows.map((row,index) => <DeliveryRow key={row.document+index} className={routeStyles.salesStop} data-next={row.next_stop} data-state={row.outcome ?? "pending"}>
+            <div className="eva-seller-delivery-customer">
+              <button type="button" className="link" onClick={() => void openCustomer(row.customer)}><Icon name="store"/> {row.customer}</button>
+              <span className="eva-status-tag eva-tone" data-tone={row.outcome==="delivered"?"success":row.outcome==="failed"?"error":"warning"}>
+                {outcomes[row.outcome as keyof typeof outcomes] ?? t("Pendiente","Pending")}</span>
+            </div>
+            {row.next_stop && <small className={routeStyles.nextLabel}>{t("Próxima parada","Next stop")}</small>}
+            <details className="executive-delivery-documents"><summary><Icon name="invoice"/> {t("Documentos","Documents")} · {row.related_documents?.length || 1}</summary>
+              {(row.related_documents?.length ? row.related_documents : [{number:row.document,type:""}]).map((doc) =>
+                <SellerDeliveryDocument key={doc.number} companyId={companyId} number={doc.number} credit={doc.type==="CREDIT" || /^CM/i.test(doc.number)} />)}
+            </details>
+            {(row.event || row.amount != null || row.notes || row.promise_due) && <details>
+              <summary><Icon name="delivery"/> {t("Detalle de actividad","Activity detail")}</summary>
+              {row.event && <p>{activityLabels[row.event] ?? t("Actividad registrada","Recorded activity")}</p>}
+              {row.last_activity && <small>{new Date(row.last_activity).toLocaleString(t("es","en"),{timeZone:"America/New_York"})}</small>}
+              {row.amount != null && <p>{t("Cobro informado","Reported payment")} · {money.format(Number(row.amount))}</p>}
+              {row.notes && <p>{row.notes}</p>}
+              {row.promise_due && <p>{t("Promesa de pago","Payment promise")} · {new Date(row.promise_due).toLocaleString(t("es","en"),{timeZone:"America/New_York"})}</p>}
             </details>}
-          </th>
-          <td data-label={t("Ruta","Route")}>{[row.route,row.driver,row.vehicle].filter(Boolean).join(" · ")||"—"}
-            {row.portfolio_stops>0&&<div><progress aria-label={t("Progreso de mi cartera","Portfolio progress")}
-              max={row.portfolio_stops} value={row.portfolio_completed} /> <small>{row.portfolio_completed}/{row.portfolio_stops}</small></div>}</td>
-          <td data-label={t("Estado","Status")}><span className="eva-status-tag eva-tone" data-tone={row.outcome==="delivered"?"success":row.outcome==="failed"?"error":"warning"}>
-            {outcomes[row.outcome as keyof typeof outcomes]??t("Pendiente","Pending")}</span>
-            {row.next_stop&&<span className={routeStyles.nextLabel}>{t("Próxima parada","Next stop")}</span>}
-            {row.amount!=null && <> · {money.format(Number(row.amount))}</>}</td>
-          <td data-label={t("Actividad","Activity")}>{activityLabels[row.event??""]??row.event??"—"}
-            {row.last_activity && <> · {new Date(row.last_activity).toLocaleString(t("es","en"),{timeZone:"America/New_York"})}</>}
-            {row.notes&&<p>{row.notes}</p>}{row.promise_due&&<p>{t("Promesa de pago","Payment promise")} · {new Date(row.promise_due).toLocaleString(t("es","en"),{timeZone:"America/New_York"})}</p>}</td>
-        </tr>)}</tbody>
-      </table></div></>}
+          </DeliveryRow>)}</ul>
+        </section>;
+      })}</div>}
+    {customerError && <p role="alert">{t("No se pudo identificar una ficha única y autorizada para ese cliente.","Could not identify a unique authorized card for this customer.")}</p>}
+    {customer && <CustomerDialog customer={customer} companyId={companyId} account={account ?? null} internalOnly showHistory
+      onClose={() => setCustomer(undefined)} />}
   </section>;
+}
+
+function SellerDeliveryDocument({companyId,number,credit}: {companyId:string;number:string;credit:boolean}) {
+  const t = usePortalText();
+  const [document,setDocument] = useState<ExactDocument | null>();
+  async function load() {
+    try {
+      const matches = await findExactDocuments(companyId,number,"sales");
+      setDocument(matches.length === 1 ? matches[0] : null);
+    } catch { setDocument(null); }
+  }
+  return <div className="eva-delivery-document" data-tone={credit?"added":"info"}>
+    <strong>{credit?t("Crédito","Credit"):t("Factura","Invoice")} · {number}</strong>
+    {document ? <small>{t("Importe","Amount")} {exactDocumentMoney(document.amount,document.currency)}
+      {" · "}{t("Saldo","Balance")} {exactDocumentMoney(document.balance,document.currency)}</small>
+      : document === null ? <small>{t("Importe y saldo no disponibles.","Amount and balance are unavailable.")}</small>
+        : <button type="button" className="secondary" onClick={() => void load()}>{t("Ver importe y saldo","View amount and balance")}</button>}
+  </div>;
 }
 
 type RouteHistory = {

@@ -175,8 +175,7 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
   const t = usePortalText();
   const name = profile.full_name?.trim() || email.split("@")[0] || "EVA";
   const paletteOptions = [
-    { value: "blue", label: t("Azul", "Blue"), color: palettes.blue },
-    { value: "green", label: t("Verde", "Green"), color: palettes.green },
+    { value: "executive", label: t("Verde esmeralda", "Emerald green"), color: palettes.executive },
     { value: "violet", label: t("Violeta", "Violet"), color: palettes.violet },
     { value: "pink", label: t("Rosado", "Pink"), color: palettes.pink },
     ...[...new Set([...(prefs.customColors ?? []), ...(validHex(draft?.palette) ? [draft.palette] : [])])]

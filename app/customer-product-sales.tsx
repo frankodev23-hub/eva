@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { supabase } from "./client";
 import { Icon } from "./eva-icon";
+import { CustomerSummary } from "./customer-cue";
 import { importProductSalesCsv } from "./product-sales";
 
 export function ProductSalesImport({ companyId }: { companyId: string }) {
@@ -71,7 +72,9 @@ const empty = { query: "", from: "", to: "" };
 
 export function CustomerCommercialToday({ companyId, customerId }: { companyId: string; customerId: string }) {
   const [sale, setSale] = useState<{ day: string; count: number; cents: number;
-    sync: {baseline_day: string | null; modified_day: string | null; observed_at: string | null} | null }>();
+    sync: {baseline_day: string | null; current_covered?: boolean} | null } | null>();
+  const [latest, setLatest] = useState<{ number: string; date: string; amount: number | null }>();
+  const needsHistory = sale !== undefined && !sale?.count && !sale?.sync?.current_covered;
   useEffect(() => {
     if (!supabase) return;
     const client = supabase;
@@ -81,20 +84,29 @@ export function CustomerCommercialToday({ companyId, customerId }: { companyId: 
       const { data, error } = await client.rpc("eva_customer_sales_today", {
         target_company: companyId, target_customer: customerId,
       }).abortSignal(abort.signal);
-      if (!abort.signal.aborted) setSale(error ? undefined : data ?? undefined);
+      if (!abort.signal.aborted) setSale(error ? null : data ?? null);
     }
     void refresh();
     const timer = window.setInterval(refresh, 30_000);
     return () => { abort.abort(); window.clearInterval(timer); };
   }, [companyId, customerId]);
-  if (!sale?.sync) return null;
-  const captured = sale.sync.baseline_day === sale.day;
+  useEffect(() => {
+    if (!needsHistory || !supabase) return;
+    const controller = new AbortController();
+    void supabase.rpc("eva_customer_document_history", {
+      c: companyId, k: customerId, kind: "invoice", first_day: null, last_day: null, page: 0,
+    }).abortSignal(controller.signal).then(({ data, error }) => {
+      if (!controller.signal.aborted && !error) setLatest(data?.[0]?.document);
+    });
+    return () => controller.abort();
+  }, [companyId, customerId, needsHistory]);
   return <section className="card" aria-label="Facturación comercial del día">
     <h3>Facturación comercial del día</h3>
-    {(captured || sale.count > 0) && <p><strong>{dollars.format(sale.cents / 100)}</strong> · {sale.count} {sale.count === 1 ? "factura" : "facturas"}</p>}
-    <small>{captured && sale.sync.observed_at
-      ? `Provisional · última captura ${new Date(sale.sync.observed_at).toLocaleString("es-US", {timeZone:"America/New_York"})} (Nueva York)`
-      : "Captura inicial del día pendiente."}</small>
+    {sale === undefined ? <small role="status">Consultando actividad…</small> : !sale ? <small>No se pudo consultar la actividad del día.</small> :
+      sale.count || sale.sync?.current_covered ? <p><strong>{dollars.format(sale.cents / 100)}</strong> · {sale.count} {sale.count === 1 ? "factura" : "facturas"}</p>
+        : <small>Sin actividad disponible hoy. Puedes consultar facturas de otras fechas en el historial.</small>}
+    {needsHistory && latest && <p><strong>Última factura disponible</strong> · {latest.number} · {latest.date}
+      {latest.amount != null && <> · {dollars.format(latest.amount / 100)}</>}</p>}
   </section>;
 }
 
@@ -110,9 +122,8 @@ export function CustomerProductSales({ companyId, customerId, mobileCards = fals
     if (!open) return;
     const abort = new AbortController();
     setLoading(true); setError(""); setRows([]);
-    void supabase!.rpc("read_eva_customer_products", {
-      target_company: companyId, target_customer: customerId,
-      search_term: filter.query, from_day: filter.from || null, to_day: filter.to || null, page_offset: page * size,
+    void supabase!.rpc("eva_customer_product_history", {
+      c: companyId, k: customerId, term: filter.query, first_day: filter.from || null, last_day: filter.to || null, page,
     }).abortSignal(abort.signal).then((result) => {
       if (abort.signal.aborted) return;
       if (result.error) setError(result.error.message);
@@ -123,7 +134,7 @@ export function CustomerProductSales({ companyId, customerId, mobileCards = fals
   }, [open, companyId, customerId, filter, page]);
 
   return <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary>Historial de productos comprados</summary>
+    <CustomerSummary icon="folder">Historial de productos comprados</CustomerSummary>
     <form className="eva-purchase-filters" onSubmit={(event) => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
@@ -134,7 +145,7 @@ export function CustomerProductSales({ companyId, customerId, mobileCards = fals
       <label>Desde<input name="from" type="date" /></label><label>Hasta<input name="to" type="date" /></label>
       <button><Icon name="search" /> Filtrar</button>
     </form>
-    {loading ? <p role="status">Cargando compras…</p> : error ? <p role="alert">{error}</p> : !rows.length ? <p>Sin compras para estos filtros.</p> :
+    {loading ? <p role="status">Cargando compras…</p> : error ? <p role="alert">No se pudo consultar el historial de productos.</p> : !rows.length ? <p>Sin compras para estos filtros.</p> :
       <div className="table-scroll"><table className={mobileCards ? "eva-mobile-records" : undefined}>
         <thead><tr>{["Producto", "Código", "Cantidad", "Precio unitario", "Fecha", "Factura", "Vendedor", "Total"].map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
         <tbody>{rows.slice(0,size).map((row) => <tr key={row.row_key}>

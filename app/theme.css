@@ -184,22 +184,6 @@ html[data-theme="dark"] .billing-results tbody tr[data-route-added]:hover { back
 .eva-dashboard-heading { display: flex; justify-content: space-between; align-items: center; gap: .55rem; flex-wrap: wrap; }
 .eva-dashboard-heading h1 { margin: 0; font-size: clamp(1.45rem, 2.7vw, 2rem); letter-spacing: -.025em; }
 .eva-dashboard-heading small { color: var(--muted); }
-.eva-dashboard-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .65rem; margin-block: .35rem; }
-.eva-dashboard-metrics > div, .business-metrics > button {
-  --metric-color: #5141a0; --metric-bg: #ede8ff;
-  display: flex; align-items: center; text-align: start; gap: .62rem;
-  border: 1px solid var(--border); border-top: 3px solid var(--metric-color);
-  border-radius: .75rem; background: var(--surface); padding: .75rem;
-}
-.eva-dashboard-metrics > :nth-child(2), .business-metrics > :nth-child(2) { --metric-color: #086c87; --metric-bg: #dcf4fb; }
-.eva-dashboard-metrics > :nth-child(3), .business-metrics > :nth-child(3) { --metric-color: #9c4a0a; --metric-bg: #ffefd8; }
-.eva-dashboard-metrics > :nth-child(4), .business-metrics > :nth-child(4) { --metric-color: #a33164; --metric-bg: #ffe5f1; }
-.eva-dashboard-metrics .metric-icon, .business-metrics .metric-icon {
-  display: grid; place-items: center; flex: 0 0 2rem; height: 2rem;
-  border-radius: .6rem; color: var(--metric-color); background: var(--metric-bg);
-}
-.eva-dashboard-metrics strong { display: block; font-size: 1.2rem; font-variant-numeric: tabular-nums; }
-.business-metrics > button strong { margin-inline-start: auto; color: var(--ink); }
 .eva-dashboard-chart { display: grid; gap: .4rem; }
 .eva-chart-row { display: grid; grid-template-columns: 5rem minmax(0, 1fr) max-content; align-items: center; gap: .6rem; font-size: .86rem; }
 .eva-chart-row progress { width: 100%; height: .65rem; accent-color: #7960d3; }

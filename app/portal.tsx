@@ -10,6 +10,8 @@ import { WorkbenchChart } from "./workbench-chart";
 import type { Session } from "@supabase/supabase-js";
 import Link from "next/link";
 import { EvaBrand } from "./eva-brand";
+import { AppShell, RoleNavigation } from "./executive-shell";
+import { MetricLink, PageHeader } from "./executive-components";
 import { createPortal } from "react-dom";
 import { action, message, supabase } from "./client";
 import { CustomerCatalog } from "./customer-catalog";
@@ -58,8 +60,6 @@ function Section({ title, children, className = "" }: { title: string; children:
 }
 
 export function Portal({ mode }: { mode: PortalMode }) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuButton = useRef<HTMLButtonElement>(null);
   const main = useRef<HTMLElement>(null);
   const [language, setLanguage] = useState<"es" | "en">("es");
   const [session, setSession] = useState<Session | null>(null);
@@ -72,50 +72,23 @@ export function Portal({ mode }: { mode: PortalMode }) {
     if (!supabase) return;
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, current) => {
       setSession(current);
-      if (!current) setMenuOpen(false);
       setReady(true);
     });
     return () => subscription.unsubscribe();
   }, []);
-  useEffect(() => {
-    if (!navigation) return;
-    function closeAfterSelection(event: MouseEvent) {
-      if (event.target instanceof Element && event.target.closest(".business-navigation button") &&
-          window.matchMedia("(max-width: 760px)").matches) {
-        setMenuOpen(false);
-        main.current?.focus();
-      }
-    }
-    navigation.addEventListener("click", closeAfterSelection);
-    return () => navigation.removeEventListener("click", closeAfterSelection);
-  }, [navigation]);
   return <PortalLanguage.Provider value={language}>
-    <div className="eva-workspace-shell" data-authenticated={!!session}>
-    <a className="eva-skip-link" href="#eva-main">{language === "en" ? "Skip to content" : "Ir al contenido"}</a>
-    <header className="portal-header eva-topbar" data-authenticated={!!session}>
-      <div className="portal-brand"><EvaBrand /><span ref={setBranding} /></div>
-      {session && <button ref={menuButton} type="button" className="secondary eva-menu-toggle" aria-label={language === "es" ? "Menú" : "Menu"}
-        aria-controls="eva-portal-menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
-        <Icon name={menuOpen ? "close" : "menu"} />
-      </button>}
-      <div id="eva-portal-menu" className="eva-portal-menu" data-session={!!session} data-open={menuOpen}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape" || event.defaultPrevented || !menuOpen) return;
-          setMenuOpen(false);
-          menuButton.current?.focus();
-        }}>
-      <div className="eva-search-slot" ref={setSearchSlot} />
-      <div className="portal-navigation" ref={setNavigation} />
-      <div className="session"><div className="eva-header-actions" ref={setSyncSlot} />
-        {session ? <AccountMenu key={session.user.id} userId={session.user.id} email={session.user.email ?? ""} profile={session.user.user_metadata} setLanguage={setLanguage} /> : <ThemeButton />}
-      </div></div></header>
-    <main id="eva-main" ref={main} tabIndex={-1} className="eva-portal-content">
+    <AppShell authenticated={Boolean(session)} contentRef={main}
+      brand={<><EvaBrand /><span ref={setBranding}/></>}
+      navigation={<div ref={setNavigation}/>}
+      search={<div className="eva-search-slot" ref={setSearchSlot}/>}
+      account={<><div className="eva-header-actions" ref={setSyncSlot}/>
+        {session ? <AccountMenu key={session.user.id} userId={session.user.id} email={session.user.email ?? ""}
+          profile={session.user.user_metadata} setLanguage={setLanguage}/> : <ThemeButton/>}</>}>
       {!supabase ? <p role="alert">Configura las variables públicas de Supabase para iniciar EVA.</p>
         : !ready ? <Loading>Cargando sesión…</Loading>
         : session ? <Workspace key={session.user.id} session={session} mode={mode} branding={branding} navigation={navigation} searchSlot={searchSlot} syncSlot={syncSlot} />
         : <Login mode={mode} />}
-    </main>
-    </div>
+    </AppShell>
   </PortalLanguage.Provider>;
 }
 
@@ -362,8 +335,27 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
 
   useEffect(() => {
     const controller = new AbortController();
-    void loadAccess(controller.signal).catch((reason) => { if (!controller.signal.aborted) setAccessError(message(reason)); });
-    return () => controller.abort();
+    let checking = false;
+    async function refresh() {
+      if (checking || document.hidden) return;
+      checking = true;
+      try {
+        await loadAccess(controller.signal);
+        if (!controller.signal.aborted) setAccessError("");
+      } catch (reason) {
+        if (!controller.signal.aborted) setAccessError(message(reason));
+      } finally { checking = false; }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 30_000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, [loadAccess]);
 
   useEffect(() => {
@@ -436,7 +428,9 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   const dispatchRole = roleLabels.some((label) => ["despacho", "despachos", "dispatch"].includes(label));
   const routeOnly = driverRole && !billingRole && !collectionRole && !creditRole && !salesRole && !salesManagement && !dispatchRole;
   const employeeLocations = [current?.customer_location, ...(current?.additional_locations ?? [])]
-    .filter((location): location is string => Boolean(location));
+    .filter((location): location is string => Boolean(location?.trim()));
+  const portfolioKey = JSON.stringify([id, current?.user_id, current?.sales_rep, current?.role_id,
+    [...(current?.additional_role_ids ?? [])].sort(), [...employeeLocations].sort()]);
   const receivablesOperator = { company, user: session.user.id, token: session.access_token };
   const drivers = members.filter((member) =>
     [member.role_id, ...member.additional_role_ids].some((roleId) => assignmentType(findRole(roleId)?.name) === "driver"));
@@ -447,7 +441,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       : employeePanel === "receivables" && collectionRole ? "collections"
       : sellerWorkspace ? "sales" : collectionRole ? "collections" : billingRole ? "billing" : "general";
   const search = searchSlot && createPortal(
-    <GlobalSearch key={id + ":" + documentContext} company={company} context={documentContext}
+    <GlobalSearch key={sellerWorkspace ? portfolioKey + documentContext : id + ":" + documentContext} company={company} context={documentContext}
       sellerOnly={sellerWorkspace && documentContext === "sales"} allowNetSuite={adminSearch || documentContext === "billing"} />,
     searchSlot,
   );
@@ -473,16 +467,16 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       const showCollections = collectionRole && employeePanel === "receivables";
       const showDriver = driverRole && employeePanel === "deliveries";
       const showDispatch = dispatchRole && employeePanel === "dispatch";
-      const sellerMenu = <nav className="business-navigation eva-seller-navigation" aria-label="Panel del vendedor">
-        <button className="secondary" aria-current={!showCustomers && !showAgenda && !showNotices && !showRoute && !showDeliveries && !showBilling && !showCredits && !showCollections && !showDriver && !showDispatch ? "page" : undefined}
+      const sellerMenu = <RoleNavigation label={t("Panel del vendedor","Sales workspace")}>
+        <button data-mobile-main className="secondary" aria-current={!showCustomers && !showAgenda && !showNotices && !showRoute && !showDeliveries && !showBilling && !showCredits && !showCollections && !showDriver && !showDispatch ? "page" : undefined}
           onClick={() => setEmployeePanel("visits")}><Icon name="sales" />{personal ? t("Mis ventas", "My sales") : t("Ventas General", "Company sales")}</button>
-        {personal && <><button className="secondary" aria-current={showCustomers ? "page" : undefined}
+        {personal && <><button data-mobile-main className="secondary" aria-current={showCustomers ? "page" : undefined}
           onClick={() => setEmployeePanel("customers")}><Icon name="people" />{t("Mis clientes", "My customers")}</button>
         <button className="secondary" aria-current={showAgenda ? "page" : undefined}
           onClick={() => setEmployeePanel("agenda")}><Icon name="calendar" />{t("Mis recordatorios", "My reminders")}</button>
-        <button className="secondary" aria-current={showDeliveries ? "page" : undefined}
+        <button data-mobile-main className="secondary" aria-current={showDeliveries ? "page" : undefined}
           onClick={() => setEmployeePanel("seller-deliveries")}><Icon name="truck" />{t("Entregas de mis clientes", "Customer deliveries")}</button>
-        <button className="secondary" aria-current={showRoute ? "page" : undefined}
+        <button data-mobile-main className="secondary" aria-current={showRoute ? "page" : undefined}
           onClick={() => setEmployeePanel("seller-route")}><Icon name="route" />{t("Mi rutero", "My route planner")}</button></>}
         {billingRole && <button className="secondary" aria-current={showBilling ? "page" : undefined}
           onClick={() => setEmployeePanel("billing")}><Icon name="invoice" />{t("Facturación", "Billing")}</button>}
@@ -494,7 +488,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
           onClick={() => setEmployeePanel("deliveries")}><Icon name="truck" />{t("Mis entregas", "My deliveries")}</button>}
         {dispatchRole && <button className="secondary" aria-current={showDispatch ? "page" : undefined}
           onClick={() => setEmployeePanel("dispatch")}><Icon name="route" />{t("Despachos", "Dispatch")}</button>}
-      </nav>;
+      </RoleNavigation>;
       return <>
         {search}
         {syncSlot && createPortal(<>{personal && <NotificationBell company={id} onOpen={() => setEmployeePanel("notifications")} />}</>, syncSlot)}
@@ -507,12 +501,18 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
               showCollections ? <ReceivablesDashboard key={id} companyId={id} revision={syncRevision} scoped assignedLocations={employeeLocations} operator={receivablesOperator} /> :
               showDriver ? <DriverWorkspace companyId={id} account={company.netsuite_account} /> :
               showDispatch ? <LogisticsCenter companyId={id} locations={employeeLocations} management={false} /> :
-              showNotices ? <Notifications company={id} /> : showRoute ?
+              showNotices ? <Notifications key={portfolioKey} company={id} sellerAccount={personal ? company.netsuite_account : undefined} /> :
+              personal && (!current.sales_rep?.trim() || !employeeLocations.length)
+                ? <section className="card" role="status"><h2>{t("Cartera comercial sin acceso", "Sales portfolio unavailable")}</h2>
+                    <p>{!current.sales_rep?.trim()
+                      ? t("Pide a Administración que vincule tu cuenta con un vendedor.", "Ask Administration to link your account to a sales rep.")
+                      : t("Pide a Administración que te asigne una locación de tu cartera.", "Ask Administration to assign a location from your portfolio.")}</p></section>
+                : showRoute ?
               <SalesVisitBoard companyId={id} account={company.netsuite_account} personal canEdit showSummary /> : showDeliveries ?
-              <SellerDeliveries companyId={id} /> : (showCustomers || showAgenda) ?
-              <CustomerCatalog company={company} token={session.access_token} user={session.user.id}
+              <SellerDeliveries key={portfolioKey} companyId={id} account={company.netsuite_account} /> : (showCustomers || showAgenda) ?
+              <CustomerCatalog key={portfolioKey} company={company} token={session.access_token} user={session.user.id}
                 mode="sales" view={showAgenda ? "agenda" : "clients"} catalogRevision={syncRevision} /> :
-              <SalesDashboard companyId={id} cad={company.netsuite_account === "5616726"}
+              <SalesDashboard key={personal ? portfolioKey : id} companyId={id} cad={company.netsuite_account === "5616726"}
                 account={company.netsuite_account} personal={personal} assignedLocations={employeeLocations} canEditVisits={personal} revision={syncRevision} />}
           </div>
         </div>
@@ -532,7 +532,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       {master}
       {(!driverRole || billingRole || collectionRole || creditRole || salesRole) && search}
       {!routeOnly && chatEntry}
-      {navigation && createPortal(<nav className="business-navigation" aria-label="Panel del empleado">
+      {navigation && createPortal(<RoleNavigation label={t("Panel del empleado","Employee workspace")}>
         {billingRole && <button className="secondary" aria-current={activePanel === "billing" ? "page" : undefined}
           onClick={() => setEmployeePanel("billing")}><Icon name="invoice" />{t("Facturación", "Billing")}</button>}
         {creditRole && <button className="secondary" aria-current={activePanel === "credits" ? "page" : undefined}
@@ -551,7 +551,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
           onClick={() => setEmployeePanel("agenda")}><Icon name="calendar" />{t("Agenda", "Calendar")}</button></>}
         <button className="secondary" aria-current={activePanel === "notifications" ? "page" : undefined}
           onClick={() => setEmployeePanel("notifications")}><Icon name="bell" />{t("Avisos", "Notifications")}</button>
-      </nav>, navigation)}
+      </RoleNavigation>, navigation)}
       {billingRole && <div hidden={activePanel !== "billing"}>
         <Billing company={company} user={session.user.id} token={session.access_token} territory={current?.customer_location} active={activePanel === "billing"} />
       </div>}
@@ -595,23 +595,23 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     {master}
     {search}
       {chatEntry}
-    {navigation && createPortal(<nav className="business-navigation" aria-label="Control de empresa">
-      <button className="secondary" aria-current={panel === "dashboard" ? "page" : undefined} onClick={() => setPanel("dashboard")}><Icon name="grid" />{t("Inicio", "Home")}</button>
-      <button className="secondary" aria-current={panel === "customers" ? "page" : undefined} onClick={() => setPanel("customers")}><Icon name="people" />{t("Clientes", "Customers")}</button>
-      {company.netsuite_account === "5616726" && <button className="secondary" aria-current={panel === "receivables" ? "page" : undefined}
+    {navigation && createPortal(<RoleNavigation label={t("Control de empresa","Business workspace")}>
+      <button data-mobile-main className="secondary" aria-current={panel === "dashboard" ? "page" : undefined} onClick={() => setPanel("dashboard")}><Icon name="grid" />{t("Inicio", "Home")}</button>
+      <button data-mobile-main className="secondary" data-nav-group="commercial" aria-current={panel === "customers" ? "page" : undefined} onClick={() => setPanel("customers")}><Icon name="people" />{t("Clientes", "Customers")}</button>
+      {company.netsuite_account === "5616726" && <button className="secondary" data-nav-group="commercial" aria-current={panel === "receivables" ? "page" : undefined}
         onClick={() => setPanel("receivables")}><Icon name="invoice" />{t("Cobranzas", "Receivables")}</button>}
-      <button className="secondary" aria-current={panel === "sales" ? "page" : undefined}
+      <button data-mobile-main className="secondary" data-nav-group="commercial" aria-current={panel === "sales" ? "page" : undefined}
         onClick={() => setPanel("sales")}><Icon name="sales" />{t("Ventas General", "Company sales")}</button>
-      <button className="secondary" aria-current={panel === "drivers" ? "page" : undefined} onClick={() => setPanel("drivers")}><Icon name="truck" />{t("Conductores", "Drivers")}</button>
-      <button className="secondary" aria-current={panel === "sellers" ? "page" : undefined} onClick={() => setPanel("sellers")}><Icon name="people" />{t("Vendedores", "Sales reps")}</button>
-      <button className="secondary" aria-current={panel === "billing" ? "page" : undefined} onClick={() => setPanel("billing")}><Icon name="invoice" />{t("Facturación", "Billing")}</button>
-      {company.netsuite_account === "5616726" && <button className="secondary" aria-current={panel === "credits" ? "page" : undefined} onClick={() => setPanel("credits")}><Icon name="invoice" />{t("Créditos y Retornos", "Credits and returns")}</button>}
+      <button className="secondary" data-nav-group="operations" aria-current={panel === "drivers" ? "page" : undefined} onClick={() => setPanel("drivers")}><Icon name="truck" />{t("Conductores", "Drivers")}</button>
+      <button className="secondary" data-nav-group="commercial" aria-current={panel === "sellers" ? "page" : undefined} onClick={() => setPanel("sellers")}><Icon name="people" />{t("Vendedores", "Sales reps")}</button>
+      <button data-mobile-main className="secondary" data-nav-group="operations" aria-current={panel === "billing" ? "page" : undefined} onClick={() => setPanel("billing")}><Icon name="invoice" />{t("Facturación", "Billing")}</button>
+      {company.netsuite_account === "5616726" && <button className="secondary" data-nav-group="operations" aria-current={panel === "credits" ? "page" : undefined} onClick={() => setPanel("credits")}><Icon name="invoice" />{t("Créditos y Retornos", "Credits and returns")}</button>}
       <button className="secondary" aria-current={panel === "notifications" ? "page" : undefined} onClick={() => setPanel("notifications")}><Icon name="bell" />{t("Avisos", "Notifications")}</button>
-      <button className="secondary" aria-current={panel === "team" ? "page" : undefined} onClick={() => setPanel("team")}><Icon name="people" />{t("Equipo", "Team")}</button>
-      <button className="secondary" aria-current={panel === "route-catalog" ? "page" : undefined} onClick={() => setPanel("route-catalog")}><Icon name="route" />{t("Catálogo de rutas", "Routes")}</button>
-      <button className="secondary" aria-current={panel === "config" ? "page" : undefined}
+      <button className="secondary" data-nav-group="administration" aria-current={panel === "team" ? "page" : undefined} onClick={() => setPanel("team")}><Icon name="people" />{t("Equipo", "Team")}</button>
+      <button className="secondary" data-nav-group="operations" aria-current={panel === "route-catalog" ? "page" : undefined} onClick={() => setPanel("route-catalog")}><Icon name="route" />{t("Catálogo de rutas", "Routes")}</button>
+      <button className="secondary" data-nav-group="administration" aria-current={panel === "config" ? "page" : undefined}
         onClick={() => setPanel("config")}><Icon name="settings" />{t("Config", "Settings")}</button>
-    </nav>, navigation)}
+    </RoleNavigation>, navigation)}
     {panel === "receivables" && company.netsuite_account === "5616726" && <ReceivablesDashboard key={id} revision={syncRevision} companyId={id} operator={receivablesOperator} />}
     {needsTeam && !data && (adminError ? <div role="alert">{adminError} <button type="button" onClick={() => {
       setAdminError(""); void loadTeam().catch((reason) => setAdminError(message(reason)));
@@ -797,12 +797,10 @@ function BusinessDashboard({ company, onNavigate }: {
     { label: t("Conductores activos", "Active drivers"), icon: "truck", value: stats.drivers, target: "drivers" },
   ] as const;
   return <>
-    <div className="eva-dashboard-heading"><h1>{t("Inicio", "Home")}</h1></div>
-    <section aria-label={t("Indicadores de la empresa", "Company metrics")} className="business-metrics">
-      {metrics.map(({ label, icon, value, target }) => <button className="card business-metric" key={label}
-        onClick={() => onNavigate(target)}>
-        <span className="metric-icon"><Icon name={icon} /></span><span>{label}</span><strong>{value.toLocaleString(locale)}</strong>
-      </button>)}
+    <PageHeader title={t("Inicio", "Home")}/>
+    <section aria-label={t("Indicadores de la empresa", "Company metrics")} className="executive-metric-links">
+      {metrics.map(({label,icon,value,target}) => <MetricLink key={target} label={label} icon={icon}
+        value={value.toLocaleString(locale)} onClick={() => onNavigate(target)}/>)}
     </section>
     <div className="eva-workbench-pair business-sections">
       <Section title={t("Pendientes del equipo", "Team to-dos")}>
@@ -983,9 +981,9 @@ function AssignmentFields({ roles, locations, salesReps, member, driverChoices, 
   const [selectedDriver, setSelectedDriver] = useState<string>();
   const mainName = displayRoleName(roles.find((role) => role.id === roleId)?.name);
   const hasDriver = hasKind("driver");
-  const mainLocation = kind === "location" || kind === "driver" || Boolean(member && hasDriver);
-  const invitedDriverLocation = !member && kind === "driver";
   const hasSeller = hasKind("sales");
+  const mainLocation = kind === "location" || kind === "driver" || hasSeller || Boolean(member && hasDriver);
+  const invitedDriverLocation = !member && kind === "driver";
   const driver = driverChoices?.find((item) => item.id === (selectedDriver ?? currentDriver));
   const locationKey = (value: string) => value.trim().toLocaleLowerCase();
   const hasDriverLocation = !driver?.location || [primaryLocation, ...selectedLocations].some((loc) =>
@@ -1032,7 +1030,7 @@ function AssignmentFields({ roles, locations, salesReps, member, driverChoices, 
         primary={t("Rol principal", "Primary role") + " · " + mainName} />
       {mainLocation && <label>{invitedDriverLocation ? t("Locación del conductor", "Driver location") : t("Locación principal", "Primary location")}
         <select name={invitedDriverLocation ? "driver_location" : "location"} value={primaryLocation}
-          required={!member && (kind === "location" || kind === "driver")}
+          required={(!member && (kind === "location" || kind === "driver")) || (hasSeller && !selectedLocations.length)}
           onChange={(event) => selectPrimary(event.target.value)}>
           <option value="">{t("Sin locación asignada", "No assigned location")}</option>
           {[...new Set([primaryLocation, ...locations.map(({ location }) => location)])].filter(Boolean)
@@ -1050,7 +1048,7 @@ function AssignmentFields({ roles, locations, salesReps, member, driverChoices, 
           }))} />
     </>}
     {(hasDriver || hasSeller) && <fieldset><legend>{t("Vinculaciones operativas", "Operational links")}</legend>
-      {hasSeller && <label>{t("Vendedor", "Sales rep")}<select name="sales_rep" defaultValue={member?.sales_rep ?? ""} required={!member}>
+      {hasSeller && <label>{t("Vendedor", "Sales rep")}<select name="sales_rep" defaultValue={member?.sales_rep ?? ""} required>
         <option value="">{t("Seleccionar", "Select")}</option>
         {[...new Set([member?.sales_rep, ...salesReps.map(({ sales_rep }) => sales_rep)])].filter(Boolean)
           .map((rep) => <option key={rep}>{rep}</option>)}

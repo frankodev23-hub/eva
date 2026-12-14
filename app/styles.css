@@ -86,10 +86,6 @@ td:last-child { min-width: 13rem; }
 .calendar-day small { line-height: 1; padding: .12rem .27rem; border-radius: 1rem; color: #342383; background: #e8e3fa; }
 .business-navigation { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
 .business-navigation [aria-current="page"] { background: var(--accent); color: white; }
-.business-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .9rem; margin: 1rem 0; }
-.business-metric { color: var(--ink); text-align: left; display: grid; gap: .5rem; margin: 0; }
-.business-metric:hover { border-color: var(--accent); }
-.business-metric strong { color: var(--accent); font-size: 1.9rem; }
 .business-totals { display: grid; gap: .55rem; }
 .business-totals div { display: flex; gap: 1rem; justify-content: space-between; }
 .business-totals dd { margin: 0; font-weight: 650; }

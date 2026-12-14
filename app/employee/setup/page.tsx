@@ -115,7 +115,8 @@ export default function EmployeeSetup() {
     }
   }
 
-  return <main><section className="login" aria-labelledby="activation-heading">
+  return <main className="executive-access"><section className="login eva-signin" aria-labelledby="activation-heading">
+    <img src="/eva-mark.svg" width={44} height={44} alt="" />
     <h1 id="activation-heading">Activa tu cuenta en EVA</h1>
     {error && <p role="alert">{error}</p>}
     {success ? <>
