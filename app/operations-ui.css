@@ -555,3 +555,56 @@
 }
 .eva-option input[type="checkbox"] { flex: 0 0 1rem; width: 1rem; height: 1rem; min-height: 0; padding: 0; margin: 0; accent-color: var(--action); }
 .eva-options-grid label.eva-option:has(input:checked) { background: var(--accent-soft); color: var(--accent-ink); border-color: var(--accent); }
+.eva-topbar {
+  padding-top: max(.55rem, env(safe-area-inset-top));
+  padding-left: max(.65rem, env(safe-area-inset-left));
+  padding-right: max(.65rem, env(safe-area-inset-right));
+}
+.eva-portal-content {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  padding-bottom: max(.75rem, env(safe-area-inset-bottom));
+}
+dialog.eva-profile-dialog[open], dialog.customer-dialog[open] {
+  max-block-size: calc(100dvh - max(1.5rem, env(safe-area-inset-top)) - max(1.5rem, env(safe-area-inset-bottom)));
+  overscroll-behavior: contain;
+}
+dialog.eva-profile-dialog > header > h2 { display: flex; align-items: center; gap: .4rem; }
+@media (hover: none) and (pointer: coarse) {
+  .eva-portal-content :is(input:not([type="checkbox"]):not([type="radio"]),select,textarea),
+  dialog :is(input:not([type="checkbox"]):not([type="radio"]),select,textarea) { font-size: max(16px, 1em); }
+  .eva-portal-content .eva-icon-action { min-block-size: 44px; min-inline-size: 44px; }
+}
+
+:root {
+  --eva-success: #14714b;
+  --eva-info: #1f62a0;
+  --eva-warning: #8a4c08;
+  --eva-error: #a02e39;
+  --eva-scheduled: #6d49a3;
+  --eva-working: #087276;
+  --eva-added: #a23f68;
+}
+:root[data-theme="dark"] {
+  --eva-success: #77d7a9;
+  --eva-info: #95c9ff;
+  --eva-warning: #ffd098;
+  --eva-error: #ffabb3;
+  --eva-scheduled: #d1b4ff;
+  --eva-working: #70dadb;
+  --eva-added: #ffb2d2;
+}
+[data-tone="success"] { --eva-state: var(--eva-success); }
+[data-tone="info"] { --eva-state: var(--eva-info); }
+[data-tone="warning"] { --eva-state: var(--eva-warning); }
+[data-tone="error"] { --eva-state: var(--eva-error); }
+[data-tone="scheduled"] { --eva-state: var(--eva-scheduled); }
+[data-tone="working"] { --eva-state: var(--eva-working); }
+[data-tone="added"] { --eva-state: var(--eva-added); }
+.eva-tone {
+  color: var(--eva-state, var(--ink));
+  background: color-mix(in srgb, var(--eva-state, var(--border)) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--eva-state, var(--border)) 32%, var(--border));
+  border-radius: .55rem;
+}
+.eva-status-tag { display: inline-block; padding: .15rem .4rem; font-size: .8rem; }

@@ -65,7 +65,13 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [notices, setNotices] = useState<RouteNotice[]>([]);
   const [noticeError, setNoticeError] = useState(false);
+  const [noticesOpen, setNoticesOpen] = useState(false);
   const currentDay = today();
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get("day");
+    if (requested && /^\d{4}-\d{2}-\d{2}$/.test(requested) && requested.slice(0,4) >= "0002" &&
+      Number.isFinite(Date.parse(requested)) && new Date(requested + "T00:00:00Z").toISOString().slice(0,10) === requested) setDay(requested);
+  }, []);
   const future = day > currentDay;
   const first = weekStart(monthStart(day));
   const last = shiftDay(weekStart(shiftDay(monthStart(day, 1), -1)), 6);
@@ -161,6 +167,7 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
     setEditing(undefined); setEventStop(undefined); setSellerStop(undefined); setCustomer(undefined); setDay(value);
   }
 
+  const unread = notices.filter((notice) => !notice.read_at).length;
   return <section className={routeStyles.workspace}>
     <div className={routeStyles.heading}>
       <h2><Icon name="truck" /> {t("Mi ruta", "My route")}</h2>
@@ -172,6 +179,9 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
         </button>
         <button type="button" className="secondary" aria-label={t("Día siguiente", "Next day")} onClick={() => changeDay(shiftDay(day,1))}><Icon name="right" /></button>
       </div>
+      <button type="button" className={`secondary eva-notification-bell ${routeStyles.noticeBell}`}
+        aria-haspopup="dialog" aria-label={t("Avisos de rutas", "Route notices") + (unread ? ` · ${unread}` : "")}
+        onClick={() => setNoticesOpen(true)}><Icon name="bell" />{!!unread && <span>{unread}</span>}</button>
     </div>
     {calendarOpen && <DeliveryDialog title={t("Calendario de rutas", "Route calendar")} onClose={() => setCalendarOpen(false)} compact>
       <div className={routeStyles.calendar}>
@@ -202,21 +212,24 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
     </nav>
     {visibleDates?.error && <p role="status">{t("No se pudieron marcar los días con rutas.", "Route dates could not be marked.")}</p>}
     </div></DeliveryDialog>}
-    <details className={routeStyles.completed}>
-      <summary>{t("Avisos de rutas", "Route notices")} · {notices.filter((notice) => !notice.read_at).length}</summary>
+    {noticesOpen && <DeliveryDialog title={t("Avisos de rutas", "Route notices")} onClose={() => setNoticesOpen(false)} compact>
       {noticeError && <p role="status">{t("No se pudieron cargar los avisos.", "Route notices could not be loaded.")}</p>}
-      {notices.map((notice) => <button key={notice.id} type="button" className="secondary" onClick={async () => {
+      {!noticeError && !notices.length && <p>{t("No hay avisos de ruta.", "No route notices.")}</p>}
+      <ul className={routeStyles.noticeList}>{notices.map((notice) => <li key={notice.id}>
+        <button type="button" className="secondary" data-tone={notice.event==="cancelled" ? "error" : notice.event==="assigned" ? "success" : "info"}
+          data-unread={!notice.read_at} onClick={async () => {
         changeDay(notice.day);
+        setNoticesOpen(false);
         if (notice.read_at) return;
         const { error } = await supabase!.rpc("eva_read_route_notice", { c: companyId, notice_id: notice.id });
         if (error) setNoticeError(true);
         else setNotices((previous) => previous.map((item) => item.id === notice.id ? { ...item, read_at: new Date().toISOString() } : item));
       }}>
-        <span>{notice.event === "assigned" ? t("Asignada", "Assigned") : notice.event === "cancelled" ? t("Cancelada", "Cancelled")
+        <Icon name={notice.event==="cancelled" ? "alert" : "route"} /><span>{notice.event === "assigned" ? t("Asignada", "Assigned") : notice.event === "cancelled" ? t("Cancelada", "Cancelled")
           : notice.event === "reassigned" ? t("Reasignada", "Reassigned") : t("Actualizada", "Updated")} · {notice.route}</span>
         <small>{dayLabel.format(new Date(notice.day + "T00:00:00Z"))} · {notice.stops} {t("paradas", "stops")}</small>
-      </button>)}
-    </details>
+      </button></li>)}</ul>
+    </DeliveryDialog>}
     {future && <p role="status">{t("Ruta futura. Podrás registrar actividad desde la fecha de la ruta.", "Future route. Activity opens on the route date.")}</p>}
     {!current ? <p role="status">Cargando ruta…</p> : current.error ? <p role="alert">{current.error}</p>
       : !routes.size && <div className={routeStyles.empty}>
@@ -243,7 +256,7 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
             const operation = operationalStatus.get(stopKey);
             const phone = String(stop.fields?.Phone ?? stop.fields?.["Main Phone"] ?? "").replace(/[^0-9+]/g, "");
             const missed = !delivery?.outcome && index < lastRecorded;
-            const state = delivery?.outcome ?? (missed ? "missed" : "pending");
+            const state = delivery?.outcome ?? (event?.kind === "issue" ? "issue" : operation ?? (missed ? "missed" : "pending"));
             const status = operation === "en_route" || operation === "rescheduled" ? activityLabels[operation] :
               outcomes[delivery?.outcome as keyof typeof outcomes] ?? (missed ? "Falta registrar esta parada" : "Pendiente");
             return <article className={routeStyles.stop} key={stop.row_key} data-state={state} data-next={index === nextStop}>
@@ -253,31 +266,46 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
                 <p>{stop.invoice} · {status}</p>
                 <p title={address}><Icon name="mapPin" />{address || "Dirección sin registrar"}</p>
                 {event && <small>{activityLabels[event.kind] ?? event.kind} · {new Date(event.recorded_at).toLocaleString("es-US")}</small>}
-                <div className={routeStyles.contactLinks}>
-                  {address && <a href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer">Navegar</a>}
-                  {phone && <a href={`tel:${phone}`}>Llamar al cliente</a>}
-                </div>
               </div>
-              <div className={routeStyles.actions}>
-                {!future && <button type="button" className="secondary" aria-label={`Registrar actividad de ${name}`} title="Registrar actividad"
+              <div className={routeStyles.actions} role="group" aria-label={t("Acciones de parada", "Stop actions")}>
+                {address && <a aria-label={t("Navegar a", "Navigate to") + " " + name}
+                  href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer"><Icon name="mapPin" /></a>}
+                {phone && <a href={`tel:${phone}`} aria-label={t("Llamar a", "Call") + " " + name}><Icon name="phone" /></a>}
+                {!future && <button type="button" className="secondary" disabled={!entry} aria-label={t("Contactar vendedor de", "Contact sales rep for") + " " + name}
+                  onClick={() => setSellerStop(stop)}><Icon name="people" /></button>}
+                <button type="button" className="secondary" disabled={!entry} aria-label={t("Consultar documentos de", "View documents for") + " " + name}
+                  onClick={() => entry && setCustomer({ details: entry, stop: { day, sheet, row: stop.row_key } })}><Icon name="invoice" /></button>
+                {!future && <button type="button" className="secondary" aria-label={t("Registrar actividad de", "Record activity for") + " " + name}
                   onClick={() => setEventStop(stop)}><Icon name="calendar" /></button>}
-                <button type="button" className="secondary" disabled={!entry} aria-label={`Ver ficha de ${name}`} title="Ver ficha"
-                  onClick={() => entry && setCustomer({ details: entry, stop: { day, sheet, row: stop.row_key } })}><Icon name="view" /></button>
-                <button type="button" className="secondary" disabled={!entry} aria-label={`Llamar al vendedor de ${name}`} title="Llamar al vendedor"
-                  onClick={() => setSellerStop(stop)}><Icon name="people" /></button>
                 {!future && <button type="button" className="secondary" data-register aria-label={delivery?.outcome ? `Editar entrega de ${name}` : `Registrar entrega de ${name}`}
                   title={missed ? "Falta registrar" : delivery?.outcome ? "Editar entrega" : "Registrar entrega"}
                   onClick={() => setEditing(stop)}><Icon name={missed ? "alert" : delivery?.outcome ? "edit" : "delivery"} /></button>}
               </div>
             </article>;
           });
-      const completed = cards.filter((_,i) => deliveries.get(JSON.stringify([sheet,stops[i].row_key]))?.outcome === "delivered");
-      const pending = cards.filter((_,i) => deliveries.get(JSON.stringify([sheet,stops[i].row_key]))?.outcome !== "delivered");
+      const groups: { indexes: number[]; key: string; completed: boolean }[] = [];
+      stops.forEach((stop,index) => {
+        const complete = deliveries.get(JSON.stringify([sheet,stop.row_key]))?.outcome === "delivered";
+        const address = stop.fields?.["Shipping Address"] ?? stop.fields?.["Billing Address"];
+        const groupKey = stop.customer_id && address ? JSON.stringify([stop.customer_id,address]) : stop.row_key;
+        const prior = groups.at(-1);
+        if (prior?.key === groupKey && prior.completed === complete) prior.indexes.push(index);
+        else groups.push({ indexes: [index], key: groupKey, completed: complete });
+      });
+      function renderStops(complete: boolean) {
+        return groups.filter((group) => group.completed === complete).map(({indexes}) => indexes.length === 1 ? cards[indexes[0]]
+          : <details className={routeStyles.completed} key={stops[indexes[0]].row_key} open={indexes.includes(nextStop) || undefined}>
+            <summary>{stops[indexes[0]].customer} · {indexes.length} {t("documentos", "documents")}</summary>
+            <div className={routeStyles.stops}>{indexes.map((index) => cards[index])}</div>
+          </details>);
+      }
+      const completed = renderStops(true);
+      const pending = renderStops(false);
       return <section key={sheet} className={routeStyles.group}>
         <h3><Icon name="route" /> {stops[0].route || t("Hoja de ruta", "Route sheet")} <small>{stops.length}</small></h3>
         <div className={routeStyles.stops}>{pending}</div>
         {completed.length > 0 && <details className={routeStyles.completed}>
-          <summary>{t("Entregas completadas", "Completed deliveries")} · {completed.length}</summary>
+          <summary>{t("Entregas completadas", "Completed deliveries")} · {groups.filter((group) => group.completed).reduce((count, group) => count + group.indexes.length,0)}</summary>
           <div className={routeStyles.stops}>{completed}</div>
         </details>}
       </section>;
