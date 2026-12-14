@@ -4,8 +4,7 @@ import { usePortalText } from "./account-menu";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { supabase, message } from "./client";
 import { submitEvent } from "./retry-event";
-import { CustomerDialog, customerName, type Customer } from "./customer-catalog";
-import type { DriverFinanceStop } from "./customer-finances";
+import { customerName, type Customer } from "./customer-catalog";
 import { Icon } from "./eva-icon";
 import { WorkbenchChart } from "./workbench-chart";
 import { useRouteCatalog } from "./route-catalog";
@@ -21,10 +20,12 @@ type Stop = {
 const outcomes = { delivered: "Entregada", partial: "Entrega parcial", failed: "No entregada" };
 const activityLabels: Record<string, string> = {
   en_route: "En camino", rescheduled: "Reprogramada", promise: "Promesa de pago",
-  issue: "Incidencia", return: "Devolución", delivery: "Resultado registrado",
+  issue: "Incidencia", return: "Devolución", arrival: "Llegada al cliente", message: "Mensaje al vendedor",
+  rejected: "Entrega rechazada", finished: "Actividad finalizada",
+  delivery: "Resultado registrado", delivery_corrected: "Entrega corregida",
 };
 type Activity = { sheet_id: string; row_key: string; kind: string; recorded_at: string };
-type RouteNotice = { id: number; day: string; route: string; stops: number; event: string; read_at: string | null };
+type RouteNotice = { id: number; day: string; route: string; stops: number; event: string; read_at: string | null; created_at?: string };
 const payments = { pending: "Pendiente", unpaid: "No pagó", cash: "Efectivo", check: "Cheque", transfer: "Transferencia", invoice: "Factura", other: "Otro" };
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const today = () => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: "America/New_York" }).format(new Date());
@@ -50,14 +51,16 @@ function weekStart(day: string) {
   return shiftDay(day, -((date.getUTCDay() + 6) % 7));
 }
 
-export function DriverWorkspace({ companyId, account }: { companyId: string; account: string | null }) {
+export function DriverWorkspace({ companyId }: { companyId: string; account: string | null }) {
   const t = usePortalText();
   const [day, setDay] = useState(today);
   const [link, setLink] = useState<string | null>();
   const [result, setResult] = useState<{ day: string; stops: RouteStop[]; error?: string }>();
-  const [customer, setCustomer] = useState<{ details: Customer; stop: DriverFinanceStop }>();
+  const [customer, setCustomer] = useState<{ stop: RouteStop; documents: boolean }>();
   const [editing, setEditing] = useState<RouteStop>();
   const [eventStop, setEventStop] = useState<RouteStop>();
+  const [messageStop, setMessageStop] = useState<RouteStop>();
+  const [cancelled, setCancelled] = useState<RouteNotice>();
   const [activity, setActivity] = useState<{ day: string; rows: Activity[]; error?: string }>();
   const [sellerStop, setSellerStop] = useState<RouteStop>();
   const [routeDates, setRouteDates] = useState<{ first: string; days: string[]; error?: string }>();
@@ -164,7 +167,7 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
 
   function changeDay(value: string) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.slice(0, 4) < "0002") return;
-    setEditing(undefined); setEventStop(undefined); setSellerStop(undefined); setCustomer(undefined); setDay(value);
+    setEditing(undefined); setEventStop(undefined); setMessageStop(undefined); setSellerStop(undefined); setCustomer(undefined); setDay(value);
   }
 
   const unread = notices.filter((notice) => !notice.read_at).length;
@@ -218,7 +221,8 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
       <ul className={routeStyles.noticeList}>{notices.map((notice) => <li key={notice.id}>
         <button type="button" className="secondary" data-tone={notice.event==="cancelled" ? "error" : notice.event==="assigned" ? "success" : "info"}
           data-unread={!notice.read_at} onClick={async () => {
-        changeDay(notice.day);
+        if (notice.event === "cancelled" || notice.event === "reassigned") setCancelled(notice);
+        else changeDay(notice.day);
         setNoticesOpen(false);
         if (notice.read_at) return;
         const { error } = await supabase!.rpc("eva_read_route_notice", { c: companyId, notice_id: notice.id });
@@ -227,8 +231,14 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
       }}>
         <Icon name={notice.event==="cancelled" ? "alert" : "route"} /><span>{notice.event === "assigned" ? t("Asignada", "Assigned") : notice.event === "cancelled" ? t("Cancelada", "Cancelled")
           : notice.event === "reassigned" ? t("Reasignada", "Reassigned") : t("Actualizada", "Updated")} · {notice.route}</span>
-        <small>{dayLabel.format(new Date(notice.day + "T00:00:00Z"))} · {notice.stops} {t("paradas", "stops")}</small>
+        <small>{dayLabel.format(new Date(notice.day + "T00:00:00Z"))}
+          {!["cancelled","reassigned"].includes(notice.event) && <> · {notice.stops} {t("paradas", "stops")}</>}</small>
       </button></li>)}</ul>
+    </DeliveryDialog>}
+    {cancelled && <DeliveryDialog title={cancelled.event === "cancelled" ? t("Ruta cancelada", "Route cancelled") : t("Ruta reasignada", "Route reassigned")}
+      onClose={() => setCancelled(undefined)} compact>
+      <p>{dayLabel.format(new Date(cancelled.day + "T00:00:00Z"))}</p>
+      {cancelled.created_at && <p className="muted">{new Date(cancelled.created_at).toLocaleString(locale,{timeZone:"America/New_York"})}</p>}
     </DeliveryDialog>}
     {future && <p role="status">{t("Ruta futura. Podrás registrar actividad desde la fecha de la ruta.", "Future route. Activity opens on the route date.")}</p>}
     {!current ? <p role="status">Cargando ruta…</p> : current.error ? <p role="alert">{current.error}</p>
@@ -254,7 +264,6 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
             const delivery = deliveries.get(stopKey);
             const event = latestActivity.get(stopKey);
             const operation = operationalStatus.get(stopKey);
-            const phone = String(stop.fields?.Phone ?? stop.fields?.["Main Phone"] ?? "").replace(/[^0-9+]/g, "");
             const missed = !delivery?.outcome && index < lastRecorded;
             const state = delivery?.outcome ?? (event?.kind === "issue" ? "issue" : operation ?? (missed ? "missed" : "pending"));
             const status = operation === "en_route" || operation === "rescheduled" ? activityLabels[operation] :
@@ -270,11 +279,14 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
               <div className={routeStyles.actions} role="group" aria-label={t("Acciones de parada", "Stop actions")}>
                 {address && <a aria-label={t("Navegar a", "Navigate to") + " " + name}
                   href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer"><Icon name="mapPin" /></a>}
-                {phone && <a href={`tel:${phone}`} aria-label={t("Llamar a", "Call") + " " + name}><Icon name="phone" /></a>}
-                {!future && <button type="button" className="secondary" disabled={!entry} aria-label={t("Contactar vendedor de", "Contact sales rep for") + " " + name}
-                  onClick={() => setSellerStop(stop)}><Icon name="people" /></button>}
-                <button type="button" className="secondary" disabled={!entry} aria-label={t("Consultar documentos de", "View documents for") + " " + name}
-                  onClick={() => entry && setCustomer({ details: entry, stop: { day, sheet, row: stop.row_key } })}><Icon name="invoice" /></button>
+                {!future && <button type="button" className="secondary" aria-label={t("Llamar al vendedor de", "Call sales rep for") + " " + name}
+                  onClick={() => setSellerStop(stop)}><Icon name="phone" /></button>}
+                <button type="button" className="secondary" aria-label={t("Ficha del cliente", "Customer card") + " · " + name}
+                  onClick={() => setCustomer({ stop, documents: false })}><Icon name="people" /></button>
+                <button type="button" className="secondary" aria-label={t("Consultar facturas y créditos de", "View invoices and credits for") + " " + name}
+                  onClick={() => setCustomer({ stop, documents: true })}><Icon name="invoice" /></button>
+                {!future && <button type="button" className="secondary" aria-label={t("Enviar mensaje al vendedor de", "Message sales rep for") + " " + name}
+                  onClick={() => setMessageStop(stop)}><Icon name="message" /></button>}
                 {!future && <button type="button" className="secondary" aria-label={t("Registrar actividad de", "Record activity for") + " " + name}
                   onClick={() => setEventStop(stop)}><Icon name="calendar" /></button>}
                 {!future && <button type="button" className="secondary" data-register aria-label={delivery?.outcome ? `Editar entrega de ${name}` : `Registrar entrega de ${name}`}
@@ -315,7 +327,9 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
     {sellerStop && <DriverSellerContact companyId={companyId} day={day} stop={sellerStop} onClose={() => setSellerStop(undefined)} />}
     {!future && eventStop && <DriverEventEditor companyId={companyId} day={day} stop={eventStop} onClose={() => setEventStop(undefined)}
       onSave={() => { setEventStop(undefined); setRevision((value) => value + 1); }} />}
-    {customer && <CustomerDialog customer={customer.details} driverStop={customer.stop} companyId={companyId} account={account} readOnly internalOnly onClose={() => setCustomer(undefined)} />}
+    {!future && messageStop && <DriverEventEditor companyId={companyId} day={day} stop={messageStop} messageOnly onClose={() => setMessageStop(undefined)}
+      onSave={() => { setMessageStop(undefined); setRevision((value) => value + 1); }} />}
+    {customer && <DriverStopCard companyId={companyId} day={day} stop={customer.stop} documents={customer.documents} onClose={() => setCustomer(undefined)} />}
   </section>;
 
 }
@@ -378,10 +392,39 @@ function DriverSellerContact({ companyId, day, stop, onClose }: {
   </DeliveryDialog>;
 }
 
-function DriverEventEditor({ companyId, day, stop, onClose, onSave }: {
-  companyId: string; day: string; stop: RouteStop; onClose: () => void; onSave: () => void;
+function DriverStopCard({ companyId, day, stop, documents, onClose }: {
+  companyId: string; day: string; stop: RouteStop; documents: boolean; onClose: () => void;
 }) {
-  const [action, setAction] = useState("");
+  const t = usePortalText();
+  const [result, setResult] = useState<{ customer?: string; address?: string; phone?: string; seller?: string;
+    documents?: { number: string; type: string; order: number }[]; error?: string }>();
+  useEffect(() => {
+    const controller = new AbortController();
+    void supabase!.rpc("eva_driver_stop_card", { c: companyId, d: day, s: stop.sheet_id, r: stop.row_key })
+      .abortSignal(controller.signal).then(({data,error}) => {
+        if (!controller.signal.aborted) setResult(error || !data ? { error: t("Parada no disponible.", "Stop unavailable.") } : data);
+      });
+    return () => controller.abort();
+  }, [companyId,day,stop]); // The content is linked to the authorized stop.
+  return <DeliveryDialog title={documents ? t("Facturas y créditos","Invoices and credits") : result?.customer || t("Ficha del cliente","Customer card")}
+    onClose={onClose} compact>
+    {!result ? <p role="status">{t("Consultando parada…","Loading stop…")}</p> : result.error ? <p role="alert">{result.error}</p> : <>
+      {!documents && <dl className="eva-document-fields">
+        <div><dt>{t("Dirección","Address")}</dt><dd>{result.address || "—"}</dd></div>
+        <div><dt>{t("Teléfono registrado","Phone on file")}</dt><dd>{result.phone || "—"}</dd></div>
+        <div><dt>{t("Vendedor","Sales rep")}</dt><dd>{result.seller || "—"}</dd></div>
+      </dl>}
+      {result.documents?.length ? <ul>{result.documents.map((item) => <li key={item.order}>
+        <Icon name="invoice" /> {item.type === "CREDIT" ? t("Crédito","Credit") : t("Factura","Invoice")} · {item.number}
+      </li>)}</ul> : <p>{t("Sin documentos de esta parada.","No documents for this stop.")}</p>}
+    </>}
+  </DeliveryDialog>;
+}
+
+function DriverEventEditor({ companyId, day, stop, onClose, onSave, messageOnly = false }: {
+  companyId: string; day: string; stop: RouteStop; onClose: () => void; onSave: () => void; messageOnly?: boolean;
+}) {
+  const [action, setAction] = useState(messageOnly ? "message" : "");
   const [notes, setNotes] = useState("");
   const [due, setDue] = useState("");
   const [pending, setPending] = useState(false);
@@ -405,20 +448,20 @@ function DriverEventEditor({ companyId, day, stop, onClose, onSave }: {
       setPending(false);
     }
   }
-  return <DeliveryDialog title={`Actividad · ${stop.invoice || stop.customer}`} onClose={onClose} busy={pending}>
+  return <DeliveryDialog title={messageOnly ? "Mensaje al vendedor" : `Actividad · ${stop.invoice || stop.customer}`} onClose={onClose} busy={pending}>
     <form className={routeStyles.eventForm} onSubmit={save}>
-      <label>Actividad<select required value={action} onChange={(event) => setAction(event.target.value)}>
+      {!messageOnly && <label>Actividad<select required value={action} onChange={(event) => setAction(event.target.value)}>
         <option value="">Seleccionar</option>
-        {Object.entries(activityLabels).filter(([key]) => key !== "delivery").map(([key, label]) =>
+        {Object.entries(activityLabels).filter(([key]) => !["delivery","delivery_corrected","message"].includes(key)).map(([key, label]) =>
           <option key={key} value={key}>{label}</option>)}
-      </select></label>
+      </select></label>}
       {needsDue && <label>Fecha y hora local del dispositivo
         <input type="datetime-local" required value={due} onChange={(event) => setDue(event.target.value)} />
       </label>}
-      <label>Notas<textarea value={notes} maxLength={2000} required={action === "issue" || action === "return"}
+      <label>{messageOnly ? "Mensaje" : "Notas"}<textarea value={notes} maxLength={2000} required={["issue","return","message","rejected"].includes(action)}
         onChange={(event) => setNotes(event.target.value)} /></label>
       {error && <p role="alert">{error}</p>}
-      <button type="submit" disabled={pending || !action}>{pending ? "Guardando…" : "Registrar actividad"}</button>
+      <button type="submit" disabled={pending || !action}>{pending ? "Guardando…" : messageOnly ? "Enviar mensaje" : "Registrar actividad"}</button>
     </form>
   </DeliveryDialog>;
 }
@@ -545,11 +588,22 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
   const [notice, setNotice] = useState("");
   const payment = paymentChoice ?? existing?.payment ?? "unpaid";
   const paid = !["pending","unpaid"].includes(payment);
+  const correction = Boolean(existing?.outcome);
+  const requiresCollections = correction && (paid || Number(existing?.amount ?? 0) > 0);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     setError(""); setBusy(true);
     try {
+      if (correction) {
+        const {error} = await submitEvent(supabase!, "eva_correct_delivery", {
+          c: companyId, d: day, s: stop.sheet_id, r: stop.row_key, new_outcome: fields.get("outcome"),
+          new_notes: fields.get("notes"), reason: fields.get("reason"),
+        });
+        if (error) throw new Error(error.message);
+        onSave();
+        return;
+      }
       const uploads = [fields.get("camera"), fields.get("receipt")].filter((file): file is File => file instanceof File && file.size > 0);
       if (uploads.length > 1) throw new Error("Selecciona una sola evidencia para esta entrega.");
       const attachment = uploads[0] ? await deliveryEvidence(uploads[0]) : undefined;
@@ -574,22 +628,24 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
   return <DeliveryDialog title={`${stop.invoice} · ${stop.customer}`} onClose={notice ? onSave : onClose} busy={busy}>
     {notice ? <><p role="status">{notice}</p><button type="button" onClick={onSave}>Listo</button></> : <>
       {!result ? <p role="status">Cargando entrega…</p> : result.error ? <p role="alert">{result.error}</p> :
+        requiresCollections ? <p role="status">Esta entrega tiene un cobro. Solicita a Cobranzas una corrección autorizada.</p> :
         <form className={styles.board} onSubmit={save}>
           <label>Estado<select required name="outcome" defaultValue={existing?.outcome ?? ""}>
             <option value="">Seleccionar estado</option>
             {Object.entries(outcomes).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
-          <label>Pago<select value={payment} onChange={(event) => choosePayment(event.target.value)}>
+          {correction && <label>Motivo de la corrección<textarea name="reason" required minLength={3} maxLength={500} /></label>}
+          {!correction && <><label>Pago<select value={payment} onChange={(event) => choosePayment(event.target.value)}>
             {Object.entries(payments).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
           {paid && <>
             <label>Monto pagado<input name="amount" type="number" inputMode="decimal" min=".01" max="9999999999.99" step=".01" defaultValue={existing?.amount ?? ""} required /></label>
           </>}
           <label>Tomar foto<input type="file" name="camera" accept="image/*" capture="environment" /></label>
-          <label>Adjuntar archivo<input type="file" name="receipt" accept="image/*,application/pdf" /></label>
+          <label>Adjuntar archivo<input type="file" name="receipt" accept="image/*,application/pdf" /></label></>}
           {existing?.receipt_name && <small>Adjunto actual: {existing.receipt_name}</small>}
           <label>Comentarios<textarea name="notes" maxLength={2000} defaultValue={existing?.notes ?? ""} /></label>
-          <button disabled={busy}><Icon name="save" /> Guardar entrega</button>
+          <button disabled={busy}><Icon name="save" /> {correction ? "Guardar corrección" : "Guardar entrega"}</button>
         </form>}
       {error && <p role="alert">{error}</p>}
     </>}
@@ -632,14 +688,48 @@ export function DeliveryTable({ companyId, day, sheet = null, logistics = false 
 }
 
 export function SellerDeliveries({ companyId }: { companyId: string }) {
-  const [yesterday,setYesterday] = useState(false);
+  const t = usePortalText();
+  const [day,setDay] = useState(today);
+  const [result,setResult] = useState<{day:string;error?:string;rows: {
+    customer:string;document:string;route:string;driver:string|null;vehicle:string|null;outcome:string|null;
+    payment:string|null;amount:number|null;last_activity:string|null;event:string|null;notes:string|null;promise_due:string|null;
+  }[]}>();
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      if (document.hidden) return;
+      const {data,error} = await supabase!.rpc("eva_seller_delivery_day",{c:companyId,d:day}).abortSignal(controller.signal);
+      if (!controller.signal.aborted) setResult({ day,rows:data??[],error:error?.message });
+    }
+    void load();
+    const timer=window.setInterval(load,30_000);
+    document.addEventListener("visibilitychange",load);
+    return () => {controller.abort();window.clearInterval(timer);document.removeEventListener("visibilitychange",load);};
+  },[companyId,day]);
+  const current=result?.day===day?result:undefined;
   return <section className="card">
     <div className={styles.toolbar}>
-      <h2><Icon name="truck" /> Entregas de mis clientes</h2>
-      <InternalTab active={!yesterday} onClick={() => setYesterday(false)}>Hoy</InternalTab>
-      <InternalTab active={yesterday} onClick={() => setYesterday(true)}>Ayer</InternalTab>
+      <h2><Icon name="truck" /> {t("Entregas de mis clientes","Customer deliveries")}</h2>
+      <label>{t("Fecha","Date")}<input type="date" value={day}
+        min={shiftDay(today(),-31)} max={shiftDay(today(),31)} onChange={(event)=>event.target.value&&setDay(event.target.value)}/></label>
     </div>
-    <DeliveryTable companyId={companyId} day={shiftDay(today(),yesterday ? -1 : 0)} />
+    {!current ? <p role="status">{t("Consultando entregas…","Loading deliveries…")}</p> : current.error ?
+      <p role="alert">{current.error}</p> : !current.rows.length ? <p>{t("Sin entregas de tu cartera para esta fecha.","No portfolio deliveries on this date.")}</p> :
+      <><p>{current.rows.filter(row=>row.outcome==="delivered").length}/{current.rows.length} {t("entregadas","delivered")}</p>
+      <div className="table-scroll"><table className="eva-mobile-records">
+        <thead><tr><th>{t("Cliente y documento","Customer and document")}</th><th>{t("Ruta, conductor y vehículo","Route, driver and vehicle")}</th>
+          <th>{t("Entrega y cobro informado","Delivery and reported payment")}</th><th>{t("Última actividad","Last activity")}</th></tr></thead>
+        <tbody>{current.rows.map((row,index)=><tr key={index}>
+          <th scope="row">{row.customer}<br/><small>{row.document}</small></th>
+          <td data-label={t("Ruta","Route")}>{[row.route,row.driver,row.vehicle].filter(Boolean).join(" · ")||"—"}</td>
+          <td data-label={t("Estado","Status")}><span className="eva-status-tag eva-tone" data-tone={row.outcome==="delivered"?"success":row.outcome==="failed"?"error":"warning"}>
+            {outcomes[row.outcome as keyof typeof outcomes]??t("Programada","Scheduled")}</span>
+            {row.amount!=null && <> · {money.format(Number(row.amount))}</>}</td>
+          <td data-label={t("Actividad","Activity")}>{activityLabels[row.event??""]??row.event??"—"}
+            {row.last_activity && <> · {new Date(row.last_activity).toLocaleString(t("es","en"),{timeZone:"America/New_York"})}</>}
+            {row.notes&&<p>{row.notes}</p>}{row.promise_due&&<p>{t("Promesa de pago","Payment promise")} · {new Date(row.promise_due).toLocaleString(t("es","en"),{timeZone:"America/New_York"})}</p>}</td>
+        </tr>)}</tbody>
+      </table></div></>}
   </section>;
 }
 

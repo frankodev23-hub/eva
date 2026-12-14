@@ -608,3 +608,10 @@ dialog.eva-profile-dialog > header > h2 { display: flex; align-items: center; ga
   border-radius: .55rem;
 }
 .eva-status-tag { display: inline-block; padding: .15rem .4rem; font-size: .8rem; }
+.eva-portal-content .eva-page-heading { margin-block: .35rem .65rem; }
+.eva-portal-content .eva-page-heading h1 { display: flex; align-items: center; gap: .5rem; font-size: clamp(1.3rem, 3.2vw, 1.9rem); }
+.eva-portal-content :is(.eva-button-group,.billing-route-heading) > button > .eva-icon { flex: none; }
+.eva-portal-content .eva-button-group { gap: .35rem; }
+.eva-portal-content .eva-mobile-records td[data-label] > p { margin: .2rem 0; }
+.eva-portal-content details > summary { padding: .3rem .15rem; cursor: pointer; }
+.eva-portal-content .eva-logistics-metrics > span { background: var(--surface); }

@@ -8,44 +8,57 @@ interface InstallPrompt extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-const Installation = createContext<InstallPrompt | null>(null);
+const Installation = createContext<{ prompt: InstallPrompt | null; standalone: boolean; platform: "ios" | "android" | "desktop" }>({
+  prompt: null, standalone: false, platform: "desktop",
+});
 
 export function InstallProvider({ children }: { children: ReactNode }) {
   const [prompt, setPrompt] = useState<InstallPrompt | null>(null);
+  const [standalone, setStandalone] = useState(false);
+  const [platform, setPlatform] = useState<"ios" | "android" | "desktop">("desktop");
   useEffect(() => {
+    const modes = ["standalone", "minimal-ui", "window-controls-overlay"].map((mode) => matchMedia(`(display-mode: ${mode})`));
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    setPlatform(ios ? "ios" : /Android/.test(navigator.userAgent) ? "android" : "desktop");
+    const refresh = () => {
+      const installed = modes.some((mode) => mode.matches) || Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+      setStandalone(installed);
+      if (installed) setPrompt(null);
+    };
     function capture(event: Event) {
       event.preventDefault();
       setPrompt(event as InstallPrompt);
     }
-    const clear = () => setPrompt(null);
+    const clear = () => { setPrompt(null); refresh(); };
+    refresh();
+    if (window.isSecureContext && "serviceWorker" in navigator) {
+      void navigator.serviceWorker.register("/eva-sw.js").catch(() => undefined);
+    }
+    modes.forEach((mode) => mode.addEventListener("change", refresh));
+    window.addEventListener("pageshow", refresh);
     window.addEventListener("beforeinstallprompt", capture);
     window.addEventListener("appinstalled", clear);
     return () => {
       window.removeEventListener("beforeinstallprompt", capture);
       window.removeEventListener("appinstalled", clear);
+      window.removeEventListener("pageshow", refresh);
+      modes.forEach((mode) => mode.removeEventListener("change", refresh));
     };
   }, []);
-  return <Installation.Provider value={prompt}>{children}</Installation.Provider>;
+  return <Installation.Provider value={{ prompt, standalone, platform }}>{children}</Installation.Provider>;
 }
 
 export function InstallApp({ english }: { english: boolean }) {
-  const prompt = useContext(Installation);
+  const { prompt, standalone, platform } = useContext(Installation);
   const [help, setHelp] = useState(false);
-  const [installed, setInstalled] = useState(false);
+  const [accepted, setAccepted] = useState(false);
 
   async function install() {
-    const standalone = window.matchMedia("(display-mode: standalone)").matches ||
-      Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
-    if (standalone || installed) {
-      setInstalled(true);
-      setHelp(true);
-      return;
-    }
     if (prompt) {
       try {
         await prompt.prompt();
         if ((await prompt.userChoice).outcome === "accepted") {
-          setInstalled(true);
+          setAccepted(true);
           setHelp(false);
           return;
         }
@@ -56,13 +69,16 @@ export function InstallApp({ english }: { english: boolean }) {
     setHelp(!help);
   }
 
+  if (standalone || accepted) return null;
   return <div className="eva-install-app">
     <button type="button" className="secondary" onClick={() => void install()}>
       <Icon name="download" />{english ? "Install Eva Business" : "Instalar Eva Business"}
     </button>
-    {help && <p role="status">{installed
-      ? english ? "Eva Business is already installed." : "Eva Business ya está instalada."
-      : english ? "On iPhone, open Safari → Share → Add to Home Screen. On Android, open the browser menu and choose Install app or Add to Home screen."
-        : "En iPhone, abre Safari → Compartir → Añadir a pantalla de inicio. En Android, abre el menú del navegador y elige Instalar aplicación o Añadir a pantalla de inicio."}</p>}
+    {help && <p role="status">{platform === "ios"
+      ? english ? "In Safari, choose Share → Add to Home Screen." : "En Safari, elige Compartir → Añadir a pantalla de inicio."
+      : platform === "android"
+        ? english ? "Open the browser menu and choose Install app or Add to Home screen." : "Abre el menú del navegador y elige Instalar aplicación o Añadir a pantalla de inicio."
+        : english ? "Use the install icon in the address bar or look for Install this site as an app in the browser menu."
+          : "Usa el icono de instalación de la barra de direcciones o busca Instalar este sitio como aplicación en el menú del navegador."}</p>}
   </div>;
 }

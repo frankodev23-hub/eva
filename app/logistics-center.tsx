@@ -8,7 +8,7 @@ import { confirmOperation, showOperationNotice } from "./operation-feedback";
 import { driverAccountIssue, useDriverLinkDirectory, type DriverAccount } from "./driver-account-links";
 import { InternalTab } from "./internal-tab";
 
-type Tab = "summary" | "routes" | "tracking" | "drivers" | "fleet" | "incidents";
+type Tab = "routes" | "drivers" | "fleet" | "incidents";
 type Resource = {
   id: string; kind: "driver" | "vehicle"; label: string; name: string; location: string | null;
   plate: string | null; usual_driver: string | null; employee: string | null; active: boolean; ambiguous: boolean;
@@ -19,8 +19,8 @@ type Route = {
   incidents: number; status: "draft" | "pending_account" | "assigned" | "in_progress" | "completed";
 };
 type Activity = { row_key: string | null; kind: string; details: { invoice?: string; notes?: string; due?: string }; recorded_at: string };
-const tabs: [Tab, string][] = [["summary", "Resumen"], ["routes", "Rutas asignadas"], ["tracking", "Seguimiento"],
-  ["drivers", "Conductores"], ["fleet", "Flota"], ["incidents", "Incidencias"]];
+const tabs = [["routes", "Rutas asignadas", "route"], ["drivers", "Conductores", "people"],
+  ["fleet", "Flota", "truck"], ["incidents", "Incidencias", "alert"]] as const;
 const statuses = { draft: "Borrador", pending_account: "Asignada sin cuenta EVA", assigned: "Asignada", in_progress: "En curso", completed: "Paradas registradas" };
 const kinds: Record<string, string> = { assigned: "Asignación", en_route: "En camino", promise: "Promesa de pago", issue: "Incidencia",
   return: "Devolución", rescheduled: "Reprogramada", delivery: "Entrega / cobro informado" };
@@ -31,7 +31,7 @@ export function LogisticsCenter({ companyId, locations, management = true, onMan
   companyId: string; onManageEmployees?: () => void;
   locations: string[]; management?: boolean;
 }) {
-  const [tab, setTab] = useState<Tab>("summary");
+  const [tab, setTab] = useState<Tab>("routes");
   const [day, setDay] = useState(dateInNY);
   const [driver, setDriver] = useState("");
   const [location, setLocation] = useState("");
@@ -84,7 +84,7 @@ export function LogisticsCenter({ companyId, locations, management = true, onMan
 
   const current = routes?.day === day ? routes : undefined;
   const visible = (current?.rows ?? []).filter((route) =>
-    (!driver || route.driver === driver) && (!location || route.locations.includes(location)) && (!status || route.status === status)
+    (route.status !== "draft" || route.stops > 0) && (!driver || route.driver === driver) && (!location || route.locations.includes(location)) && (!status || route.status === status)
       && (tab !== "incidents" || route.incidents > 0));
   const locOptions = [...new Set((current?.rows ?? []).flatMap((route) => route.locations))].sort();
   const driverOptions = [...new Set((current?.rows ?? []).flatMap((route) => route.driver ? [route.driver] : []))].sort();
@@ -96,8 +96,8 @@ export function LogisticsCenter({ companyId, locations, management = true, onMan
   return <section aria-label="Operaciones logísticas">
     <div className="eva-page-heading"><h1><Icon name="truck" /> Conductores</h1></div>
     <nav className="eva-button-group" aria-label="Operaciones logísticas">
-      {tabs.filter(([value]) => management || (value !== "drivers" && value !== "fleet")).map(([value, title]) =>
-        <InternalTab key={value} active={tab === value} onClick={() => setTab(value)}>{title}</InternalTab>)}
+      {tabs.filter(([value]) => management || (value !== "drivers" && value !== "fleet")).map(([value, title, icon]) =>
+        <InternalTab key={value} active={tab === value} onClick={() => setTab(value)}><Icon name={icon} />{title}</InternalTab>)}
     </nav>
     {catalogTab ? <section className="card">
       <div className="eva-dashboard-heading"><h2>{resourceType === "driver" ? "Administración de conductores" : "Flota"}</h2>
@@ -131,17 +131,16 @@ export function LogisticsCenter({ companyId, locations, management = true, onMan
           <option value="">Todos</option>{Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
       </div>
-      {tab === "summary" && current && <div className="row eva-logistics-metrics">
+      {tab === "routes" && current && <div className="row eva-logistics-metrics">
         <span><b>{totals.assigned}</b> Rutas asignadas</span><span><b>{totals.recorded}</b> Paradas registradas</span>
         <span><b>{totals.delivered}</b> Entregadas</span><span><b>{totals.incidents}</b> Incidencias</span>
       </div>}
-      {tab === "tracking" && <p>Seguimiento operativo basado en los registros de entrega y actividad.</p>}
       {current?.error && <p role="alert">{current.error} Si hay datos visibles, corresponden a la última consulta exitosa.</p>}
       {!current ? <p role="status">Consultando rutas…</p> : !visible.length ? <p>Sin rutas para estos filtros.</p> :
         <div className="table-scroll"><table><thead><tr>
           <th>Ruta</th><th>Conductor</th><th>Vehículo</th><th>Fecha</th><th>Locaciones</th><th>Progreso</th><th>Estado</th><th>Última actividad</th><th>Detalle</th>
         </tr></thead><tbody>{visible.map((route) => <tr key={route.sheet_id}>
-          <th scope="row">{route.route || route.sheet_id}</th><td>{route.driver || "Sin asignar"}</td><td>{route.vehicle || "—"}</td>
+          <th scope="row">{route.route || "Hoja de ruta"}<br/><small>{route.locations.join(", ") || "Sin locación registrada"}</small></th><td>{route.driver || "Sin asignar"}</td><td>{route.vehicle || "—"}</td>
           <td>{day}</td><td>{route.locations.join(", ") || "—"}</td>
           <td>{route.recorded}/{route.stops}{route.stops > 0 && <progress aria-label="Paradas registradas" value={route.recorded} max={route.stops} />}</td>
           <td><span className="eva-status-tag eva-tone" data-tone={route.status === "completed" ? "success"
@@ -151,8 +150,10 @@ export function LogisticsCenter({ companyId, locations, management = true, onMan
           <td><button type="button" className="secondary" onClick={() => setSelected({ route, day, incidentsOnly: tab === "incidents" })}>Ver detalle</button></td>
         </tr>)}</tbody></table></div>}
     </section>}
-    {tab === "routes" && <DispatchRoutes companyId={companyId} selectedDay={day} onAssigned={() => setRevision((value) => value + 1)} />}
-    {tab === "tracking" && management && <DriverRouteHistory companyId={companyId} />}
+    {tab === "routes" && <details><summary>Asignar conductor o vehículo</summary>
+      <DispatchRoutes companyId={companyId} selectedDay={day} onAssigned={() => setRevision((value) => value + 1)} />
+    </details>}
+    {tab === "routes" && management && <details><summary>Historial de rutas</summary><DriverRouteHistory companyId={companyId} /></details>}
     {selected && <RouteActivityDialog companyId={companyId} {...selected} onClose={() => setSelected(undefined)} />}
     {editor && <ResourceEditor companyId={companyId} {...editor} locations={locations} accounts={directory?.accounts} linkError={linkError}
       onManageEmployees={onManageEmployees}
