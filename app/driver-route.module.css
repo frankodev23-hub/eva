@@ -119,3 +119,19 @@
 .eventForm {
   gap: 1rem;
 }
+
+.customerCard [data-card-tone] {
+  background: color-mix(in srgb, var(--card-tint, var(--eva-info)) 9%, transparent);
+  border-radius: .55rem;
+  padding: .55rem;
+}
+.customerCard [data-card-tone="credit"] { --card-tint: var(--eva-success); }
+.customerCard [data-card-tone="balance"] { --card-tint: var(--eva-info); }
+.customerCard [data-card-tone="overdue"] { --card-tint: var(--eva-error); }
+.customerCard [data-card-tone="discount"] { --card-tint: var(--eva-added); }
+.customerCard [data-card-tone="hours"] { --card-tint: var(--eva-scheduled); }
+.customerCard [data-card-tone="seller"] { --card-tint: var(--eva-working); }
+.customerCard :is([data-card-tone="balance"], [data-card-tone="overdue"]) dd {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}

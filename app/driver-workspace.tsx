@@ -368,7 +368,7 @@ function phoneNumber(value: string, defaultNANP: boolean, internationalOnly = fa
 
 type StopCard = {
   customer: string; address: string | null; phone: string | null; terms: string | null; discount: number | null;
-  business_hours: string | null; delivery_hours: string | null; account_balance: number | null; account_balance_at: string | null;
+  business_hours: string | null; delivery_hours: string | null; account_balance: number | null; overdue_balance?: number | null; account_balance_at: string | null;
   seller: string | null; seller_phone: string | null; seller_alternate_phone: string | null;
   route_net: number | null;
   documents: { number: string; type: string; date: string | null; original: number | null; available: number | null; status: string | null }[];
@@ -404,23 +404,24 @@ function DriverStopCard({ companyId, day, stop, defaultNANP, onClose }: {
                 <Icon name="mapPin" /> {t("Navegar","Navigate")}</a>}</dd></div>
             <div><dt>{t("Teléfono de la tienda","Store phone")}</dt><dd>{storePhone ? <a className={routeStyles.call} href={"tel:"+storePhone}>
               <Icon name="phone" /> {card.phone}</a> : "—"}</dd></div>
-            <div><dt>{t("Descuento autorizado","Authorized discount")}</dt><dd>{card.discount == null ? "—" : card.discount+" %"}</dd></div>
-            <div><dt>{t("Horario de atención","Business hours")}</dt><dd>{card.business_hours || "—"}</dd></div>
-            <div><dt>{t("Horario de entrega","Delivery hours")}</dt><dd>{card.delivery_hours || "—"}</dd></div>
-            <div><dt>{t("Saldo total de la cuenta","Total account balance")}</dt><dd>{value(card.account_balance)}
+            <div data-card-tone="discount"><dt>{t("Descuento autorizado","Authorized discount")}</dt><dd>{card.discount == null ? "—" : card.discount+" %"}</dd></div>
+            <div data-card-tone="hours"><dt>{t("Horario de atención","Business hours")}</dt><dd>{card.business_hours || "—"}</dd></div>
+            <div data-card-tone="hours"><dt>{t("Horario de entrega","Delivery hours")}</dt><dd>{card.delivery_hours || "—"}</dd></div>
+            <div data-card-tone="balance"><dt>{t("Saldo total de la cuenta","Total account balance")}</dt><dd>{value(card.account_balance)}
               {card.account_balance_at && <small> · {new Date(card.account_balance_at).toLocaleDateString(t("es-US","en-US"),{timeZone:"America/New_York"})}</small>}</dd></div>
+            <div data-card-tone="overdue"><dt>{t("Saldo vencido de la cuenta", "Overdue account balance")}</dt><dd>{value(card.overdue_balance ?? null)}</dd></div>
           </dl>
         </section>
         <section>
           <h3>{t("Documentos de esta entrega","Delivery documents")}</h3>
-          {card.documents?.length ? <ul className={routeStyles.documentList}>{card.documents.map((item,index)=><li key={index}>
+          {card.documents?.length ? <ul className={routeStyles.documentList}>{card.documents.map((item,index)=><li key={index} data-card-tone={item.type === "CREDIT" ? "credit" : "invoice"}>
             <strong><Icon name="invoice" /> {item.number} · {item.type==="CREDIT"?t("Crédito","Credit"):t("Factura","Invoice")}</strong>
             <small>{[item.date,item.status].filter(Boolean).join(" · ")}</small>
             <span>{t("Original","Original")} {value(item.original)} · {t("Saldo disponible","Available balance")} {value(item.available)}</span>
           </li>)}</ul> : <p>{t("Sin documentos verificados.","No verified documents.")}</p>}
           <p><strong>{t("Importe neto de la hoja","Net route-sheet amount")} · {value(card.route_net)}</strong></p>
         </section>
-        <section>
+        <section data-card-tone="seller">
           <h3>{t("Vendedor asignado","Assigned sales rep")}</h3>
           <p>{card.seller || "—"}</p>
           {[...new Set([card.seller_phone,card.seller_alternate_phone])].filter((phone):phone is string=>Boolean(phone)).map((phone)=>{

@@ -9,6 +9,7 @@ import { Loading } from "./dashboard-ui";
 import { Icon } from "./eva-icon";
 import { WorkbenchChart } from "./workbench-chart";
 import { InternalTab } from "./internal-tab";
+import type { CatalogEntry } from "./route-catalog";
 import { CommercialRepDirectory } from "./commercial-rep-directory";
 import styles from "./sales-visit-board.module.css";
 
@@ -29,8 +30,8 @@ function monday(day: string) {
   return offsetDate(day, -((new Date(day + "T00:00:00Z").getUTCDay() + 6) % 7));
 }
 
-export function SalesVisitBoard({ companyId, canEdit, showSummary = false, personal = false, account = null, performance }: {
-  companyId: string; canEdit: boolean; showSummary?: boolean; personal?: boolean; account?: string | null; performance?: ReactNode;
+export function SalesVisitBoard({ companyId, canEdit, showSummary = false, personal = false, account = null, performance, onManageEmployee }: {
+  companyId: string; canEdit: boolean; showSummary?: boolean; personal?: boolean; account?: string | null; performance?: ReactNode; onManageEmployee?: (userId: string) => void;
 }) {
   const t = usePortalText();
   const [anchor, setAnchor] = useState(dateInNY);
@@ -47,7 +48,30 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
   const [pickerDay, setPickerDay] = useState<string>();
   const [editing, setEditing] = useState<Visit>();
   const [seller, setSeller] = useState("");
-  const [view, setView] = useState("summary");
+  const [view, setView] = useState("activity");
+  const [layout, setLayout] = useState<"calendar" | "table" | "map">("calendar");
+  const [routeCatalog, setRouteCatalog] = useState<CatalogEntry[]>([]);
+  const [territory, setTerritory] = useState("");
+  const [catalog, setCatalog] = useState<{seller: string; locations: string[]; territories: string[]}[]>([]);
+  const [options, setOptions] = useState<{ location: string[]; route: string[]; seller: string[] }>();
+  const [catalogError, setCatalogError] = useState(false);
+  useEffect(() => {
+    if (!showSummary || personal) return;
+    const controller = new AbortController();
+    void Promise.all([
+      supabase!.rpc("eva_admin_rep_catalog", { c: companyId }).abortSignal(controller.signal),
+      supabase!.rpc("eva_logistics_picker", { c: companyId }).abortSignal(controller.signal),
+      supabase!.rpc("customer_catalog_filter_options", { target_company: companyId, shared_catalog: false }).abortSignal(controller.signal),
+    ]).then(([reps, routes, filters]) => {
+      if (controller.signal.aborted) return;
+      setCatalog(reps.data ?? []);
+      setRouteCatalog((routes.data ?? []).filter((item: CatalogEntry) => item.kind === "route"));
+      setOptions(filters.data ?? undefined);
+      if (filters.data?.location?.length === 1) setLocation(filters.data.location[0]);
+      setCatalogError(Boolean(filters.error));
+    });
+    return () => controller.abort();
+  }, [companyId, personal, showSummary]);
   const [location, setLocation] = useState("");
   const [route, setRoute] = useState("");
   const [outcome, setOutcome] = useState("");
@@ -122,9 +146,16 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
     finally { setBusy(false); }
   }
 
-  const sellers = [...new Set(visits.map((visit) => visit.seller))].sort();
+  const selectedRep = catalog.find((rep) => rep.seller === seller);
+  const sellers = [...new Set([...catalog.filter((rep) => !location || !rep.locations.length || rep.locations.includes(location))
+    .map((rep) => rep.seller), ...(options?.seller ?? []).filter((name) => !location || !catalog.some((rep) => rep.seller === name))])].sort();
+  const locationOptions = options?.location.filter((item) => !selectedRep?.locations.length || selectedRep.locations.includes(item)) ?? [];
+  const routeOptions = [...new Set(routeCatalog.filter((item) => !territory || item.territory === territory)
+    .filter((item) => !selectedRep?.territories.length || !item.territory || selectedRep.territories.includes(item.territory))
+    .map((item) => item.label))].sort();
+  const territoryOptions = [...new Set((options?.route ?? []).filter((item) => !selectedRep?.territories.length || selectedRep.territories.includes(item)))];
   const matching = visits.filter((visit) => (!seller || visit.seller === seller) &&
-    (!location || visit.location === location) && (!route || visit.route === route) && (!outcome || visit.outcome === outcome));
+    (!location || visit.location === location) && (!territory || visit.route === territory || routeCatalog.some((item) => item.label === visit.route && item.territory === territory)) && (!route || visit.route === route) && (!outcome || visit.outcome === outcome));
   const visible = matching.filter((visit) => (!(onlyFollowups || (performance && view === "issues")) || visit.needs_followup));
   const rangeLabel = [start, ...(start === end ? [] : [end])].map((day) => dateFormat.format(new Date(day + "T00:00Z"))).join(" – ");
   const days = Array.from({ length: (Date.parse(end) - Date.parse(start)) / 86_400_000 + 1 }, (_, index) => offsetDate(start, index));
@@ -132,15 +163,14 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
   return <section className={styles.board} aria-label="Rutas y visitas">
     {!!performance && <nav className="eva-button-group" aria-label={t("Centro de vendedores", "Sales rep center")}>
       {[
-        ["summary",t("Resumen","Overview")], ["tracking",t("Seguimiento","Activity")],
-        ["agenda",t("Agenda de visitas","Visit calendar")], ["sellers",t("Vendedores","Sales reps")],
+        ["activity",t("Actividad comercial","Commercial activity")], ["sellers",t("Vendedores","Sales reps")],
         ["performance",t("Rendimiento","Performance")], ["issues",t("Incidencias","Issues")],
       ].map(([id,label]) => <InternalTab key={id} active={view === id} onClick={() => {
         setView(id); setPickerDay(undefined); setEditing(undefined);
       }}>{label}</InternalTab>)}
     </nav>}
     {performance && view === "performance" ? performance : performance && view === "sellers" ?
-      <CommercialRepDirectory companyId={companyId} /> : <>
+      <CommercialRepDirectory companyId={companyId} routes={routeCatalog} onManageEmployee={onManageEmployee} /> : <>
     <div className={styles.toolbar}>
       <h2>{personal ? "Mi rutero" : showSummary ? "Ventas · actividad de campo" : "Rutas y visitas"}</h2>
       <label>Vista<select value={period} onChange={(event) => {
@@ -150,17 +180,20 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
       <strong>{rangeLabel}</strong>
       <button type="button" className="secondary" aria-label="Período siguiente" onClick={() => shift(1)}><Icon name="right" /></button>
       <button type="button" className="secondary" onClick={() => { setAnchor(dateInNY()); setPickerDay(undefined); setEditing(undefined); }}>Hoy</button>
-      {!personal && <label>{t("Vendedor", "Sales rep")}<select value={seller} onChange={(event) => setSeller(event.target.value)}>
+      {!personal && <label>{t("Vendedor", "Sales rep")}<select value={seller} onChange={(event) => { setSeller(event.target.value); setTerritory(""); setRoute(""); }}>
         <option value="">{t("Todos", "All")}</option>{sellers.map((name) => <option key={name}>{name}</option>)}
       </select></label>}
       {!!performance && <>
-        <label>{t("Locación","Location")}<select value={location} onChange={(event) => setLocation(event.target.value)}>
-          <option value="">{t("Todas","All")}</option>
-          {[...new Set(visits.map((visit)=>visit.location).filter(Boolean))].sort().map((item)=><option key={item}>{item}</option>)}
+        <label>{t("Locación","Location")}<select value={location} onChange={(event) => { setLocation(event.target.value); setSeller(""); setTerritory(""); setRoute(""); }}>
+          {options?.location.length !== 1 && <option value="">{t("Todas","All")}</option>}
+          {locationOptions.map((item)=><option key={item}>{item}</option>)}
+        </select></label>
+        <label>{t("Territorio","Territory")}<select value={territory} onChange={(event) => { setTerritory(event.target.value); setRoute(""); }}>
+          <option value="">{t("Todos","All")}</option>{territoryOptions.map((item) => <option key={item}>{item}</option>)}
         </select></label>
         <label>{t("Ruta","Route")}<select value={route} onChange={(event) => setRoute(event.target.value)}>
           <option value="">{t("Todas","All")}</option>
-          {[...new Set(visits.map((visit)=>visit.route).filter(Boolean))].sort().map((item)=><option key={item}>{item}</option>)}
+          {routeOptions.map((item)=><option key={item}>{item}</option>)}
         </select></label>
         <label>{t("Estado","Status")}<select value={outcome} onChange={(event) => setOutcome(event.target.value)}>
           <option value="">{t("Todos","All")}</option>
@@ -175,13 +208,21 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
       <div><Icon name="wallet" /> Cobrado <strong>{new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(
         visible.reduce((total, visit) => total + Number(visit.amount ?? 0), 0))}</strong></div>
     </div>}
-    {showSummary && (!performance || view === "summary") && !loading && !error && visible.length > 0 && <section className="card">
+    {showSummary && (!performance || view === "activity") && !loading && !error && visible.length > 0 && <section className="card">
       <WorkbenchChart title={t("Volumen de visitas por fecha", "Visits by date")}
         items={days.map((day) => ({ label: dateFormat.format(new Date(day + "T00:00Z")),
           value: visible.filter((visit) => visit.visit_date === day).length })).filter(({ value }) => value > 0)} />
     </section>}
+    {catalogError && <p role="alert">{t("No se pudieron cargar los filtros comerciales.", "Could not load commercial filters.")}</p>}
+    {performance && view === "activity" && <nav className="eva-button-group" aria-label={t("Vista de actividad", "Activity view")}>
+      <InternalTab active={layout === "calendar"} onClick={() => setLayout("calendar")}>{t("Calendario", "Calendar")}</InternalTab>
+      <InternalTab active={layout === "table"} onClick={() => setLayout("table")}>{t("Tabla", "Table")}</InternalTab>
+      <InternalTab active={layout === "map"} onClick={() => setLayout("map")}>{t("Mapa", "Map")}</InternalTab>
+    </nav>}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
-    {loading ? <Loading>Cargando visitas…</Loading> : performance && ["summary","tracking","sellers","issues"].includes(view) ?
+    {loading ? <Loading>Cargando visitas…</Loading> : performance && view === "activity" && layout === "map" ?
+      <p role="status">{t("Las visitas registradas no tienen coordenadas verificadas para mostrarlas en un mapa.", "Recorded visits have no verified coordinates to display on a map.")}</p> :
+      performance && (view === "issues" || layout === "table") ?
       <div className="table-scroll"><table>
         <thead><tr><th>{t("Vendedor","Sales rep")}</th><th>{t("Cliente","Customer")}</th>
           <th>{t("Fecha","Date")}</th><th>{t("Locación","Location")}</th><th>{t("Ruta","Route")}</th><th>{t("Estado","Status")}</th></tr></thead>
