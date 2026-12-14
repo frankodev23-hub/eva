@@ -1,9 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ActionTooltip } from "./ui/action-tooltip";
+import { useEffect, useState, type FormEvent } from "react";
 import { usePortalText } from "./account-menu";
 import { supabase } from "./client";
 import type { CatalogEntry } from "./route-catalog";
+import { SharedModal } from "./shared-modal";
+import { Input } from "./ui/shadcn/input";
+import { Button } from "./ui/shadcn/button";
 import { Icon } from "./eva-icon";
 import { showOperationNotice } from "./operation-feedback";
 
@@ -30,7 +34,6 @@ export function CommercialRepDirectory({ companyId, routes, onManageEmployee }: 
   const [linked, setLinked] = useState("");
   const [page, setPage] = useState(0);
   const [details, setDetails] = useState<Detail[]>();
-  const dialog = useRef<HTMLDialogElement>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
   useEffect(() => {
@@ -46,7 +49,6 @@ export function CommercialRepDirectory({ companyId, routes, onManageEmployee }: 
     });
     return () => controller.abort();
   }, [companyId, revision]);
-  useEffect(() => { if (selected && !dialog.current?.open) dialog.current?.showModal(); }, [selected]);
 
   useEffect(() => {
     if (!selected || section === "link" || section === "profile" || section === "contact") return;
@@ -95,7 +97,7 @@ export function CommercialRepDirectory({ companyId, routes, onManageEmployee }: 
         secondary_phone: fields.get("alternate"), contact_email: fields.get("email"),
       });
       if (error) { setFormError(error.message); return; }
-      dialog.current?.close();
+      setSelected(undefined);
       showOperationNotice(t("Contacto actualizado.", "Contact updated."));
       setRevision((value) => value + 1);
     } finally { setSaving(false); }
@@ -152,19 +154,16 @@ export function CommercialRepDirectory({ companyId, routes, onManageEmployee }: 
         <td>{rep.phone || "?"}</td><td>{rep.linked ? t("Vinculada", "Linked") : t("Sin vincular", "Unlinked")}</td>
         <td><div className="eva-button-group">
           {([["profile","view"],["contact","edit"],["customers","people"],["routes","truck"],["sheets","folder"]] as const).map(([view,icon]) =>
-            <button type="button" className="secondary" key={view} title={labels[view]} aria-label={labels[view]} onClick={() => open(rep,view)}><Icon name={icon}/></button>)}
-          {onManageEmployee && <button type="button" className="secondary" title={labels.link} aria-label={labels.link} onClick={() => open(rep,"link")}><Icon name="settings"/></button>}
+            <ActionTooltip key={view} label={labels[view]}><button type="button" className="secondary" aria-label={labels[view]} onClick={() => open(rep,view)}><Icon name={icon}/></button></ActionTooltip>)}
+          {onManageEmployee && <ActionTooltip label={labels.link}><button type="button" className="secondary" aria-label={labels.link} onClick={() => open(rep,"link")}><Icon name="settings"/></button></ActionTooltip>}
         </div></td>
       </tr>)}</tbody></table>{!matching.length && <p>{t("Sin vendedores para estos filtros.", "No sales reps match these filters.")}</p>}</div>}
-    {selected && <dialog ref={dialog} className={section === "contact" || section === "profile" ? "eva-profile-dialog" : "eva-profile-dialog eva-logistics-detail"} aria-label={labels[section]} onClose={() => setSelected(undefined)}
-      onCancel={(event) => { if (saving) event.preventDefault(); }}>
-      <header><h2>{labels[section]} ? {selected.seller}</h2><button className="secondary eva-dialog-close" type="button"
-        aria-label={t("Cerrar", "Close")} disabled={saving} onClick={() => dialog.current?.close()}><Icon name="close"/></button></header>
+    {selected && <SharedModal title={labels[section] + " · " + selected.seller} onClose={() => setSelected(undefined)} busy={saving} guard={section === "contact"} className={section === "contact" || section === "profile" ? "" : "sm:max-w-4xl"}>
       {section === "contact" ? <form onSubmit={(event) => void save(event)}>
-        <label>{t("Tel?fono principal", "Primary phone")}<input name="phone" type="tel" maxLength={40} defaultValue={selected.phone ?? ""}/></label>
-        <label>{t("Tel?fono secundario", "Secondary phone")}<input name="alternate" type="tel" maxLength={40} defaultValue={selected.alternate_phone ?? ""}/></label>
-        <label>{t("Correo de contacto", "Contact email")}<input name="email" type="email" maxLength={254} defaultValue={selected.email ?? ""}/></label>
-        <footer><button type="submit" disabled={saving}>{t("Guardar", "Save")}</button></footer>
+        <label>{t("Tel?fono principal", "Primary phone")}<Input name="phone" type="tel" maxLength={40} defaultValue={selected.phone ?? ""}/></label>
+        <label>{t("Tel?fono secundario", "Secondary phone")}<Input name="alternate" type="tel" maxLength={40} defaultValue={selected.alternate_phone ?? ""}/></label>
+        <label>{t("Correo de contacto", "Contact email")}<Input name="email" type="email" maxLength={254} defaultValue={selected.email ?? ""}/></label>
+        <footer><Button type="submit" disabled={saving}>{t("Guardar", "Save")}</Button></footer>
       </form> : section === "profile" ? <dl className="eva-document-fields">
         <div><dt>{t("Tel?fono principal", "Primary phone")}</dt><dd>{selected.phone || "?"}</dd></div>
         <div><dt>{t("Tel?fono secundario", "Secondary phone")}</dt><dd>{selected.alternate_phone || "?"}</dd></div>
@@ -186,6 +185,6 @@ export function CommercialRepDirectory({ companyId, routes, onManageEmployee }: 
         <button type="button" className="secondary" disabled={details.length < 50} onClick={() => setPage(page + 1)}>{t("Siguiente","Next")}</button>
       </footer></> : !formError && <p role="status">{t("Cargando?","Loading?")}</p>}
       {formError && <p role="alert">{formError === "details" ? t("No se pudieron cargar los detalles.", "Could not load details.") : formError}</p>}
-    </dialog>}
+    </SharedModal>}
   </section>;
 }

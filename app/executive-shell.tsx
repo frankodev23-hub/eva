@@ -1,148 +1,128 @@
 "use client";
 
 import {
-  Children, Fragment, cloneElement, isValidElement, useEffect, useId, useRef,
-  useState, useSyncExternalStore, type ButtonHTMLAttributes, type ReactElement, type ReactNode,
-  type Ref,
+  Children, Fragment, cloneElement, isValidElement, useEffect, useRef,
+  type ButtonHTMLAttributes, type ReactElement, type ReactNode, type Ref,
 } from "react";
-import { Icon } from "./eva-icon";
+import Link from "next/link";
+import { LayoutGrid, X } from "lucide-react";
 import { usePortalText } from "./account-menu";
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog";
-
-const mobileQuery = "(max-width: 760px)";
-function subscribe(callback: () => void) {
-  const query = window.matchMedia(mobileQuery);
-  query.addEventListener("change", callback);
-  return () => query.removeEventListener("change", callback);
-}
-const isMobile = () => window.matchMedia(mobileQuery).matches;
-const isServerMobile = () => false;
+import { Button } from "./ui/shadcn/button";
+import { ActionTooltip } from "./ui/action-tooltip";
+import { Separator } from "./ui/shadcn/separator";
+import {
+  Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel,
+  SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider,
+  SidebarTrigger, useSidebar,
+} from "./ui/shadcn/sidebar";
 
 export function AppShell({ authenticated, brand, navigation, search, account, contentRef, children }: {
   authenticated: boolean; brand: ReactNode; navigation: ReactNode; search: ReactNode; account: ReactNode;
   contentRef: Ref<HTMLElement>; children: ReactNode;
 }) {
   const t = usePortalText();
-  const [collapsed,setCollapsed] = useState(false);
-  useEffect(() => { if (!authenticated) setCollapsed(false); }, [authenticated]);
-  return <div className="executive-shell" data-authenticated={authenticated} data-sidebar-collapsed={collapsed}>
+  return <SidebarProvider className="executive-shell" style={{"--sidebar-width":"13rem"} as React.CSSProperties}>
     <a className="eva-skip-link" href="#eva-main">{t("Ir al contenido","Skip to content")}</a>
-    <Sidebar brand={brand} collapsed={collapsed} onToggle={authenticated ? () => setCollapsed(value=>!value) : undefined}>
-      {navigation}
-    </Sidebar>
-    <Header search={search} account={account} />
-    <main id="eva-main" ref={contentRef} tabIndex={-1} className="eva-portal-content executive-content">{children}</main>
-  </div>;
-}
-
-export function Sidebar({ brand, collapsed, onToggle, children }: {
-  brand: ReactNode; collapsed: boolean; onToggle?: () => void; children: ReactNode;
-}) {
-  const t = usePortalText();
-  const id = useId();
-  return <aside className="executive-sidebar">
-    <div className="executive-sidebar-top">
-      <div className="executive-brand">{brand}</div>
-      {onToggle && <button className="executive-sidebar-toggle secondary" type="button"
-        aria-label={collapsed ? t("Expandir navegación","Expand navigation") : t("Plegar navegación","Collapse navigation")}
-        aria-expanded={!collapsed} aria-controls={id} onClick={onToggle}>
-        <Icon name={collapsed ? "right" : "left"}/>
-      </button>}
+    {authenticated && <WorkspaceSidebar brand={brand}>{navigation}</WorkspaceSidebar>}
+    <div className="min-w-0 flex-1">
+      <Header authenticated={authenticated} search={search} account={account}/>
+      <main id="eva-main" ref={contentRef} tabIndex={-1} className="eva-portal-content executive-content">{children}</main>
     </div>
-    <div className="executive-sidebar-content" id={id}>{children}</div>
-  </aside>;
+  </SidebarProvider>;
 }
 
-export function Header({ search, account }: { search: ReactNode; account: ReactNode }) {
+function PortalBrand() {
+  return <Link href="/" className="eva-chrome-brand flex min-w-0 items-center gap-2 text-sm font-semibold no-underline" aria-label="EVA Business">
+    <span className="grid size-6 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground"><LayoutGrid size={14} aria-hidden="true"/></span>
+    <span className="truncate group-data-[collapsible=icon]:sr-only">EVA Business</span>
+  </Link>;
+}
+
+function WorkspaceSidebar({ brand, children }: { brand: ReactNode; children: ReactNode }) {
   const t = usePortalText();
-  const [searchOpen, setSearchOpen] = useState(false);
-  const searchRef = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const searchId = useId();
-  useEffect(() => { if (searchOpen) searchRef.current?.querySelector("input")?.focus(); }, [searchOpen]);
-  return <header className="executive-header">
-    <button ref={trigger} type="button" className="secondary executive-mobile-search"
-      aria-label={searchOpen ? t("Cerrar búsqueda","Close search") : t("Buscar en EVA","Search EVA")}
-      aria-controls={searchId} aria-expanded={searchOpen}
-      onClick={() => setSearchOpen(!searchOpen)}><Icon name={searchOpen ? "close" : "search"}/></button>
-    <div className="executive-search" id={searchId} ref={searchRef} data-open={searchOpen}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && searchOpen && !event.defaultPrevented) {
-          setSearchOpen(false);
-          trigger.current?.focus();
-        }
-      }}>{search}</div>
-    <div className="executive-account">{account}</div>
+  const { isMobile, setOpenMobile } = useSidebar();
+  return <Sidebar collapsible="icon" mobileLabel={t("Menú de navegación","Navigation menu")}
+    mobileDescription={t("Módulos disponibles para tu cuenta","Modules available to your account")}>
+    <SidebarHeader className="min-h-[52px] flex-row items-center justify-between px-3 group-data-[collapsible=icon]:px-3">
+      <PortalBrand/>
+      {isMobile && <Button variant="ghost" size="icon" onClick={() => setOpenMobile(false)} aria-label={t("Cerrar menú","Close menu")}><X/></Button>}
+    </SidebarHeader>
+    <Separator/>
+    <SidebarContent className="pt-2">
+      <div className="eva-chrome-company px-3 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">{brand}</div>
+      {children}
+    </SidebarContent>
+  </Sidebar>;
+}
+
+function Header({ authenticated, search, account }: { authenticated: boolean; search: ReactNode; account: ReactNode }) {
+  const t = usePortalText();
+  const { isMobile, open, openMobile } = useSidebar();
+  const sidebarTrigger = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !openMobile && isMobile) sidebarTrigger.current?.focus();
+    wasOpen.current = openMobile;
+  }, [openMobile, isMobile]);
+  const menuLabel = isMobile ? t("Abrir menú","Open menu") : open ? t("Plegar navegación","Collapse navigation") : t("Expandir navegación","Expand navigation");
+  return <header className="eva-chrome-header sticky top-0 flex h-[52px] items-center gap-2 bg-background px-3 text-foreground md:gap-3">
+    {authenticated && <ActionTooltip label={menuLabel}><SidebarTrigger ref={sidebarTrigger} type="button"
+      aria-expanded={isMobile ? openMobile : open}
+      aria-label={menuLabel}/></ActionTooltip>}
+    {(!authenticated || isMobile) && <PortalBrand/>}
+    <div className="eva-chrome-search ml-auto min-w-0 md:ml-0 md:flex-1 md:max-w-[27rem]">{search}</div>
+    <div className="flex min-w-0 items-center gap-1 md:ml-auto">
+      {account}
+    </div>
   </header>;
 }
 
 type NavGroup = "main" | "commercial" | "operations" | "administration";
-type NavButton = ReactElement<ButtonHTMLAttributes<HTMLButtonElement> & {
-  "data-mobile-main"?: boolean; "data-nav-group"?: NavGroup;
-},"button">;
+type NavButton = ReactElement<ButtonHTMLAttributes<HTMLButtonElement> & { "data-nav-group"?: NavGroup }, "button">;
 function collectButtons(children: ReactNode): NavButton[] {
   return Children.toArray(children).flatMap((child) => {
-    if (!isValidElement<{children?:ReactNode}>(child)) return [];
+    if (!isValidElement<{ children?: ReactNode }>(child)) return [];
     if (child.type === Fragment) return collectButtons(child.props.children);
     return child.type === "button" ? [child as NavButton] : [];
   });
 }
 
-function navigationButton(button: NavButton, onSelected?: () => void) {
-  const parts = Children.toArray(button.props.children);
-  const label = parts.filter((part) => typeof part === "string" || typeof part === "number").join("").trim();
-  return cloneElement(button, {
-    key: label,
-    type:"button",
-    className:"executive-nav-button",
-    "aria-label":button.props["aria-label"] ?? label,
-    title:button.props.title ?? label,
-    children:<>{parts.filter(isValidElement)}<span>{label}</span></>,
-    onClick:(event) => { button.props.onClick?.(event); onSelected?.(); },
-  });
-}
-
-export function RoleNavigation({ label, children }: { label:string; children:ReactNode }) {
+export function RoleNavigation({ label, children }: { label: string; children: ReactNode }) {
   const t = usePortalText();
-  const mobile = useSyncExternalStore(subscribe,isMobile,isServerMobile);
+  const { setOpenMobile } = useSidebar();
   const buttons = collectButtons(children);
-  const categories: Record<NavGroup,string> = {
-    main: t("Espacio de trabajo","Workspace"),
-    commercial: t("Comercial","Commercial"),
-    operations: t("Operaciones","Operations"),
-    administration: t("Administración","Administration"),
+  const categories: Record<NavGroup, string> = {
+    main: t("General", "General"),
+    commercial: t("Comercial", "Commercial"),
+    operations: t("Operaciones", "Operations"),
+    administration: t("Administración", "Administration"),
   };
-  return mobile
-    ? <MobileNavigation label={label} buttons={buttons}/>
-    : <nav className="executive-role-nav" aria-label={label}>
-      {Object.entries(categories).map(([key,title]) => {
-        const items = buttons.filter((button) => (button.props["data-nav-group"] ?? "main") === key);
-        return items.length > 0 && <section className="executive-nav-group" key={key} aria-label={title}>
-          <h2>{title}</h2>{items.map((button) => navigationButton(button))}
-        </section>;
-      })}
-    </nav>;
-}
-
-export function MobileNavigation({ label, buttons }: { label:string; buttons:NavButton[] }) {
-  const t = usePortalText();
-  const [open,setOpen] = useState(false);
-  const priority = buttons.filter((button) => button.props["data-mobile-main"]);
-  const primary = (priority.length ? priority : buttons).slice(0,4);
-  const rest = buttons.filter((button) => !primary.includes(button));
-  return <Dialog open={open} onOpenChange={setOpen}><nav className="business-navigation executive-role-nav executive-mobile-navigation" aria-label={label}>
-    <div className="executive-mobile-tabs" style={{"--executive-tab-count":primary.length+Number(rest.length>0)} as React.CSSProperties}>
-      {primary.map((button)=>navigationButton(button))}
-      {rest.length > 0 && <DialogTrigger asChild><button className="executive-nav-button eva-menu-toggle" type="button"
-        aria-label={t("Más módulos","More modules")}
-        aria-current={rest.some((button)=>button.props["aria-current"]==="page") ? "page" : undefined}>
-        <Icon name="menu"/><span>{t("Más","More")}</span>
-      </button></DialogTrigger>}
-    </div>
-  </nav>
-    {rest.length > 0 && <DialogContent className="executive-nav-drawer" closeLabel={t("Cerrar","Close")}>
-      <DialogTitle>{t("Más módulos","More modules")}</DialogTitle>
-      <div className="executive-role-nav">{rest.map((button)=>navigationButton(button,()=>setOpen(false)))}</div>
-    </DialogContent>}
-  </Dialog>;
+  return <nav aria-label={label}>
+    {Object.entries(categories).map(([key, title]) => {
+      const items = buttons.filter((button) => (button.props["data-nav-group"] ?? "main") === key);
+      return !!items.length && <SidebarGroup key={key} className="px-3 py-1.5 group-data-[collapsible=icon]:px-2">
+        <SidebarGroupLabel className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{title}</SidebarGroupLabel>
+        <SidebarGroupContent>
+          <SidebarMenu>
+            {items.map((button) => {
+              const parts = Children.toArray(button.props.children);
+              const name = parts.filter((part) => typeof part === "string" || typeof part === "number").join("").trim();
+              return <SidebarMenuItem key={name}>
+                <SidebarMenuButton asChild isActive={button.props["aria-current"] === "page"} tooltip={name}
+                  className="h-8 text-xs text-muted-foreground data-[active=true]:bg-primary data-[active=true]:text-primary-foreground md:h-8">
+                  {cloneElement(button, {
+                    className: undefined,
+                    type: "button",
+                    "aria-label": button.props["aria-label"] ?? name,
+                    children: <>{parts.filter(isValidElement)}<span>{name}</span></>,
+                    onClick: (event) => { button.props.onClick?.(event); setOpenMobile(false); },
+                  })}
+                </SidebarMenuButton>
+              </SidebarMenuItem>;
+            })}
+          </SidebarMenu>
+        </SidebarGroupContent>
+      </SidebarGroup>;
+    })}
+  </nav>;
 }

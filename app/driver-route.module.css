@@ -65,15 +65,7 @@
 .nextLabel { display: block; margin-bottom: .25rem; color: var(--accent-ink); font-size: .75rem; font-weight: 700; }
 .salesStop[data-state="delivered"] { background: color-mix(in srgb, var(--eva-success) 10%, var(--surface)); }
 .salesStop[data-next="true"] { background: var(--accent-soft); }
-.customerCard { display: grid; gap: .75rem; padding-block-start: .6rem; }
-.customerCard h3 { margin: 0 0 .3rem; font-size: .95rem; }
-.customerCard p, .customerCard dl { margin: .35rem 0; }
-.customerCard dd { overflow-wrap: anywhere; }
-.documentList { list-style: none; padding: 0; display: grid; gap: .35rem; }
-.documentList li { display: grid; gap: .25rem; border: 1px solid var(--border); border-radius: .55rem; padding: .45rem; }
-.documentList small { color: var(--muted); }
 .repContacts { display: flex; flex-wrap: wrap; column-gap: .75rem; }
-.customerCard .call { min-height: 44px; }
 @media (prefers-reduced-motion: no-preference) {
   .stop[data-next="true"], .salesStop[data-next="true"] { animation: nextStopPulse 4s ease-in-out infinite; }
 }
@@ -119,28 +111,3 @@
 .eventForm {
   gap: 1rem;
 }
-
-.customerCard [data-card-tone] {
-  background: color-mix(in srgb, var(--card-tint, var(--eva-info)) 9%, transparent);
-  border-radius: .55rem;
-  padding: .55rem;
-}
-.customerCard [data-card-tone="credit"] { --card-tint: var(--eva-success); }
-.customerCard [data-card-tone="balance"] { --card-tint: var(--eva-info); }
-.customerCard [data-card-tone="overdue"] { --card-tint: var(--eva-error); }
-.customerCard [data-card-tone="discount"] { --card-tint: var(--eva-added); }
-.customerCard [data-card-tone="hours"] { --card-tint: var(--eva-scheduled); }
-.customerCard [data-card-tone="seller"] { --card-tint: var(--eva-working); }
-.customerCard :is([data-card-tone="balance"], [data-card-tone="overdue"]) dd {
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.stopFinances { display: grid; gap: .45rem; }
-.stopFinances > div { display: grid; gap: .2rem; }
-.stopFinances strong { font-variant-numeric: tabular-nums; font-size: 1.1rem; }
-.stopFinances summary { cursor: pointer; }
-.stopMemo { white-space: pre-wrap; overflow-wrap: anywhere; }
-.customerCard [data-card-tone="discount"] { --card-tint: var(--eva-scheduled); }
-.customerCard [data-card-tone="credit"] { --card-tint: var(--eva-added); }
-.customerCard [data-card-tone="instructions"] { --card-tint: var(--eva-warning); }

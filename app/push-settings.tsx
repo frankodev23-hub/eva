@@ -1,5 +1,6 @@
 "use client";
 
+import { WindowClose } from "./ui/window-close";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "./client";
 import { Icon } from "./eva-icon";
@@ -113,8 +114,8 @@ export function PushSettings({ t, onClose }: { t: Translate; onClose: () => void
   return <dialog ref={dialog} className="eva-profile-dialog" aria-label={t("Notificaciones push", "Push notifications")}
     onClose={onClose} onCancel={(event) => { if (busy) event.preventDefault(); }}>
     <header><h2><Icon name="bell" /> {t("Notificaciones push", "Push notifications")}</h2>
-      <button type="button" className="secondary eva-dialog-close" disabled={busy} aria-label={t("Cerrar", "Close")}
-        onClick={() => dialog.current?.close()}><Icon name="close" /></button>
+      <WindowClose disabled={busy} label={t("Cerrar", "Close")}
+        onClick={() => dialog.current?.close()} />
     </header>
     <p role="status">{labels[status]}</p>
     {status === "install" && <ol>

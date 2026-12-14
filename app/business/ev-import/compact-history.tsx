@@ -1,5 +1,6 @@
 "use client";
 
+import { DatePicker } from "../../ui/date-picker";
 import { useEffect, useRef, useState } from "react";
 import { parseCsv } from "../../../integrations/netsuite-browser/ev-csv.mjs";
 import { supabase } from "../../client";
@@ -192,8 +193,8 @@ export function CompactHistory({ incrementalActive }: { incrementalActive: boole
     <h2>Importación histórica compacta</h2>
     <p>Sales Details, Sales Orders e Item Fulfillments. Mantén abierta esta página durante la carga. Los bloques que cruzan el límite del rango se importan completos.</p>
     <form onSubmit={event => { event.preventDefault(); void start(); }}>
-      <label>Desde <input type="date" min="2025-01-01" value={from} onChange={event => setFrom(event.target.value)} required disabled={busy} /></label>{" "}
-      <label>Hasta <input type="date" value={to} onChange={event => setTo(event.target.value)} required min={from || undefined} disabled={busy} /></label>{" "}
+      <DatePicker label="Desde" min="2025-01-01" value={from} onChange={setFrom} required disabled={busy} />{" "}
+      <DatePicker label="Hasta" value={to} onChange={setTo} required min={from || undefined} disabled={busy} />{" "}
       <button disabled={busy || incrementalActive}>Iniciar o reanudar</button>{" "}
       <button type="button" disabled={!busy} onClick={() => void pause()}>Pausar histórico</button>
     </form>

@@ -1,5 +1,6 @@
 ﻿"use client";
 
+import { WindowClose } from "./ui/window-close";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { usePortalText } from "./account-menu";
 import { message, supabase } from "./client";
@@ -86,8 +87,8 @@ export function RouteCatalogAdmin({ companyId }: { companyId: string }) {
     <dialog ref={dialog} className="eva-profile-dialog" aria-label={t("Agregar ruta", "Add route")}
       onCancel={(event) => { if (saving) event.preventDefault(); }}>
       <header><h2>{t("Agregar ruta", "Add route")}</h2>
-        <button className="secondary eva-dialog-close" type="button" aria-label={t("Cerrar", "Close")}
-          disabled={saving} onClick={() => dialog.current?.close()}><Icon name="close" /></button>
+        <WindowClose label={t("Cerrar", "Close")}
+          disabled={saving} onClick={() => dialog.current?.close()} />
       </header>
       <form onSubmit={(event) => void save(event)}>
         <label>{t("Nombre", "Name")}<input name="label" required maxLength={120} /></label>

@@ -3,7 +3,14 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { supabase } from "./client";
 import { Icon } from "./eva-icon";
-import { CustomerSummary } from "./customer-cue";
+import { Button } from "./ui/shadcn/button";
+import { Input } from "./ui/shadcn/input";
+import { ChevronDown, Search } from "lucide-react";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/shadcn/table";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/shadcn/collapsible";
+import { Label } from "./ui/shadcn/label";
+import { DateRangePicker } from "./ui/date-picker";
+import { usePortalText } from "./account-menu";
 import { importProductSalesCsv } from "./product-sales";
 
 export function ProductSalesImport({ companyId }: { companyId: string }) {
@@ -64,54 +71,13 @@ export function ProductSalesImport({ companyId }: { companyId: string }) {
 
 type Purchase = {
   row_key: string; sale_date: string; invoice: string; code: string; description: string;
-  raw_values?: Record<string, string>; quantity: number | null; unit_price: number | null; total: number | null; seller: string;
+  units?: string; raw_values?: Record<string, string>; quantity: number | null; unit_price: number | null; total: number | null; seller: string;
 };
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const size = 25;
 const empty = { query: "", from: "", to: "" };
 
-export function CustomerCommercialToday({ companyId, customerId }: { companyId: string; customerId: string }) {
-  const [sale, setSale] = useState<{ day: string; count: number; cents: number;
-    sync: {baseline_day: string | null; current_covered?: boolean} | null } | null>();
-  const [latest, setLatest] = useState<{ number: string; date: string; amount: number | null }>();
-  const needsHistory = sale !== undefined && !sale?.count && !sale?.sync?.current_covered;
-  useEffect(() => {
-    if (!supabase) return;
-    const client = supabase;
-    const abort = new AbortController();
-    async function refresh() {
-      if (document.hidden) return;
-      const { data, error } = await client.rpc("eva_customer_sales_today", {
-        target_company: companyId, target_customer: customerId,
-      }).abortSignal(abort.signal);
-      if (!abort.signal.aborted) setSale(error ? null : data ?? null);
-    }
-    void refresh();
-    const timer = window.setInterval(refresh, 30_000);
-    return () => { abort.abort(); window.clearInterval(timer); };
-  }, [companyId, customerId]);
-  useEffect(() => {
-    if (!needsHistory || !supabase) return;
-    const controller = new AbortController();
-    void supabase.rpc("eva_customer_document_history", {
-      c: companyId, k: customerId, kind: "invoice", first_day: null, last_day: null, page: 0,
-    }).abortSignal(controller.signal).then(({ data, error }) => {
-      if (!controller.signal.aborted && !error) setLatest(data?.[0]?.document);
-    });
-    return () => controller.abort();
-  }, [companyId, customerId, needsHistory]);
-  return <section className="card" aria-label="Facturación comercial del día">
-    <h3>Facturación comercial del día</h3>
-    {sale === undefined ? <small role="status">Consultando actividad…</small> : !sale ? <small>No se pudo consultar la actividad del día.</small> :
-      sale.count || sale.sync?.current_covered ? <p><strong>{dollars.format(sale.cents / 100)}</strong> · {sale.count} {sale.count === 1 ? "factura" : "facturas"}</p>
-        : <small>Sin actividad disponible hoy. Puedes consultar facturas de otras fechas en el historial.</small>}
-    {needsHistory && latest && <p><strong>Última factura disponible</strong> · {latest.number} · {latest.date}
-      {latest.amount != null && <> · {dollars.format(latest.amount / 100)}</>}</p>}
-  </section>;
-}
-
-export function CustomerProductSales({ companyId, customerId, mobileCards = false }: { companyId: string; customerId: string; mobileCards?: boolean }) {
-  const [open, setOpen] = useState(false);
+export function CustomerProductSales({ companyId, customerId }: { companyId: string; customerId: string }) {
   const [filter, setFilter] = useState(empty);
   const [page, setPage] = useState(0);
   const [rows, setRows] = useState<Purchase[]>([]);
@@ -119,7 +85,6 @@ export function CustomerProductSales({ companyId, customerId, mobileCards = fals
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!open) return;
     const abort = new AbortController();
     setLoading(true); setError(""); setRows([]);
     void supabase!.rpc("eva_customer_product_history", {
@@ -131,34 +96,69 @@ export function CustomerProductSales({ companyId, customerId, mobileCards = fals
       setLoading(false);
     });
     return () => abort.abort();
-  }, [open, companyId, customerId, filter, page]);
+  }, [companyId, customerId, filter, page]);
 
-  return <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <CustomerSummary icon="folder">Historial de productos comprados</CustomerSummary>
-    <form className="eva-purchase-filters" onSubmit={(event) => {
-      event.preventDefault();
-      const data = new FormData(event.currentTarget);
-      setFilter({ query: String(data.get("query")).trim(), from: String(data.get("from")), to: String(data.get("to")) });
-      setPage(0);
-    }}>
-      <label>Producto, factura o vendedor<input name="query" type="search" maxLength={160} /></label>
-      <label>Desde<input name="from" type="date" /></label><label>Hasta<input name="to" type="date" /></label>
-      <button><Icon name="search" /> Filtrar</button>
+  const t = usePortalText();
+  const [query,setQuery] = useState("");
+  const rowsToShow = rows.slice(0,size).filter(({quantity})=>quantity !== 0);
+  const apply = (from: string, to: string) => {
+    setFilter({ query:query.trim(),from,to });
+    setPage(0);
+  };
+  const unitOf = (row: Purchase) => row.units || row.raw_values?.units || row.raw_values?.unit || "—";
+  const priceOf = (row: Purchase) => row.unit_price == null ? row.raw_values?.unit_price ?? "—" : dollars.format(row.unit_price);
+  const nameOf = ({description,code}: Purchase) => {
+    const name = description?.trim();
+    return name && (name !== code || !/^\d+$/.test(name)) ? name : t("Nombre no disponible","Name unavailable");
+  };
+  return <section className="@container min-w-0 space-y-2" data-eva-query-controls>
+    <form data-slot="purchase-filters" className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); apply(filter.from,filter.to); }}>
+      <div className="min-w-0 flex-1 basis-40">
+        <Label htmlFor="purchase-query" className="mb-1 text-xs">{t("Producto, factura o vendedor","Product, invoice or sales rep")}</Label>
+        <Input id="purchase-query" type="search" maxLength={160} value={query} onChange={(event)=>setQuery(event.target.value)} />
+      </div>
+      <DateRangePicker from={filter.from} to={filter.to} onApply={apply} />
+      <Button type="submit" variant="outline" size="sm" className="border-border"><Search />{t("Filtrar","Filter")}</Button>
     </form>
-    {loading ? <p role="status">Cargando compras…</p> : error ? <p role="alert">No se pudo consultar el historial de productos.</p> : !rows.length ? <p>Sin compras para estos filtros.</p> :
-      <div className="table-scroll"><table className={mobileCards ? "eva-mobile-records" : undefined}>
-        <thead><tr>{["Producto", "Código", "Cantidad", "Precio unitario", "Fecha", "Factura", "Vendedor", "Total"].map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
-        <tbody>{rows.slice(0,size).map((row) => <tr key={row.row_key}>
-          <td data-label="Producto">{row.description}</td><td data-label="Código">{row.code}</td>
-          <td data-label="Cantidad">{row.quantity ?? row.raw_values?.quantity ?? "—"}</td>
-          <td data-label="Precio unitario">{row.unit_price == null ? row.raw_values?.unit_price ?? "—" : dollars.format(row.unit_price)}</td>
-          <td data-label="Fecha">{row.sale_date}</td><td data-label="Factura">{row.invoice}</td><td data-label="Vendedor">{row.seller}</td>
-          <td data-label="Total">{row.total == null ? row.raw_values?.total ?? "—" : dollars.format(row.total)}</td>
-        </tr>)}</tbody>
-      </table></div>}
-    <div className="row">
-      <button type="button" className="secondary" disabled={page === 0 || loading} onClick={() => setPage(page - 1)}>Anterior</button>
-      <button type="button" className="secondary" disabled={rows.length <= size || loading} onClick={() => setPage(page + 1)}>Siguiente</button>
+    {loading ? <p role="status" className="text-sm">{t("Cargando compras…","Loading purchases…")}</p>
+      : error ? <p role="alert" className="text-sm text-destructive">{t("No se pudo consultar el historial de productos.","Could not load product history.")}</p>
+      : !rowsToShow.length ? <p className="text-sm text-muted-foreground">{t("Sin compras para estos filtros.","No purchases match these filters.")}</p>
+      : <Table aria-label={t("Historial de productos comprados","Product purchase history")} className="table-fixed border-collapse text-xs" containerProps={{ className:"rounded-md border border-border" }}>
+        <TableHeader><TableRow className="border-border">
+          <TableHead scope="col" className="hidden @min-[660px]:table-cell">{t("Código","Code")}</TableHead>
+          <TableHead scope="col" className="w-[48%] @min-[660px]:w-1/4">{t("Producto","Product")}</TableHead>
+          <TableHead scope="col" className="whitespace-normal text-right">{t("Cantidad","Quantity")}</TableHead>
+          <TableHead scope="col" className="hidden @min-[660px]:table-cell">{t("Unidad","Unit")}</TableHead>
+          <TableHead scope="col" className="hidden whitespace-normal text-right @min-[660px]:table-cell">{t("Precio unitario","Unit price")}</TableHead>
+          <TableHead scope="col" className="hidden @min-[660px]:table-cell">{t("Fecha","Date")}</TableHead>
+          <TableHead scope="col" className="hidden @min-[660px]:table-cell">{t("Documento","Document")}</TableHead>
+          <TableHead scope="col" className="text-right">Total</TableHead>
+        </TableRow></TableHeader>
+        <TableBody>{rowsToShow.map((row) => <TableRow key={row.row_key} className="border-border">
+          <TableCell className="hidden break-all whitespace-normal @min-[660px]:table-cell">{row.code || "—"}</TableCell>
+          <TableCell className="py-2 whitespace-normal break-words">
+            <span className="font-medium">{nameOf(row)}</span>
+            <span className="block text-muted-foreground @min-[660px]:hidden">{[row.code,row.sale_date,row.invoice].filter(Boolean).join(" · ")}</span>
+            {(/^CM/i.test(row.invoice) || (row.quantity ?? 0) < 0) && <span className="block text-muted-foreground">{t("Crédito o devolución","Credit or return")}</span>}
+            <Collapsible className="@min-[660px]:hidden">
+              <CollapsibleTrigger asChild><Button variant="ghost" size="xs" type="button" className="group h-8 border-0 bg-transparent px-0 text-foreground"
+                aria-label={t("Detalle de precio y unidad","Price and unit details") + " · " + nameOf(row)}>
+                {t("Detalle","Details")}<ChevronDown className="group-data-[state=open]:rotate-180" />
+              </Button></CollapsibleTrigger>
+              <CollapsibleContent className="text-muted-foreground">{t("Unidad","Unit")} {unitOf(row)} · {t("Precio unitario","Unit price")} {priceOf(row)}</CollapsibleContent>
+            </Collapsible>
+          </TableCell>
+          <TableCell className="whitespace-normal break-words text-right tabular-nums">{row.quantity ?? row.raw_values?.quantity ?? "—"}</TableCell>
+          <TableCell className="hidden whitespace-normal @min-[660px]:table-cell">{unitOf(row)}</TableCell>
+          <TableCell className="hidden text-right tabular-nums @min-[660px]:table-cell">{priceOf(row)}</TableCell>
+          <TableCell className="hidden whitespace-normal @min-[660px]:table-cell">{row.sale_date}</TableCell>
+          <TableCell className="hidden break-all whitespace-normal @min-[660px]:table-cell">{row.invoice}</TableCell>
+          <TableCell className="whitespace-normal break-words text-right tabular-nums">{row.total == null ? row.raw_values?.total ?? "—" : dollars.format(row.total)}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>}
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" variant="outline" size="sm" className="border-border" disabled={page === 0 || loading} onClick={() => setPage(page - 1)}>{t("Anterior","Previous")}</Button>
+      <Button type="button" variant="outline" size="sm" className="border-border" disabled={rows.length <= size || loading} onClick={() => setPage(page + 1)}>{t("Siguiente","Next")}</Button>
     </div>
-  </details>;
+  </section>;
 }

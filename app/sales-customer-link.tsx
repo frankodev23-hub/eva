@@ -1,4 +1,5 @@
 "use client";
+import { ActionTooltip } from "./ui/action-tooltip";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { CustomerDialog, type Customer } from "./customer-catalog";
 import { supabase } from "./client";
@@ -6,7 +7,7 @@ const Context = createContext<(name: string) => void>(() => {});
 
 export function SalesCustomerLink({ name }: { name: string }) {
   const open = useContext(Context);
-  return name ? <button type="button" className="eva-sales-customer-link" title="Abrir ficha del cliente en EVA" onClick={() => open(name)}>{name} <span aria-hidden="true">↗</span></button> : <>—</>;
+  return name ? <ActionTooltip label="Abrir ficha del cliente en EVA"><button type="button" className="eva-sales-customer-link" onClick={() => open(name)}>{name} <span aria-hidden="true">↗</span></button></ActionTooltip> : <>—</>;
 }
 export function SalesCustomerProvider({ companyId, account, personal, children }: { companyId: string; account: string | null; personal: boolean; children: ReactNode }) {
   const [name, setName] = useState("");

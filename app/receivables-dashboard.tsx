@@ -1,5 +1,6 @@
 "use client";
 
+import { ActionTooltip } from "./ui/action-tooltip";
 import { usePortalText } from "./account-menu";
 import { InternalTab } from "./internal-tab";
 import { useEffect, useState } from "react";
@@ -197,12 +198,12 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
             <thead><tr><th>{t("Cliente", "Customer")}</th><th>{t("Vendedor / Ruta", "Sales rep / Route")}</th><th>{t("Saldo", "Balance")}</th><th>{t("Atraso", "Overdue")}</th><th>{t("Factura", "Invoice")}</th><th>{t("Creación", "Created")}</th><th>{t("Vencimiento", "Due")}</th></tr></thead>
             <tbody key={currentPage} className="eva-page-enter">{visible.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map((item) => <tr key={item.name} data-selected={selectedName === item.name || undefined}>
               <th scope="row"><button type="button" className="link" aria-pressed={selectedName === item.name} onClick={() => setSelected(item.name)}>{item.name}</button></th>
-              <td title={item.seller}>{[item.seller.trim().split(/\s+/)[0], item.route].filter(Boolean).join(" / ") || t("Sin asignación", "Unassigned")}</td>
+              <ActionTooltip label={item.seller}><td>{[item.seller.trim().split(/\s+/)[0], item.route].filter(Boolean).join(" / ") || t("Sin asignación", "Unassigned")}</td></ActionTooltip>
               <td>{metric(sum(item.invoices))}</td>
               <td>{age(item) ? <span className={styles.overdue}>{age(item)} {t("días", "days")}</span> : item.invoices.some((invoice) => !invoice.due) ? t("Sin fecha", "No date") : t("Al día", "Current")}</td>
               <td>{item.invoices.map((invoice) => <div key={invoice.number}><InvoiceLink invoice={invoice} /></div>)}</td>
-              <td>{item.invoices.map((invoice) => <div key={invoice.number} className={styles.date} title={invoice.created}>{shortDate(invoice.created)}</div>)}</td>
-              <td>{item.invoices.map((invoice) => <div key={invoice.number} className={styles.date} title={invoice.due}>{shortDate(invoice.due)}</div>)}</td>
+              <td>{item.invoices.map((invoice) => <ActionTooltip key={invoice.number} label={invoice.created}><div className={styles.date}>{shortDate(invoice.created)}</div></ActionTooltip>)}</td>
+              <td>{item.invoices.map((invoice) => <ActionTooltip key={invoice.number} label={invoice.due}><div className={styles.date}>{shortDate(invoice.due)}</div></ActionTooltip>)}</td>
             </tr>)}</tbody>
           </table></div>}
           {visible.length > pageSize && <div className="row">
@@ -215,8 +216,7 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
       <aside className={styles.sidebar}>
         <section key={selected?.name ?? "priorities"} className={`${styles.card} eva-page-enter`}>
           <div className={styles.heading}><h2>{selected ? selected.name : t("Prioridades", "Priorities")}</h2>
-            {selected && <button type="button" className="secondary" aria-label={t("Volver a prioridades", "Back to priorities")}
-              title={t("Volver a prioridades", "Back to priorities")} onClick={() => setSelected(undefined)}><Icon name="close" /></button>}
+            {selected && <ActionTooltip label={t("Volver a prioridades", "Back to priorities")}><button type="button" className="secondary" aria-label={t("Volver a prioridades", "Back to priorities")} onClick={() => setSelected(undefined)}><Icon name="close" /></button></ActionTooltip>}
           </div>
           {selected ? <>
 
@@ -243,6 +243,5 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
 function InvoiceLink({ invoice }: { invoice: OpenInvoice }) {
   const t = usePortalText();
   const href = transactionLink(invoice.number, invoice.id);
-  return href ? <a target="_blank" rel="noreferrer" href={href}
-    title={invoice.id ? "Abrir factura en NetSuite" : "Buscar este número exacto en NetSuite"}>{invoice.number}</a> : <span>{invoice.number}</span>;
+  return href ? <ActionTooltip label={invoice.id ? "Abrir factura en NetSuite" : "Buscar este número exacto en NetSuite"}><a target="_blank" rel="noreferrer" href={href}>{invoice.number}</a></ActionTooltip> : <span>{invoice.number}</span>;
 }

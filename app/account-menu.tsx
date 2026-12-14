@@ -1,6 +1,16 @@
 "use client";
 
-import { createContext, useContext, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { SharedModal } from "./shared-modal";
+import { DialogClose } from "./ui/shadcn/dialog";
+import { Input } from "./ui/shadcn/input";
+import { Field, FieldLabel } from "./ui/shadcn/field";
+import { RadioGroup, RadioGroupItem } from "./ui/shadcn/radio-group";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/shadcn/select";
+import { Avatar, AvatarFallback, AvatarImage } from "./ui/shadcn/avatar";
+import { Button } from "./ui/shadcn/button";
+import { ActionTooltip } from "./ui/action-tooltip";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/shadcn/dropdown-menu";
 import { InstallApp } from "./install-app";
 import { disableDevicePush, PushSettings } from "./push-settings";
 import { Icon } from "./eva-icon";
@@ -10,7 +20,7 @@ import { accountPreferences, defaultPreferences, palettes, preferenceKey, validH
 export const PortalLanguage = createContext<"es" | "en">("es");
 export function usePortalText() {
   const locale = useContext(PortalLanguage);
-  return (es: string, en: string) => locale === "en" ? en : es;
+  return useCallback((es: string, en: string) => locale === "en" ? en : es, [locale]);
 }
 
 export function AccountMenu({ userId, email, profile, setLanguage }: {
@@ -24,23 +34,9 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
   const [draft, setDraft] = useState<Preferences>();
   const [preferencesError, setPreferencesError] = useState("");
   const [savingPreferences, setSavingPreferences] = useState(false);
-  const preferencesDialog = useRef<HTMLDialogElement>(null);
-  const account = useRef<HTMLDivElement>(null);
-  const accountTrigger = useRef<HTMLButtonElement>(null);
   const [photoName, setPhotoName] = useState("");
-  const profileDialog = useRef<HTMLDialogElement>(null);
   const accountMounted = useRef(false);
   const prefix = useId();
-
-  useEffect(() => {
-    if (profileOpen) profileDialog.current?.showModal();
-  }, [profileOpen]);
-
-  useEffect(() => {
-    if (draft) {
-      if (!preferencesDialog.current?.open) preferencesDialog.current?.showModal();
-    }
-  }, [draft]);
 
   useEffect(() => {
     function showPreferences() {
@@ -51,15 +47,6 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
     window.addEventListener("eva-open-preferences", showPreferences);
     return () => window.removeEventListener("eva-open-preferences", showPreferences);
   }, [prefs]);
-
-  useEffect(() => {
-    if (!open) return;
-    function dismiss(event: PointerEvent) {
-      if (event.target instanceof Node && !account.current?.contains(event.target)) setOpen(false);
-    }
-    document.addEventListener("pointerdown", dismiss);
-    return () => document.removeEventListener("pointerdown", dismiss);
-  }, [open]);
 
   function openProfile() {
     setOpen(false);
@@ -145,7 +132,6 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
     window.dispatchEvent(new Event("eva-theme-change"));
   }
   function closePreferences() {
-    preferencesDialog.current?.close();
     setDraft(undefined);
   }
 
@@ -182,92 +168,79 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
       .map(color => ({ value: color, label: color, color })),
   ];
 
-  return <div ref={account} className="eva-account" onKeyDown={(event) => {
-    if (event.key !== "Escape" || profileOpen || draft || !open) return;
-    event.stopPropagation();
-    setOpen(false);
-    accountTrigger.current?.focus();
-  }}>
-    <button type="button" className="secondary eva-mobile-profile" title={email} onClick={openProfile}>
-      <Icon name="people" /><span>{t("Mi perfil", "My profile")}<small>{name}</small></span>
-    </button>
-    <button ref={accountTrigger} type="button" className="secondary eva-account-trigger" title={email} aria-label={t("Cuenta y preferencias", "Account and preferences")}
-      aria-expanded={open} aria-controls={`${prefix}-account`} onClick={() => setOpen(!open)}>
-      {avatar ? <img className="eva-account-avatar" src={avatar} alt="" /> : <Icon name="people" />}<span>{name}</span>
-    </button>
-    <section id={`${prefix}-account`} className="eva-search-results eva-account-options eva-account-preferences" data-open={open}>
-      <b className="eva-account-desktop">{email}</b>
-      <button type="button" className="secondary eva-account-desktop" onClick={openProfile}><Icon name="people" />{t("Mi perfil", "My profile")}</button>
-      <div className="eva-account-actions">
-        <button type="button" className="secondary" onClick={() => {
+  return <div className="eva-account">
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <ActionTooltip label={t("Cuenta y preferencias", "Account and preferences")}><DropdownMenuTrigger asChild>
+        <Button type="button" variant="ghost" size="icon" className="eva-account-trigger"
+          aria-label={t("Cuenta y preferencias", "Account and preferences")}>
+          <Avatar className="size-7">
+            {avatar && <AvatarImage src={avatar} alt=""/>}
+            <AvatarFallback className="bg-primary text-[10px] font-semibold text-primary-foreground">
+              {name.trim().split(/\s+/).slice(0,2).map((part) => part[0]?.toUpperCase()).join("") || "EV"}
+            </AvatarFallback>
+          </Avatar>
+        </Button>
+      </DropdownMenuTrigger></ActionTooltip>
+      <DropdownMenuContent align="end" className="eva-chrome-menu w-56">
+        <DropdownMenuLabel className="wrap-break-word">{email}</DropdownMenuLabel>
+        <DropdownMenuSeparator/>
+        <DropdownMenuItem onSelect={openProfile}><Icon name="people"/>{t("Mi perfil", "My profile")}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => {
           setPreferencesError(""); setDraft(prefs);
           if (validHex(prefs.palette)) setNewColor(prefs.palette);
-        }}><Icon name="settings" />{t("Preferencias", "Preferences")}</button>
-        <button type="button" className="secondary eva-account-signout" title={t("Cerrar sesión", "Sign out")}
-          aria-label={t("Cerrar sesión", "Sign out")} onClick={async () => {
-            await disableDevicePush().catch(() => undefined);
-            await supabase?.auth.signOut();
-          }}><Icon name="logout" /></button>
-      </div>
-      <InstallApp english={prefs.language === "en"} />
-      <button type="button" className="secondary" onClick={() => setPushOpen(true)}>
-        <Icon name="bell" />{t("Notificaciones push", "Push notifications")}
-      </button>
-    </section>
+        }}><Icon name="settings"/>{t("Preferencias", "Preferences")}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setPushOpen(true)}>
+          <Icon name="bell"/>{t("Notificaciones push", "Push notifications")}
+        </DropdownMenuItem>
+        <InstallApp english={prefs.language === "en"}/>
+        <DropdownMenuSeparator/>
+        <DropdownMenuItem onSelect={async () => {
+          await disableDevicePush().catch(() => undefined);
+          await supabase?.auth.signOut();
+        }}><Icon name="logout"/>{t("Cerrar sesión", "Sign out")}</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
     {pushOpen && <PushSettings t={t} onClose={() => setPushOpen(false)} />}
-    {draft && <dialog ref={preferencesDialog} className="eva-profile-dialog eva-preferences-dialog"
-      data-discard-without-confirmation
-      aria-labelledby={`${prefix}-preferences`} onCancel={event => {
-        event.preventDefault();
-        if (!savingPreferences) closePreferences();
-      }}>
-      <header>
-        <h2 id={`${prefix}-preferences`}>{t("Preferencias", "Preferences")}</h2>
-        <button type="button" className="secondary eva-dialog-close" disabled={savingPreferences} aria-label={t("Cerrar", "Close")}
-          onClick={closePreferences}><Icon name="close" /></button>
-      </header>
+    {draft && <SharedModal title={t("Preferencias", "Preferences")} onClose={closePreferences} busy={savingPreferences} className="eva-preferences-dialog">
       <form onSubmit={event => void savePreferences(event)}>
         <div className="eva-preference-fields">
-          <label>{t("Tema", "Theme")}
-            <select value={draft.theme} disabled={savingPreferences} onChange={event => setDraft({ ...draft, theme: event.target.value as Preferences["theme"] })}>
-              <option value="light">{t("Claro", "Light")}</option>
-              <option value="dark">{t("Oscuro", "Dark")}</option>
-              <option value="auto">{t("Sistema", "System")}</option>
-            </select>
-          </label>
-          <label>{t("Idioma", "Language")}
-            <select value={draft.language} disabled={savingPreferences} onChange={event => setDraft({ ...draft, language: event.target.value as Preferences["language"] })}>
-              <option value="es">Español</option><option value="en">English</option>
-            </select>
-          </label>
+          <Field><FieldLabel htmlFor={`${prefix}-theme`}>{t("Tema", "Theme")}</FieldLabel>
+            <Select value={draft.theme} disabled={savingPreferences} onValueChange={(theme) => setDraft({ ...draft, theme: theme as Preferences["theme"] })}>
+              <SelectTrigger id={`${prefix}-theme`}><SelectValue/></SelectTrigger>
+              <SelectContent><SelectItem value="light">{t("Claro", "Light")}</SelectItem>
+                <SelectItem value="dark">{t("Oscuro", "Dark")}</SelectItem><SelectItem value="auto">{t("Sistema", "System")}</SelectItem></SelectContent>
+            </Select>
+          </Field>
+          <Field><FieldLabel htmlFor={`${prefix}-language`}>{t("Idioma", "Language")}</FieldLabel>
+            <Select value={draft.language} disabled={savingPreferences} onValueChange={(language) => setDraft({ ...draft, language: language as Preferences["language"] })}>
+              <SelectTrigger id={`${prefix}-language`}><SelectValue/></SelectTrigger>
+              <SelectContent><SelectItem value="es">Español</SelectItem><SelectItem value="en">English</SelectItem></SelectContent>
+            </Select>
+          </Field>
         </div>
         <fieldset className="eva-palette-options" disabled={savingPreferences}>
           <legend>{t("Color del sitio", "Site color")}</legend>
-          {paletteOptions.map(({ value, label, color }) => <label key={value}>
-            <input type="radio" name="palette" value={value} checked={draft.palette === value}
-              onChange={() => setDraft({ ...draft, palette: value })} />
-            <span className="eva-color-swatch" style={{ background: color }} aria-hidden="true" />{label}
-          </label>)}
+          <RadioGroup value={draft.palette} onValueChange={(palette) => setDraft({ ...draft, palette })}>
+            {paletteOptions.map(({ value, label, color }, index) => <FieldLabel key={value} htmlFor={`${prefix}-palette-${index}`}>
+              <RadioGroupItem id={`${prefix}-palette-${index}`} value={value}/>
+              <span className="eva-color-swatch" style={{ background: color }} aria-hidden="true"/>{label}
+            </FieldLabel>)}
+          </RadioGroup>
         </fieldset>
         <label className="eva-preference-custom">
-          <input type="color" value={newColor} disabled={savingPreferences} onChange={event => {
+          <Input type="color" value={newColor} disabled={savingPreferences} onChange={event => {
             setNewColor(event.target.value);
             setDraft({ ...draft, palette: event.target.value });
           }} />{t("Color personalizado", "Custom color")}
         </label>
         {preferencesError && <p role="alert">{preferencesError}</p>}
         <footer>
-          <button type="button" className="secondary" disabled={savingPreferences} onClick={closePreferences}>{t("Cancelar", "Cancel")}</button>
-          <button type="submit" disabled={savingPreferences} aria-busy={savingPreferences}><Icon name="save" />{savingPreferences ? t("Guardando…", "Saving…") : t("Guardar preferencias", "Save preferences")}</button>
+          <Button type="button" variant="outline" disabled={savingPreferences} onClick={closePreferences}>{t("Cancelar", "Cancel")}</Button>
+          <Button type="submit" disabled={savingPreferences} aria-busy={savingPreferences}><Icon name="save" />{savingPreferences ? t("Guardando…", "Saving…") : t("Guardar preferencias", "Save preferences")}</Button>
         </footer>
       </form>
-    </dialog>}
-    {profileOpen && <dialog ref={profileDialog} className="eva-profile-dialog" aria-labelledby={`${prefix}-profile`}
-      onCancel={(event) => { event.preventDefault(); if (!saving) setProfileOpen(false); }}>
-      <header>
-        <h2 id={`${prefix}-profile`}>{t("Mi perfil", "My profile")}</h2>
-        <button type="button" className="secondary eva-dialog-close" aria-label={t("Cerrar", "Close")} disabled={saving} onClick={() => setProfileOpen(false)}><Icon name="close" /></button>
-      </header>
+    </SharedModal>}
+    {profileOpen && <SharedModal title={t("Mi perfil", "My profile")} onClose={() => setProfileOpen(false)} busy={saving} guard>
       <form onSubmit={(event) => void saveProfile(event)}>
         <div className="eva-profile-photo">
           <div className="eva-profile-picture">{avatar ? <img src={avatar} alt={t("Foto de perfil", "Profile photo")} /> : <Icon name="people" />}</div>
@@ -275,18 +248,18 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
             <small>{email}</small>
             <label className="eva-profile-upload">
               <Icon name="camera" /><span>{t("Cambiar foto", "Change photo")}</span>
-              <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" disabled={saving}
+              <Input type="file" name="photo" accept="image/jpeg,image/png,image/webp" disabled={saving}
                 onChange={(event) => setPhotoName(event.currentTarget.files?.[0]?.name ?? "")} />
             </label>
             {photoName && <small role="status">{photoName}</small>}
           </div>
         </div>
-        <label>{t("Nombre completo", "Full name")}<input name="name" defaultValue={profile.full_name ?? ""} autoComplete="name" required maxLength={120} /></label>
-        <label>{t("Teléfono", "Phone")}<input name="phone" type="tel" defaultValue={profile.phone ?? ""} autoComplete="tel" maxLength={40} /></label>
+        <label>{t("Nombre completo", "Full name")}<Input name="name" defaultValue={profile.full_name ?? ""} autoComplete="name" required maxLength={120} /></label>
+        <label>{t("Teléfono", "Phone")}<Input name="phone" type="tel" defaultValue={profile.phone ?? ""} autoComplete="tel" maxLength={40} /></label>
         {profileError && <p role="alert">{profileError}</p>}
-        <footer><button className="secondary" type="button" disabled={saving} onClick={() => setProfileOpen(false)}>{t("Cancelar", "Cancel")}</button>
-          <button disabled={saving} aria-busy={saving}><Icon name={saving ? "refresh" : "save"} />{t("Guardar", "Save")}</button></footer>
+        <footer><DialogClose asChild><Button variant="outline" type="button" disabled={saving}>{t("Cancelar", "Cancel")}</Button></DialogClose>
+          <Button type="submit" disabled={saving} aria-busy={saving}><Icon name={saving ? "refresh" : "save"} />{t("Guardar", "Save")}</Button></footer>
       </form>
-    </dialog>}
+    </SharedModal>}
   </div>;
 }

@@ -1,5 +1,9 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Icon } from "./eva-icon";
+import { Badge } from "./ui/shadcn/badge";
+import { Card } from "./ui/shadcn/card";
+import { Skeleton } from "./ui/shadcn/skeleton";
+import { Table } from "./ui/shadcn/table";
 
 type Glyph = ComponentProps<typeof Icon>["name"];
 type Tone = "info" | "success" | "warning" | "error" | "scheduled" | "working" | "added";
@@ -27,14 +31,12 @@ export function MetricLink({ label, icon, value, onClick }: {
 }
 
 export function StatusBadge({ tone = "info", children }: { tone?: Tone; children: ReactNode }) {
-  return <span className="eva-status-tag eva-tone executive-status" data-tone={tone}>{children}</span>;
+  return <Badge variant="secondary" className="eva-tone executive-status" data-tone={tone}>{children}</Badge>;
 }
 
 export function DataTable({ children, mobileRecords = false, label }: { children: ReactNode; mobileRecords?: boolean; label?: string }) {
-  return <div className="table-scroll executive-data-table" tabIndex={label ? 0 : undefined}
-    role={label ? "region" : undefined} aria-label={label}>
-    <table className={mobileRecords ? "eva-mobile-records" : undefined}>{children}</table>
-  </div>;
+  return <Table containerProps={{className:"table-scroll executive-data-table",tabIndex:label ? 0 : undefined,
+    role:label ? "region" : undefined, "aria-label":label}} className={mobileRecords ? "eva-mobile-records" : undefined}>{children}</Table>;
 }
 
 export function CustomerRow(props: ComponentProps<"tr">) {
@@ -48,21 +50,13 @@ export function DeliveryRow(props: ComponentProps<"li">) {
 export function ChartCard({ title, actions, children, className }: {
   title: ReactNode; actions?: ReactNode; children: ReactNode; className?: string;
 }) {
-  return <section className={["card executive-chart", className].filter(Boolean).join(" ")}>
+  return <Card className={["card executive-chart", className].filter(Boolean).join(" ")}>
     <PageHeader level="h2" title={title} actions={actions}/>{children}
-  </section>;
-}
-
-export function Dialog({ className, ...props }: ComponentProps<"dialog">) {
-  return <dialog {...props} className={["eva-profile-dialog executive-dialog", className].filter(Boolean).join(" ")}/>;
-}
-
-export function FilterDrawer(props: ComponentProps<"dialog">) {
-  return <Dialog {...props} data-discard-without-confirmation className={["executive-filter-drawer",props.className].filter(Boolean).join(" ")}/>;
+  </Card>;
 }
 
 export function NotificationCenter({ children, label }: { children: ReactNode; label: string }) {
-  return <section className="card notification-panel executive-notifications" aria-label={label}>{children}</section>;
+  return <Card className="card notification-panel executive-notifications" aria-label={label}>{children}</Card>;
 }
 
 export function EmptyState({ children, icon = "folder" }: { children: ReactNode; icon?: Glyph }) {
@@ -70,5 +64,5 @@ export function EmptyState({ children, icon = "folder" }: { children: ReactNode;
 }
 
 export function LoadingSkeleton({ children }: { children: ReactNode }) {
-  return <p className="eva-loading executive-loading" role="status"><i aria-hidden="true"/>{children}</p>;
+  return <div className="eva-loading executive-loading" role="status"><Skeleton className="size-2.5 rounded-full" aria-hidden="true"/>{children}</div>;
 }

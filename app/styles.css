@@ -16,10 +16,10 @@ h2 { font-size: 1.2rem; margin: 0 0 1rem; }
 .columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .columns .card { margin: 0; }
 label { display: grid; gap: .35rem; font-weight: 600; font-size: .9rem; max-width: 100%; }
-input, select, button { font: inherit; min-height: 42px; padding: .45rem .7rem; border-radius: .5rem; }
-input, select { border: 1px solid #adb5cb; background: white; max-width: 100%; }
-button { border: 1px solid transparent; color: white; background: var(--accent); font-weight: 650; cursor: pointer; }
-button:disabled { opacity: .55; cursor: wait; }
+input:where(:not([data-slot])), select, button:where(:not([data-slot])) { font: inherit; min-height: 42px; padding: .45rem .7rem; border-radius: .5rem; }
+input:where(:not([data-slot])), select { border: 1px solid #adb5cb; background: white; max-width: 100%; }
+button:where(:not([data-slot])) { border: 1px solid transparent; color: white; background: var(--accent); font-weight: 650; cursor: pointer; }
+button:where(:not([data-slot])):disabled { opacity: .55; cursor: wait; }
 :focus-visible { outline: 2px solid #7356ec; outline-offset: 3px; }
 .secondary { background: #edeafa; color: #342383; }
 .link { background: transparent; color: var(--accent); text-decoration: underline; }
@@ -35,8 +35,8 @@ main a { color: var(--accent); }
 .catalog-settings { align-items: start; }
 .catalog-block { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
 .table-scroll { overflow-x: auto; }
-table { width: 100%; margin: .7rem 0; border-collapse: collapse; text-align: left; }
-th, td { padding: .6rem; border-bottom: 1px solid var(--border); }
+table:where(:not([data-slot])) { width: 100%; margin: .7rem 0; border-collapse: collapse; text-align: left; }
+th:where(:not([data-slot])), td:where(:not([data-slot])) { padding: .6rem; border-bottom: 1px solid var(--border); }
 td:last-child { min-width: 13rem; }
 .customer-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 1rem; }
 .customer-fields dt { font-weight: 650; }
@@ -124,17 +124,17 @@ h2 { margin-bottom: .65rem; }
 .login { margin: 6vh auto; padding: 1.4rem; }
 .row, .heading, .session, .stack, .list { gap: .55rem; }
 label { font-size: .84rem; gap: .25rem; }
-input, select, button, textarea { min-height: 36px; padding: .35rem .58rem; }
+input:where(:not([data-slot])), select, button:where(:not([data-slot])), textarea:where(:not([data-slot])) { min-height: 36px; padding: .35rem .58rem; }
 input[type="checkbox"] { min-height: auto; }
-button:disabled { cursor: default; }
+button:where(:not([data-slot])):disabled { cursor: default; }
 button[aria-pressed=true] { outline: 2px solid var(--accent); outline-offset: -2px; }
 .catalog-block { margin-top: .75rem; padding-top: .75rem; }
 .table-scroll { overflow: auto; max-height: min(72vh, 52rem); border: 1px solid var(--border); border-radius: 8px; margin-block: .6rem; }
-table { margin: 0; }
-th { position: sticky; top: 0; z-index: 1; background: #e9eef8; color: #253249; }
-th, td { padding: .46rem .55rem; vertical-align: middle; }
-tbody tr:nth-child(even) { background: #f8fafd; }
-tbody tr:hover { background: #eef1fa; }
+table:where(:not([data-slot])) { margin: 0; }
+th:where(:not([data-slot])) { position: sticky; top: 0; z-index: 1; background: #e9eef8; color: #253249; }
+th:where(:not([data-slot])), td:where(:not([data-slot])) { padding: .46rem .55rem; vertical-align: middle; }
+tbody tr:where(:not([data-slot])):nth-child(even) { background: #f8fafd; }
+tbody tr:where(:not([data-slot])):hover { background: #eef1fa; }
 td:last-child { min-width: 0; }
 td :is(button, input, select) { min-height: 30px; }
 .route-sheet-table { min-width: 930px; font-variant-numeric: tabular-nums; }

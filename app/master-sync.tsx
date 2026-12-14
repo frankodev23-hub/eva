@@ -1,5 +1,7 @@
 "use client";
 
+import { DatePicker } from "./ui/date-picker";
+import { ActionTooltip } from "./ui/action-tooltip";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { usePortalText } from "./account-menu";
 import { api, supabase } from "./client";
@@ -263,9 +265,9 @@ export function MasterSync({ companyId, token, cad, admin, reload, manualVisible
         <span>{t("Actualizar datos", "Refresh data")}</span>
         {cad && <small className="eva-netsuite-sync-time" role="status">
           {syncing ? t("Sincronizando NetSuite…", "Syncing NetSuite…")
-            : lastSync ? <time dateTime={lastSync} title={t("Última sincronización con NetSuite · hora de Nueva York", "Last NetSuite sync · New York time")}>
+            : lastSync ? <ActionTooltip label={t("Última sincronización con NetSuite · hora de Nueva York", "Last NetSuite sync · New York time")}><time dateTime={lastSync}>
               {t("Actualizado", "Updated")} {clock.format(new Date(lastSync))}
-            </time> : clockStatus === "loading" ? t("Consultando hora…", "Checking last sync…")
+            </time></ActionTooltip> : clockStatus === "loading" ? t("Consultando hora…", "Checking last sync…")
             : clockStatus === "empty" ? t("Sin sincronización", "No sync yet")
             : t("Hora no disponible", "Last sync unavailable")}
         </small>}
@@ -289,14 +291,8 @@ export function MasterSync({ companyId, token, cad, admin, reload, manualVisible
       </details>}
       <form onSubmit={(event) => { event.preventDefault(); void synchronize(); }}>
         <fieldset className={styles.period} disabled={syncing} aria-label={t("Rango de actualización", "Update date range")}>
-            <label>{t("Desde", "From")}
-              <input type="date" value={creditFrom} required max={creditTo || creditSyncToday()}
-                onChange={(event) => setCreditFrom(event.currentTarget.value)} />
-            </label>
-            <label>{t("Hasta", "To")}
-              <input type="date" value={creditTo || creditSyncToday()} required min={creditFrom} max={creditSyncToday()}
-                onChange={(event) => setCreditTo(event.currentTarget.value)} />
-            </label>
+            <div><span>{t("Desde","From")}</span><DatePicker label={t("Desde","From")} value={creditFrom} max={creditTo || creditSyncToday()} onChange={setCreditFrom} required disabled={syncing} /></div>
+            <div><span>{t("Hasta","To")}</span><DatePicker label={t("Hasta","To")} value={creditTo || creditSyncToday()} min={creditFrom} max={creditSyncToday()} onChange={setCreditTo} required disabled={syncing} /></div>
         </fieldset>
         <fieldset className={styles.selection} disabled={syncing}>
           <legend>{t("Reportes de NetSuite", "NetSuite reports")}</legend>

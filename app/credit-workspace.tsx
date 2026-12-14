@@ -1,5 +1,7 @@
 "use client";
 
+import { DatePicker } from "./ui/date-picker";
+import { ActionTooltip } from "./ui/action-tooltip";
 import { usePortalText } from "./account-menu";
 import { CreditMonthlyReports, type MonthlyReportLine } from "./credit-monthly-reports";
 import { MobileCreditProduct } from "./mobile-credit-product";
@@ -288,7 +290,8 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
       <span aria-hidden="true" />{t("Buscando…", "Searching…")}
     </small> : null;
     return <div className={styles.reportFields}>
-      <label>Fecha de vencimiento{loader}<input disabled={waiting} required={required} type="date" value={entry.expiry ?? ""} onChange={(event) => update({expiry:event.target.value, expiryMonth:undefined})} /></label>
+      <div><span>Fecha de vencimiento</span>{loader}<DatePicker label="Fecha de vencimiento" disabled={waiting} required={required} clearable={!required}
+        value={entry.expiry ?? ""} onChange={(expiry)=>update({expiry,expiryMonth:undefined})} /></div>
       {category !== "PH" && <label>Número de lote{loader}<input disabled={waiting} pattern={String.raw`.*\S.*`} title="Ingresa un número de lote" required={required} value={entry.lot ?? ""} maxLength={100}
         onChange={(event) => update({lot:event.target.value, lotMonth:undefined})} /></label>}
     </div>;
@@ -670,13 +673,13 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
       {notice && <p role="status">{notice}</p>}
       {!saved.length ? <p>No hay créditos para esta búsqueda.</p> : <ul>{saved.map((item) => <li key={item.id}>
         <div className={styles.savedInformation}>
-          <strong title={item.customer_name}>{item.customer_name}</strong>
+          <ActionTooltip label={item.customer_name}><strong>{item.customer_name}</strong></ActionTooltip>
           <div className={styles.savedMeta}><time dateTime={item.credit_date}>{item.credit_date}</time><span>PO {item.po || "—"}</span><span>{item.netsuite_document_number || "CM pendiente"}</span></div>
           <CreditStatus status={item.workflow_status} documentNumber={item.netsuite_document_number} />
         </div>
         <div className={styles.rowActions}>
-          <button type="button" className="secondary" disabled={busy} aria-label={`Abrir crédito de ${item.customer_name}`} title="Abrir crédito" onClick={() => void restoreDraft(item.id)}><Icon name="view" /></button>
-          <button type="button" className={`secondary ${styles.deleteCredit}`} disabled={busy || item.workflow_status === "sent"} aria-label={`Eliminar crédito de ${item.customer_name}`} title="Eliminar crédito" onClick={() => setPendingDeletion({ id: item.id, name: item.customer_name })}><Icon name="trash" /></button>
+          <ActionTooltip label="Abrir crédito"><button type="button" className="secondary" disabled={busy} aria-label={`Abrir crédito de ${item.customer_name}`} onClick={() => void restoreDraft(item.id)}><Icon name="view" /></button></ActionTooltip>
+          <ActionTooltip label="Eliminar crédito"><button type="button" className={`secondary ${styles.deleteCredit}`} disabled={busy || item.workflow_status === "sent"} aria-label={`Eliminar crédito de ${item.customer_name}`} onClick={() => setPendingDeletion({ id: item.id, name: item.customer_name })}><Icon name="trash" /></button></ActionTooltip>
         </div>
       </li>)}</ul>}
       <div className="row">
@@ -690,14 +693,14 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
         {draftId && <CreditStatus status={draftStatus} documentNumber={documentNumber} />}
       </div>
       {draftId && <div className={styles.rowActions}>
-        <button type="button" className="secondary" disabled={busy || locked} aria-label="Crear otro crédito" title="Crear otro crédito" onClick={startDraft}><Icon name="plus" /></button>
-        <button type="button" className={`secondary ${styles.deleteCredit}`} disabled={busy || locked} aria-label="Eliminar crédito" title="Eliminar crédito" onClick={() => setPendingDeletion({ id: draftId, name: primary ? customerName(primary) : "este cliente" })}><Icon name="trash" /></button>
+        <ActionTooltip label="Crear otro crédito"><button type="button" className="secondary" disabled={busy || locked} aria-label="Crear otro crédito" onClick={startDraft}><Icon name="plus" /></button></ActionTooltip>
+        <ActionTooltip label="Eliminar crédito"><button type="button" className={`secondary ${styles.deleteCredit}`} disabled={busy || locked} aria-label="Eliminar crédito" onClick={() => setPendingDeletion({ id: draftId, name: primary ? customerName(primary) : "este cliente" })}><Icon name="trash" /></button></ActionTooltip>
       </div>}
     </div>}
     <fieldset className={styles.draftFields} disabled={locked}>
     <div className={styles.header}>
       <div className={styles.fields}>
-        <label><span><Icon name="calendar" /> {t("Fecha", "Date")}</span><input type="date" value={date} onChange={(event) => setDate(event.target.value)} required disabled={busy} /></label>
+        <div><span>{t("Fecha","Date")}</span><DatePicker label={t("Fecha","Date")} value={date} onChange={setDate} required disabled={busy} /></div>
         <label><span><Icon name="invoice" /> PO #</span><input value={po} onChange={(event) => setPo(event.target.value)} maxLength={100} disabled={busy} /></label>
       </div>
       <div className={styles.customer}>
@@ -729,7 +732,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
           return <li key={item.internal_id}>
           <button className="secondary" type="button" disabled={busy || shops.length >= 10 || shops.some((shop) => shop.internal_id === item.internal_id)}
             onClick={() => { setShops((previous) => [...previous, item]); setHistory(undefined); setCandidates([]); setQuery(""); }}>
-            <div className={styles.candidateIdentity}><strong title={customerName(item)}>{customerName(item)}</strong><span>{seller || "Sin vendedor"}</span></div>
+            <div className={styles.candidateIdentity}><ActionTooltip label={customerName(item)}><strong>{customerName(item)}</strong></ActionTooltip><span>{seller || "Sin vendedor"}</span></div>
             <small>{address || "Sin dirección"}</small>
           </button>
         </li>; })}</ul>}
@@ -743,7 +746,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
       {!lineEntries.length && <button className="secondary" type="button" aria-label="Agregar producto" disabled={busy}
         onClick={() => { setMobileProduct(undefined); setMobileEntry(blank(nextId)); }}><Icon name="plus" /></button>}
       {lineEntries.length > 0 && <ul>{lineEntries.map((entry) => <li key={entry.id}>
-        <div className={styles.rowText}><strong title={entry.description || products[catalogKey(entry.code)]?.display_name || entry.code}>{entry.description || products[catalogKey(entry.code)]?.display_name || entry.code}</strong>
+        <div className={styles.rowText}><ActionTooltip label={entry.description || products[catalogKey(entry.code)]?.display_name || entry.code}><strong>{entry.description || products[catalogKey(entry.code)]?.display_name || entry.code}</strong></ActionTooltip>
         <small>{entry.code} · {entry.quantity} · {entry.presentation === "catalog" ? catalogPresentation((savedProducts[catalogKey(entry.code)] ?? products[catalogKey(entry.code)])?.sale_unit) : entry.presentation === "other" ? "Otra" : presentations[entry.presentation]}</small></div>
         <div className={styles.rowActions}>
           {entry === lineEntries.at(-1) && <button type="button" className="secondary" disabled={busy || lineEntries.length >= 50}
@@ -843,10 +846,10 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
           onChange={(event) => change(entry.id, { percentage: event.target.value })}
           onBlur={() => { if (entry.percentage === "") change(entry.id, { percentage: undefined }); }} /></td>
         <td><div className={styles.rowActions}>
-          <button className="secondary" type="button" disabled={busy || entries.length === 1} aria-label={`Quitar línea ${entry.id}`} title="Quitar línea"
-            onClick={() => setEntries((previous) => previous.filter((item) => item.id !== entry.id))}><Icon name="trash" /></button>
-          {entry === entries.at(-1) && <button className="secondary" type="button" disabled={busy || entries.length >= 50}
-            aria-label="Agregar producto" title="Agregar producto" onClick={() => addLine()}><Icon name="plus" /></button>}
+          <ActionTooltip label="Quitar línea"><button className="secondary" type="button" disabled={busy || entries.length === 1} aria-label={`Quitar línea ${entry.id}`}
+            onClick={() => setEntries((previous) => previous.filter((item) => item.id !== entry.id))}><Icon name="trash" /></button></ActionTooltip>
+          {entry === entries.at(-1) && <ActionTooltip label="Agregar producto"><button className="secondary" type="button" disabled={busy || entries.length >= 50}
+            aria-label="Agregar producto" onClick={() => addLine()}><Icon name="plus" /></button></ActionTooltip>}
         </div></td>
       </tr>
       {groupFor(entry) && <tr className={styles.metadataRow} data-metadata="true" onKeyDown={(event) => advanceLine(event, entry)}>

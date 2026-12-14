@@ -1089,7 +1089,8 @@ test("empresa, invitaciones, roles y revocación con RLS", async () => {
     await db.exec("alter table auth.users add column raw_user_meta_data jsonb");
     await query("update auth.users set raw_user_meta_data=jsonb_build_object('phone','(201) 555-0199') where id=$1",[seller]);
     await db.exec(await readFile(new URL("../supabase/migrations/20261204015000_driver_route_history_ui.sql", import.meta.url), "utf8"));
-    const legacyDay = `(${currentDay}-10)`;
+    // Keep this historical sheet separate from the fixed December 2026 fixtures above.
+    const legacyDay = `least(${currentDay}-10, date '2026-12-01')`;
     await login(owner);
     await query(`insert into billing_route_folders(company_id,name,route_date,sheets)
       values ($1,'Carpeta histórica',null,jsonb_build_array(jsonb_build_object(

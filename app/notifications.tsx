@@ -1,9 +1,14 @@
 "use client";
 
 import { usePortalText } from "./account-menu";
-import { InternalTab } from "./internal-tab";
 import { NotificationCenter } from "./executive-components";
 import { Icon } from "./eva-icon";
+import { Button } from "./ui/shadcn/button";
+import { Badge } from "./ui/shadcn/badge";
+import { ActionTooltip } from "./ui/action-tooltip";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/shadcn/popover";
+import { ScrollArea } from "./ui/shadcn/scroll-area";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/shadcn/tabs";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "./client";
@@ -52,6 +57,8 @@ function useNotificationRefresh(company: string, load: () => Promise<void>) {
 export function NotificationBell({ company, onOpen }: { company: string; onOpen: () => void }) {
   const t = usePortalText();
   const [count, setCount] = useState<number>();
+  const [open, setOpen] = useState(false);
+  const [preview, setPreview] = useState<{ rows: Task[]; failed: boolean }>();
   const requests = useRef(0);
   const load = useCallback(async () => {
     const request = ++requests.current;
@@ -61,10 +68,46 @@ export function NotificationBell({ company, onOpen }: { company: string; onOpen:
   }, [company]);
   useEffect(() => () => { requests.current++; }, [company]);
   useNotificationRefresh(company, load);
+  useEffect(() => {
+    if (!open) return;
+    setPreview(undefined);
+    const request = new AbortController();
+    void supabase!.rpc("customer_notifications_inbox", { target_company: company, show_completed: false })
+      .abortSignal(request.signal).then(({data,error}) => {
+        if (!request.signal.aborted) setPreview({rows: (data as Task[] | null)?.slice(0,10) ?? [], failed: Boolean(error)});
+      });
+    return () => request.abort();
+  }, [company, open, count]);
   const label = t("Notificaciones", "Notifications") + (count === undefined ? "" : ` · ${count}${count === 100 ? "+" : ""}`);
-  return <button type="button" className="secondary eva-notification-bell" aria-label={label} title={label} onClick={onOpen}>
-    <Icon name="bell" />{!!count && <span>{count === 100 ? "100+" : count}</span>}
-  </button>;
+  return <Popover open={open} onOpenChange={setOpen}>
+    <ActionTooltip label={label}><PopoverTrigger asChild><Button type="button" variant="ghost" size="icon" className="relative eva-notification-bell" aria-label={label}>
+    <Icon name="bell" />{!!count && <Badge variant="destructive" className="absolute right-0 top-0 h-3.5 min-w-3.5 rounded-full">{count === 100 ? "100+" : count}</Badge>}
+    </Button></PopoverTrigger></ActionTooltip>
+    <PopoverContent align="end" className="eva-notification-popover w-[min(22rem,calc(100vw-1rem))] p-0">
+      <div className="flex items-center justify-between border-b px-3 py-2">
+        <strong className="text-sm">{t("Notificaciones", "Notifications")}</strong>
+        <Button type="button" variant="ghost" size="sm" onClick={() => { setOpen(false); onOpen(); }}>{t("Ver todas", "View all")}</Button>
+      </div>
+      <ScrollArea className="h-64">
+        {!preview || preview.failed || !preview.rows.length
+          ? <p className="px-3 py-4 text-sm text-muted-foreground" role="status">
+            {!preview ? t("Cargando avisos…", "Loading notifications…") : preview.failed
+              ? t("No se pudieron cargar los avisos.", "Could not load notifications.")
+              : t("No hay avisos pendientes.", "No pending notifications.")}</p>
+          : <ul className="divide-y px-3">
+            {preview.rows.map((task) => <li key={task.id} className="flex items-start gap-2 py-2.5">
+              <Icon name={task.read_at === null ? "bell" : "message"}/>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2 text-sm font-medium">{task.customer_name}
+                  {task.read_at === null && <Badge variant="secondary">{t("Sin leer", "Unread")}</Badge>}</div>
+                <p className="line-clamp-2 text-xs text-muted-foreground">{task.body}</p>
+                <time className="text-xs text-muted-foreground" dateTime={task.created_at}>{new Date(task.created_at).toLocaleString(t("es-US", "en-US"))}</time>
+              </div>
+            </li>)}
+          </ul>}
+      </ScrollArea>
+    </PopoverContent>
+  </Popover>;
 }
 
 export function Notifications({ company, sellerAccount }: { company: string; sellerAccount?: string | null }) {
@@ -168,10 +211,12 @@ export function Notifications({ company, sellerAccount }: { company: string; sel
     <div className="eva-dashboard-heading"><h2><Icon name="bell" /> {t("Notificaciones", "Notifications")}</h2>
       <span className="notification-count">{pending.length}{pending.length === 100 ? "+" : ""} {t("pendientes", "pending")}</span>
     </div>
-    <div className="eva-button-group" role="group" aria-label={t("Estado de la tarea", "Task status")}>
-      <InternalTab active={!completed} onClick={() => setCompleted(false)}>{t("Pendientes", "Pending")}</InternalTab>
-      <InternalTab active={completed} onClick={() => setCompleted(true)}>{t("Completadas", "Completed")}</InternalTab>
-    </div>
+    <Tabs value={completed ? "completed" : "pending"} onValueChange={(value) => setCompleted(value === "completed")}>
+      <TabsList aria-label={t("Estado de la tarea", "Task status")}>
+        <TabsTrigger value="pending">{t("Pendientes", "Pending")}</TabsTrigger>
+        <TabsTrigger value="completed">{t("Completadas", "Completed")}</TabsTrigger>
+      </TabsList>
+    <TabsContent value={completed ? "completed" : "pending"}>
     {error && <p className="eva-feedback" role="alert">{error}</p>}
     <div className={selected ? "eva-workbench-pair eva-workbench-directory" : undefined}>
     <ul className="eva-seller-notices">
@@ -188,11 +233,11 @@ export function Notifications({ company, sellerAccount }: { company: string; sel
           <p className="preserve-lines">{task.body}</p>
           <small>{task.sender || "—"} · <time dateTime={task.created_at}>{new Date(task.created_at).toLocaleString(t("es-US", "en-US"))}</time></small>
           <div className="eva-button-group">
-            <button type="button" className="secondary" onClick={() => selectTask(task.id)}>{t("Ver actividad", "Open activity")}</button>
-            {seller && task.customer_id && <button type="button" className="secondary" onClick={() => { selectTask(task.id); void openCustomer(task.customer_id!); }}>
-              <Icon name="store"/>{t("Cliente", "Customer")}</button>}
-            {seller && reference && <button type="button" className="secondary" onClick={() => { selectTask(task.id); void openDocument(reference); }}>
-              <Icon name="invoice"/>{reference}</button>}
+            <Button type="button" size="sm" variant="ghost" onClick={() => selectTask(task.id)}>{t("Ver actividad", "Open activity")}</Button>
+            {seller && task.customer_id && <Button type="button" size="sm" variant="ghost" onClick={() => { selectTask(task.id); void openCustomer(task.customer_id!); }}>
+              <Icon name="store"/>{t("Cliente", "Customer")}</Button>}
+            {seller && reference && <Button type="button" size="sm" variant="ghost" onClick={() => { selectTask(task.id); void openDocument(reference); }}>
+              <Icon name="invoice"/>{reference}</Button>}
           </div>
         </li>;
       })}
@@ -210,6 +255,8 @@ export function Notifications({ company, sellerAccount }: { company: string; sel
       </div>
     </aside>}
     </div>
+    </TabsContent>
+    </Tabs>
     {customer && <CustomerDialog customer={customer} companyId={company} account={sellerAccount ?? null}
       internalOnly showHistory onClose={() => setCustomer(undefined)} />}
     {selectedDocument && <ExactDocumentDialog companyId={company} document={selectedDocument} reference={selectedDocument.number}

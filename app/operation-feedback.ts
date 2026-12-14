@@ -1,5 +1,11 @@
+import { toast } from "sonner";
+import { openOperationAlert } from "./operation-alert";
+
 export function confirmOperation(title: string, detail: string, acceptLabel?: string): Promise<boolean> {
   const english = document.documentElement.lang === "en";
+  if (!document.querySelector("dialog:modal")) {
+    return openOperationAlert(title, detail, acceptLabel ?? (english ? "Confirm" : "Confirmar"), english ? "Cancel" : "Cancelar");
+  }
   const dialog = document.createElement("dialog");
   dialog.className = "eva-profile-dialog eva-operation-confirmation";
   dialog.setAttribute("aria-label", title);
@@ -32,12 +38,7 @@ export function confirmOperation(title: string, detail: string, acceptLabel?: st
 }
 
 export function showOperationNotice(text: string) {
-  const notice = document.createElement("p");
-  notice.className = "eva-operation-toast executive-toast";
-  notice.setAttribute("role", "status");
-  document.body.append(notice);
-  requestAnimationFrame(() => { notice.textContent = text; });
-  window.setTimeout(() => notice.remove(), 4500);
+  toast(text);
 }
 
 export function operationSaved(element: HTMLElement | null) {

@@ -1,3 +1,6 @@
+import { Checkbox } from "./ui/shadcn/checkbox";
+import { Label } from "./ui/shadcn/label";
+
 type Choice = {
   name: string;
   value: string;
@@ -16,11 +19,11 @@ export function MultiSelectOptions({ title, choices, primary }: {
     {primary && <p className="eva-options-primary">{primary}</p>}
     <div className="eva-options-grid">
       {choices.map(({ name, value, label, selected, onChange }) =>
-        <label className="eva-option" key={`${name}:${value}`}>
-          <input type="checkbox" name={name} value={value} checked={selected}
-            onChange={(event) => onChange(event.target.checked)} />
+        <Label className="eva-option" key={`${name}:${value}`}>
+          <Checkbox name={name} value={value} checked={selected}
+            onCheckedChange={(checked) => onChange(checked === true)} />
           <span>{label}</span>
-        </label>)}
+        </Label>)}
     </div>
   </fieldset>;
 }

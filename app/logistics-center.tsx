@@ -1,8 +1,14 @@
 "use client";
 
+import { DatePicker } from "./ui/date-picker";
+import { WindowClose } from "./ui/window-close";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { supabase } from "./client";
 import { DeliveryTable, DispatchRoutes, DriverRouteHistory } from "./driver-workspace";
+import { SharedModal } from "./shared-modal";
+import { DialogClose } from "./ui/shadcn/dialog";
+import { Input } from "./ui/shadcn/input";
+import { Button } from "./ui/shadcn/button";
 import { Icon } from "./eva-icon";
 import { confirmOperation, showOperationNotice } from "./operation-feedback";
 import { driverAccountIssue, useDriverLinkDirectory, type DriverAccount } from "./driver-account-links";
@@ -120,7 +126,7 @@ export function LogisticsCenter({ companyId, locations, management = true, onMan
     </section> : <section className="card">
       <div className="eva-dashboard-heading"><h2>{tabs.find(([value]) => value === tab)?.[1]}</h2></div>
       <div className="row">
-        <label>Fecha<input type="date" value={day} onChange={(event) => { if (event.target.value) setDay(event.target.value); }} /></label>
+        <DatePicker label="Fecha" value={day} onChange={(value)=>{if(value)setDay(value);}} />
         <label>Conductor<select value={driver} onChange={(event) => setDriver(event.target.value)}>
           <option value="">Todos</option>{[...new Set([driver, ...driverOptions])].filter(Boolean).map((name) => <option key={name}>{name}</option>)}
         </select></label>
@@ -168,7 +174,6 @@ function ResourceEditor({ companyId, kind, row, locations, accounts, linkError, 
   accounts?: DriverAccount[]; linkError: string;
   resources: Resource[]; onClose: () => void; onSaved: () => void; onManageEmployees?: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [location, setLocation] = useState(row?.location ?? "");
   const [employee, setEmployee] = useState(row?.employee ?? "");
   const [usualDriver, setUsualDriver] = useState(row?.usual_driver ?? "");
@@ -179,7 +184,6 @@ function ResourceEditor({ companyId, kind, row, locations, accounts, linkError, 
   const previousResource = selectedAccount?.resource && selectedAccount.resource !== row?.id
     ? resources.find((resource) => resource.id === selectedAccount.resource)?.name ?? selectedAccount.link_label : "";
   const title = (row ? "Editar " : "Nuevo ") + (kind === "driver" ? "conductor" : "vehículo");
-  useEffect(() => { dialog.current?.showModal(); }, []);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -199,12 +203,9 @@ function ResourceEditor({ companyId, kind, row, locations, accounts, linkError, 
       else onSaved();
     } finally { setSaving(false); }
   }
-  return <dialog ref={dialog} className="eva-profile-dialog" aria-label={title} onClose={onClose}
-    onCancel={(event) => { if (saving) event.preventDefault(); }}>
-    <header><h2>{title}</h2><button className="secondary eva-dialog-close" type="button" aria-label="Cerrar"
-      disabled={saving} onClick={() => dialog.current?.close()}><Icon name="close" /></button></header>
+  return <SharedModal title={title} busy={saving} guard onClose={onClose}>
     <form onSubmit={(event) => void save(event)}>
-      <label>{kind === "driver" ? "Nombre" : "Identificación"}<input name="name" defaultValue={row?.name} required maxLength={120} /></label>
+      <label>{kind === "driver" ? "Nombre" : "Identificación"}<Input name="name" defaultValue={row?.name} required maxLength={120} /></label>
       <label>Locación<select value={location} required={kind === "driver"} onChange={(event) => {
         setLocation(event.target.value); setUsualDriver("");
       }}>
@@ -225,7 +226,7 @@ function ResourceEditor({ companyId, kind, row, locations, accounts, linkError, 
         if (await confirmOperation("Abrir Equipo", "Los cambios sin guardar en este formulario se descartarán.")) onManageEmployees();
       }}>Abrir Equipo</button>}
       </> : <>
-        <label>Placa<input name="plate" defaultValue={row?.plate ?? ""} maxLength={24} /></label>
+        <label>Placa<Input name="plate" defaultValue={row?.plate ?? ""} maxLength={24} /></label>
         <label>Conductor habitual<select value={usualDriver} onChange={(event) => setUsualDriver(event.target.value)}>
           <option value="">Sin asignar</option>
           {resources.filter((item) => item.kind === "driver" && (item.id === usualDriver || (item.active && (!location || (item.location
@@ -236,10 +237,10 @@ function ResourceEditor({ companyId, kind, row, locations, accounts, linkError, 
         <option value="yes">Activo</option><option value="no">Inactivo</option>
       </select></label>
       {error && <p role="alert">{error}</p>}
-      <footer><button type="button" className="secondary" disabled={saving} onClick={() => dialog.current?.close()}>Cancelar</button>
-        <button type="submit" disabled={saving || (kind === "driver" && (!accounts || Boolean(issue) && (employee !== row?.employee || location !== row?.location)))}>{saving ? "Guardando…" : "Guardar"}</button></footer>
+      <footer><DialogClose asChild><Button type="button" variant="outline" disabled={saving}>Cancelar</Button></DialogClose>
+        <Button type="submit" disabled={saving || (kind === "driver" && (!accounts || Boolean(issue) && (employee !== row?.employee || location !== row?.location)))}>{saving ? "Guardando…" : "Guardar"}</Button></footer>
     </form>
-  </dialog>;
+  </SharedModal>;
 }
 
 function RouteActivityDialog({ companyId, route, day, incidentsOnly, onClose }: {
@@ -261,8 +262,7 @@ function RouteActivityDialog({ companyId, route, day, incidentsOnly, onClose }: 
   }, [companyId, day, route.sheet_id]);
   const visible = entries?.filter((entry) => !incidentsOnly || ["issue", "return", "rescheduled"].includes(entry.kind));
   return <dialog ref={modal} className="eva-profile-dialog eva-logistics-detail" onClose={onClose} aria-label="Detalle de ruta">
-    <header><h2>{route.route || "Detalle de ruta"}</h2><button className="secondary eva-dialog-close" type="button"
-      aria-label="Cerrar" onClick={() => modal.current?.close()}><Icon name="close" /></button></header>
+    <header><h2>{route.route || "Detalle de ruta"}</h2><WindowClose label="Cerrar" onClick={() => modal.current?.close()} /></header>
     <p>{day} · {route.driver || "Sin conductor"} · {route.vehicle || "Sin vehículo"}</p>
     {!incidentsOnly && <DeliveryTable companyId={companyId} day={day} sheet={route.sheet_id} logistics />}
     <h3>{incidentsOnly ? "Incidencias y devoluciones" : "Actividad de la ruta"}</h3>

@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { Icon } from "./eva-icon";
+import { DropdownMenuItem } from "./ui/shadcn/dropdown-menu";
 
 interface InstallPrompt extends Event {
   prompt(): Promise<unknown>;
@@ -71,9 +72,9 @@ export function InstallApp({ english }: { english: boolean }) {
 
   if (standalone || accepted) return null;
   return <div className="eva-install-app">
-    <button type="button" className="secondary" onClick={() => void install()}>
+    <DropdownMenuItem onSelect={(event) => { event.preventDefault(); void install(); }}>
       <Icon name="download" />{english ? "Install Eva Business" : "Instalar Eva Business"}
-    </button>
+    </DropdownMenuItem>
     {help && <p role="status">{platform === "ios"
       ? english ? "In Safari, choose Share → Add to Home Screen." : "En Safari, elige Compartir → Añadir a pantalla de inicio."
       : platform === "android"

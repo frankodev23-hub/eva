@@ -1,11 +1,19 @@
 "use client";
 
+import { ArrowDown, ArrowDownUp, ArrowUp, Download, SlidersHorizontal } from "lucide-react";
+import { ActionTooltip } from "./ui/action-tooltip";
 import { usePortalText } from "./account-menu";
 import { InternalTab } from "./internal-tab";
-import { FilterDrawer, PageHeader } from "./executive-components";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { PageHeader } from "./executive-components";
+import { SharedModal } from "./shared-modal";
+import { Button } from "./ui/shadcn/button";
+import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "./ui/shadcn/combobox";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "./ui/shadcn/sheet";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { supabase } from "./client";
-import { CompactMetrics } from "./workspace-controls";
+import { Card, CardContent } from "./ui/shadcn/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/shadcn/table";
+import { DateRangePicker } from "./ui/date-picker";
 import { CommercialTrend } from "./commercial-trend";
 import { DashboardPeriod } from "./dashboard-period";
 import { DashboardMetrics, Loading } from "./dashboard-ui";
@@ -46,7 +54,15 @@ const paymentLabels: Record<string, string> = {
   pending: "Pendiente", unpaid: "No pagó", other: "Otro",
 };
 const normalized = (value: string) => value.trim().toLocaleLowerCase();
-function SortHeader({ label, active, direction, onClick }: { label: string; active: boolean; direction: "asc" | "desc"; onClick: () => void }) {
+function SortHeader({ label, active, direction, onClick, compact }: { label: string; active: boolean; direction: "asc" | "desc"; onClick: () => void; compact?: boolean }) {
+  if (compact) {
+    const Indicator = !active ? ArrowDownUp : direction==="asc" ? ArrowUp : ArrowDown;
+    return <TableHead scope="col" className="h-8 px-1" aria-sort={active ? (direction==="asc"?"ascending":"descending") : "none"}>
+      <Button type="button" variant="ghost" size="xs" className="h-auto min-h-8 max-w-full whitespace-normal break-words border-0 bg-transparent px-0 text-left text-foreground" onClick={onClick}>
+        {label}<Indicator aria-hidden="true" />
+      </Button>
+    </TableHead>;
+  }
   return <th scope="col" aria-sort={active ? (direction === "asc" ? "ascending" : "descending") : "none"}>
     <button type="button" className="eva-sort-button" onClick={onClick}>{label}<span aria-hidden="true">{active ? direction === "asc" ? " ↑" : " ↓" : " ↕"}</span></button>
   </th>;
@@ -90,10 +106,10 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const [viewEnd, setViewEnd] = useState(period);
   const [range, setRange] = useState("month");
   const [appliedRange, setAppliedRange] = useState<{ from: string; to: string }>();
-  const rangeDialog = useRef<HTMLDialogElement>(null);
+  const [rangeOpen,setRangeOpen] = useState(false);
   const [draftFrom, setDraftFrom] = useState(period);
   const [draftTo, setDraftTo] = useState(viewEnd);
-  function openRange() { setDraftFrom(period); setDraftTo(viewEnd); rangeDialog.current?.showModal(); }
+  function openRange() { setDraftFrom(period); setDraftTo(viewEnd); setRangeOpen(true); }
   const [retry, setRetry] = useState(0);
   const [summary, setSummary] = useState<Summary>();
   const lastSummaryQuery = useRef("");
@@ -122,8 +138,9 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const [routeSort, setRouteSort] = useState<"amount-desc" | "amount-asc" | "name-asc" | "count-desc" | "customers-desc">("amount-desc");
   const [page, setPage] = useState(0);
   const [advanced, setAdvanced] = useState(false);
-  const sellerFilterDialog = useRef<HTMLDialogElement>(null);
-  const FilterShell = personal ? FilterDrawer : "div";
+  const [sellerFiltersOpen,setSellerFiltersOpen] = useState(false);
+  const [customerOptionsPortal,setCustomerOptionsPortal] = useState<HTMLDivElement | null>(null);
+
   const activeFilters = [location && locations.length !== 1, route, payment, customer, minimum, maximum, query].filter(Boolean).length;
   const [chartMode, setChartMode] = useState<"monthly" | "cumulative">("monthly");
   const minimumCents = minimum === "" ? -Infinity : Math.round(Number(minimum) * 100);
@@ -346,6 +363,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
     setSort(next); setPage(0);
   };
 
+  const InvoicePanel = personal ? Card : "section";
   return <SalesCustomerProvider companyId={companyId} account={account ?? (cad ? "5616726" : null)} personal={personal}><section className={`eva-dashboard eva-sales-pro${personal ? " eva-personal-sales" : ""}`}>
     <PageHeader title={personal ? t("Mis ventas", "My sales") : t("Ventas General", "Company sales")}/>
     {cad && !personal && <nav className="eva-sales-nav" aria-label="Ventas">
@@ -356,39 +374,37 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
     {tab === "history" ? <CompactSalesHistory companyId={companyId} /> : tab === "visits" ? <SalesVisitBoard companyId={companyId} account={account} canEdit={canEditVisits} personal={personal} showSummary /> : <>
 
       {personal && <>
-        <CompactMetrics items={[
+        <dl className="m-0 grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6" aria-label={t("Indicadores de ventas","Sales metrics")}>{[
           ...Object.entries({day:t("Hoy","Today"),week:t("Semana","Week"),month:t("Mes","Month"),year:t("Año","Year")}).map(([key,label])=>{
             const item=periodTotals?.key===periodKey ? periodTotals.entries[key] : undefined;
             const unverified=item?.pending?.some((month)=>month!==openMonth||!commercialStatus?.current_covered);
-            return {label,icon:"sales" as const,value:item && (!unverified||item.count>0) ? formatCents(item.total) : "—"};
+            return {label,value:item && (!unverified||item.count>0) ? formatCents(item.total) : "—"};
           }),
-          {label:t("Facturas","Invoices"),icon:"invoice",value:summary&&periodHasMeasuredAmounts?count:"—"},
-          {label:t("Clientes activos","Active customers"),icon:"people",value:summary&&periodHasMeasuredAmounts?summary.customers_count:"—"},
-        ]}/>
-        <div className="executive-sales-overview">
+          {label:t("Facturas","Invoices"),value:summary&&periodHasMeasuredAmounts?count:"—"},
+          {label:t("Clientes activos","Active customers"),value:summary&&periodHasMeasuredAmounts?summary.customers_count:"—"},
+        ].map(({label,value})=><Card key={label} className="min-w-0 gap-0 border-border py-2 shadow-none">
+          <CardContent className="grid min-w-0 content-start gap-0.5 px-2.5">
+            <dt className="text-xs leading-tight text-muted-foreground">{label}</dt>
+            <dd className="m-0 break-words text-sm leading-tight font-semibold tabular-nums sm:text-base">{value}</dd>
+          </CardContent>
+        </Card>)}</dl>
+        <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <CommercialTrend company={companyId} day={businessDay} filters={filters} revision={commercialVersion}/>
-          {hasData && <section className="card executive-ranking">
-            <WorkbenchChart title={t("Principales clientes del período", "Top customers for the period")} format={formatCents}
-              items={periodRanking.map(([label,value]) => ({label,value}))} renderLabel={(label) => <SalesCustomerLink name={label}/>}/>
-          </section>}
+          {hasData && periodRanking.length > 0 && <SellerRanking title={t("Principales clientes del período","Top customers for the period")}
+            rows={periodRanking} format={formatCents} />}
         </div>
         <div className="eva-dense-sales-actions">
           <small>{firstMonth} – {lastDate}</small>
-          <button type="button" className="secondary" onClick={() => sellerFilterDialog.current?.showModal()}>
-            <Icon name="settings"/>{t("Filtros","Filters")}{activeFilters>0&&" ("+activeFilters+")"}
-          </button>
-          <button type="button" className="secondary eva-dense-icon" aria-label={t("Exportar CSV","Export CSV")} title={t("Exportar CSV","Export CSV")}
-            disabled={exporting||loading||Boolean(error)||!count} onClick={() => void exportSales()}><Icon name="download"/></button>
+          <Button type="button" variant="outline" className="border-border" onClick={() => setSellerFiltersOpen(true)}>
+            <SlidersHorizontal />{t("Filtros","Filters")}{activeFilters>0&&" ("+activeFilters+")"}
+          </Button>
+          <ActionTooltip label={t("Exportar CSV","Export CSV")}><Button type="button" size="icon" variant="outline" className="border-border" aria-label={t("Exportar CSV","Export CSV")}
+            disabled={exporting||loading||Boolean(error)||!count} onClick={() => void exportSales()}><Download /></Button></ActionTooltip>
         </div>
         {exportError && <p role="alert">{t("No se pudo exportar el período.","Could not export this period.")}</p>}
       </>}
-      <FilterShell className={personal ? "eva-profile-dialog eva-dense-filter-dialog" : "card eva-sales-controls"} data-discard-without-confirmation
-        ref={(node: HTMLDialogElement | HTMLDivElement | null) => {
-          if (personal) sellerFilterDialog.current = node instanceof HTMLDialogElement ? node : null;
-        }} aria-label={t("Filtros de ventas","Sales filters")}>
-        {personal ? <header><h2>{t("Filtros","Filters")}</h2><button className="secondary eva-dense-icon" type="button"
-          aria-label={t("Cerrar filtros","Close filters")} onClick={()=>sellerFilterDialog.current?.close()}><Icon name="close"/></button></header>
-        : <div className="eva-sales-toolbar"><h2>{t("Filtros de ventas","Sales filters")}</h2>
+      <SalesFilters personal={personal} open={sellerFiltersOpen} onOpenChange={setSellerFiltersOpen} title={t("Filtros de ventas","Sales filters")}>
+        {!personal && <div className="eva-sales-toolbar"><h2>{t("Filtros de ventas","Sales filters")}</h2>
           <button type="button" className="secondary" aria-expanded={advanced} onClick={()=>setAdvanced(!advanced)}>
             {advanced?t("Ocultar avanzados","Hide advanced"):t("Avanzados","Advanced")}</button></div>}
         <div className="eva-sales-filter-grid">
@@ -402,18 +418,32 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
             {personal && <option value="year">{t("Este año", "This year")}</option>}<option value="rolling">Últimos 30 días</option><option value="custom">Rango de meses</option>
           </select></label>
           {range === "custom" && <button type="button" className="secondary" onClick={openRange}>{period} — {viewEnd} · Editar</button>}
-          <dialog ref={rangeDialog} className="eva-sales-lookup eva-range-dialog" aria-label="Seleccionar rango de meses">
-            <div className="eva-sales-toolbar"><h2>Rango de meses</h2><button type="button" className="secondary" onClick={() => rangeDialog.current?.close()} aria-label="Cerrar">×</button></div>
-            <div className="eva-range-grid">
+          {rangeOpen && personal && <SharedModal title={t("Rango de meses","Month range")} onClose={()=>setRangeOpen(false)}>
+            <DateRangePicker from={period+"-01"} to={viewEnd+"-01"} min="2025-01-01" max={businessDay} clearable={false}
+              onApply={(from,to)=>{
+                const startMonth=from.slice(0,7), endMonth=to.slice(0,7);
+                setPeriod(startMonth);setViewEnd(endMonth);setAppliedRange({from:startMonth,to:endMonth});
+                setRange("custom");setPage(0);setRetry(value=>value+1);setRangeOpen(false);
+              }} />
+          </SharedModal>}
+          {rangeOpen && !personal && <SharedModal title={t("Rango de meses","Month range")} onClose={() => setRangeOpen(false)}><div className="eva-range-grid">
               <div role="group" aria-label="Desde"><strong>Desde</strong><DashboardPeriod value={draftFrom} onChange={setDraftFrom} /></div>
               <div role="group" aria-label="Hasta"><strong>Hasta</strong><DashboardPeriod value={draftTo} onChange={setDraftTo} /></div>
             </div>
             {draftFrom > draftTo && <p role="alert">El inicio debe ser anterior o igual al final.</p>}
-            <div className="eva-range-actions"><button type="button" className="secondary" onClick={() => rangeDialog.current?.close()}>Cancelar</button><button type="button" disabled={draftFrom < "2025-01" || draftFrom > draftTo} onClick={() => { setPeriod(draftFrom); setViewEnd(draftTo); setAppliedRange({from:draftFrom,to:draftTo}); setRange("custom"); setPage(0); setRetry(value => value+1); rangeDialog.current?.close(); }}>Consultar rango</button></div>
-          </dialog>
-          {personal && (customers.length > 0 || customer) && <label>Cliente<select value={customer} onChange={(event) => { setCustomer(event.target.value); setPage(0); }}>
-            <option value="">Todos los clientes</option>{customers.map((name) => <option key={name}>{name}</option>)}
-          </select></label>}
+            <div className="eva-range-actions"><button type="button" className="secondary" onClick={() => setRangeOpen(false)}>Cancelar</button><button type="button" disabled={draftFrom < "2025-01" || draftFrom > draftTo} onClick={() => { setPeriod(draftFrom); setViewEnd(draftTo); setAppliedRange({from:draftFrom,to:draftTo}); setRange("custom"); setPage(0); setRetry(value => value+1); setRangeOpen(false); }}>Consultar rango</button></div>
+          </SharedModal>}
+          {personal && (customers.length > 0 || customer) && <div>
+            <span>{t("Cliente","Customer")}</span>
+            <Combobox items={customers} value={customer || null} onValueChange={(name) => { setCustomer(name ?? ""); setPage(0); }}>
+              <ComboboxInput aria-label={t("Cliente","Customer")} placeholder={t("Todos los clientes","All customers")} showClear/>
+              <div ref={setCustomerOptionsPortal}/>
+              {customerOptionsPortal && <ComboboxContent container={customerOptionsPortal}>
+                <ComboboxEmpty>{t("Sin coincidencias","No matches")}</ComboboxEmpty>
+                <ComboboxList>{(name: string) => <ComboboxItem key={name} value={name}>{name}</ComboboxItem>}</ComboboxList>
+              </ComboboxContent>}
+            </Combobox>
+          </div>}
           {(!personal || routes.length > 0 || route) && <label>Territorio / ruta comercial<select value={route} onChange={(event) => { setRoute(event.target.value); setPage(0); }}>
             <option value="">Todas las rutas</option>{routes.map((value) => <option key={value}>{value}</option>)}
           </select></label>}
@@ -431,14 +461,19 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
           <label hidden={!personal && !advanced}>Ordenar por<select value={sort} onChange={(event) => { setSort(event.target.value); setPage(0); }}>
             <option value="date-desc">Fecha: más reciente</option><option value="date-asc">Fecha: más antigua</option>
             <option value="amount-desc">Importe: mayor a menor</option><option value="amount-asc">Importe: menor a mayor</option><option value="customer-asc">Cliente: A–Z</option><option value="customer-desc">Cliente: Z–A</option><option value="number-asc">Factura: ascendente</option><option value="number-desc">Factura: descendente</option>
+            {personal && <>
+              <option value="route-asc">Ruta: A–Z</option><option value="route-desc">Ruta: Z–A</option>
+              <option value="location-asc">Locación: A–Z</option><option value="location-desc">Locación: Z–A</option>
+              <option value="payment-asc">Pago registrado: A–Z</option><option value="payment-desc">Pago registrado: Z–A</option>
+            </>}
           </select></label>
           <label>Buscar cliente o factura<input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} /></label>
           {(seller || (location && (!personal || locations.length > 1)) || route || payment || customer || minimum || maximum || query || sort !== "date-desc") && <button type="button" className="secondary" onClick={clearFilters}>Limpiar filtros</button>}
         </div>
         <div className="eva-sales-chips">{([ [seller,setSeller], [personal && locations.length === 1 ? "" : location,setLocation], [route,setRoute], [payment,setPayment], [customer,setCustomer], [minimum,setMinimum], [maximum,setMaximum], [query,setQuery] ] as const).map(([value,set], index) => value && <button key={index} type="button" className="secondary" onClick={() => { set(""); setPage(0); }}>{["Vendedor", "Locación", "Ruta", "Pago", "Cliente", "Mín.", "Máx.", "Búsqueda"][index]}: {value} ×</button>)}</div>
         {invalidAmount && <p role="alert">Revisa el rango: el importe mínimo no puede superar el máximo y ambos deben ser números válidos.</p>}
-        {personal && <footer><button type="button" className="secondary" onClick={()=>sellerFilterDialog.current?.close()}>{t("Listo","Done")}</button></footer>}
-      </FilterShell>
+        {personal && <footer><Button type="button" variant="outline" onClick={()=>setSellerFiltersOpen(false)}>{t("Listo","Done")}</Button></footer>}
+      </SalesFilters>
       {loading && <Loading>{"Consultando ventas…"}</Loading>}
       {error && <div className="eva-feedback" role="alert">
         <strong>{/statement timeout/i.test(error) ? "La consulta excedió el tiempo de espera." : "No se pudo consultar el período."}</strong>
@@ -485,10 +520,9 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
             `Misma duración y filtros · Anterior ${money.format(comparison.total / 100)} · Variación ${money.format((total - comparison.total) / 100)}`}
         </span>}
       </div>
-      {personal && customerChanges.length > 0 && <section className="card">
-        <WorkbenchChart title={t("Clientes presentes en ambas clasificaciones", "Customers ranked in both periods")}
-          format={formatCents} items={customerChanges} renderLabel={(label) => <SalesCustomerLink name={label} />} />
-      </section>}
+      {personal && customerChanges.length > 0 && <SellerRanking
+        title={t("Clientes presentes en ambas clasificaciones","Customers ranked in both periods")}
+        rows={customerChanges.map(({label,value})=>[label,value])} format={formatCents} />}
       {showDiagnostics && <section className="card">
         <div className="eva-sales-toolbar"><h2>Productos y rentabilidad estimada</h2>
           <button type="button" className="secondary" disabled={loading || !!error || (!!breakdown && !breakdown.data && !breakdown.error)}
@@ -504,7 +538,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
           {chartMonths.length > 0 && <div className="eva-sales-chart-scroll">
             <ol className="eva-sales-columns" data-signed={chartSigned}>
               {chartMonths.map(({date, value, partial}) => <li key={date}>
-                <strong title={formatCents(value)} aria-label={formatCents(value)}>{compactMoney.format(value / 100)}</strong>
+                <ActionTooltip label={formatCents(value)}><strong aria-label={formatCents(value)}>{compactMoney.format(value / 100)}</strong></ActionTooltip>
                 <div className="eva-sales-column-track" aria-hidden="true">
                   <span data-negative={value < 0} style={{ height: `${(chartSigned ? 50 : 100) * Math.abs(value) / chartScale}%` }} />
                 </div>
@@ -521,46 +555,86 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
         </section>
       </div>}
       {!personal && <div className="eva-sales-rankings"><section className="card"><WorkbenchChart title="Ventas por vendedor" items={rank("seller")} format={formatCents} onSelect={(label) => { setSeller(seller === label ? "" : label); setPage(0); }} /></section><section className="card"><WorkbenchChart title="Ventas por locación" items={rank("location")} format={formatCents} onSelect={(label) => { setLocation(location === label ? "" : label); setPage(0); }} /></section></div>}
-      {personal && <div className="eva-report-grid">
-        <section className="card eva-report-card"><h2>Rutas · rendimiento</h2>
-          <WorkbenchChart format={formatCents} title={t("Ventas por territorio o ruta","Sales by territory or route")}
-            onSelect={(label) => { if (routes.includes(label)) { setRoute(route === label ? "" : label); setPage(0); } }}
-            items={[...rankedRoutes].sort((a,b)=>b.amount-a.amount).slice(0,10).map((row)=>({label:row.name,value:row.amount}))} />
-          <div className="table-scroll"><table className="executive-route-ranking"><thead><tr>
-            <SortHeader label="Ruta" active={routeSort === "name-asc"} direction="asc" onClick={() => setRouteSort("name-asc")} />
-            <SortHeader label="Facturación" active={routeSort.startsWith("amount-")} direction={routeSort === "amount-asc" ? "asc" : "desc"} onClick={() => setRouteSort(routeSort === "amount-desc" ? "amount-asc" : "amount-desc")} />
-            <SortHeader label="Facturas" active={routeSort === "count-desc"} direction="desc" onClick={() => setRouteSort("count-desc")} />
-            <SortHeader label="Clientes" active={routeSort === "customers-desc"} direction="desc" onClick={() => setRouteSort("customers-desc")} />
-          </tr></thead><tbody>{sortedRoutes.slice(0,10).map((row) => <tr key={row.name}><td data-label="Ruta">{row.name}</td><td data-label="Facturación">{money.format(row.amount/100)}</td><td data-label="Facturas"><Icon name="invoice"/>{row.count}</td><td data-label="Clientes"><Icon name="people"/>{row.customers}</td></tr>)}
-            {!sortedRoutes.length && <tr><td colSpan={4}>Sin datos para estas rutas.</td></tr>}</tbody></table></div>
-        </section>
-      </div>}
-      <section className="card"><div className="eva-sales-toolbar"><h2>{t("Facturas", "Invoices")}</h2><span className="muted">{count.toLocaleString()} registros</span></div>
+      {personal && <Card className="min-w-0 gap-2 border-border px-3 py-3 shadow-none">
+          <h2 className="m-0 text-sm font-semibold">{t("Ventas por territorio o ruta","Sales by territory or route")}</h2>
+          <Table className="table-fixed text-xs"><TableHeader><TableRow className="border-border">
+            <SortHeader compact label="Ruta" active={routeSort === "name-asc"} direction="asc" onClick={() => setRouteSort("name-asc")} />
+            <SortHeader compact label="Facturación" active={routeSort.startsWith("amount-")} direction={routeSort === "amount-asc" ? "asc" : "desc"} onClick={() => setRouteSort(routeSort === "amount-desc" ? "amount-asc" : "amount-desc")} />
+            <SortHeader compact label="Facturas" active={routeSort === "count-desc"} direction="desc" onClick={() => setRouteSort("count-desc")} />
+            <SortHeader compact label="Clientes" active={routeSort === "customers-desc"} direction="desc" onClick={() => setRouteSort("customers-desc")} />
+          </TableRow></TableHeader><TableBody>{sortedRoutes.slice(0,10).map((row) => <TableRow key={row.name} className="border-border">
+            <TableCell className="whitespace-normal break-words">{routes.includes(row.name) ?
+              <Button type="button" variant="link" className="h-auto whitespace-normal break-words border-0 bg-transparent p-0 text-left text-xs text-foreground"
+                aria-pressed={route === row.name} onClick={()=>{setRoute(route===row.name?"":row.name);setPage(0);}}>{row.name}</Button> : row.name}</TableCell>
+            <TableCell className="break-words whitespace-normal tabular-nums">{formatCents(row.amount)}</TableCell>
+            <TableCell>{row.count}</TableCell><TableCell>{row.customers}</TableCell>
+          </TableRow>)}
+            {!sortedRoutes.length && <TableRow><TableCell colSpan={4}>{t("Sin datos para estas rutas.","No data for these routes.")}</TableCell></TableRow>}</TableBody></Table>
+      </Card>}
+      <InvoicePanel className={personal ? "min-w-0 gap-2 border-border px-3 py-3 shadow-none" : "card"}><div className="eva-sales-toolbar"><h2>{t("Facturas", "Invoices")}</h2><span className="muted">{count.toLocaleString()} registros</span></div>
         {detailError && <p role="alert">{detailError}</p>}
         {detailLoading && <Loading>Consultando facturas…</Loading>}
         {visible.length ? <>
-          <div className="table-scroll"><table className="eva-mobile-records eva-sales-table">
+          {personal ? <Table className="table-fixed border-collapse text-xs" aria-label={t("Facturas","Invoices")}>
+            <TableHeader><TableRow className="border-border">
+              <SortHeader compact label={t("Factura","Invoice")} active={sort.startsWith("number-")} direction={sort.endsWith("asc")?"asc":"desc"} onClick={()=>toggleInvoiceSort("number")} />
+              <SortHeader compact label={t("Cliente","Customer")} active={sort.startsWith("customer-")} direction={sort.endsWith("asc")?"asc":"desc"} onClick={()=>toggleInvoiceSort("customer")} />
+              <SortHeader compact label={t("Importe","Amount")} active={sort.startsWith("amount-")} direction={sort.endsWith("asc")?"asc":"desc"} onClick={()=>toggleInvoiceSort("amount")} />
+            </TableRow></TableHeader>
+            <TableBody>{visible.map((row)=><TableRow key={JSON.stringify([row.number,row.date,row.customer])} className="border-border">
+              <TableCell className="break-words whitespace-normal"><strong>{row.number}</strong><span className="block text-muted-foreground">{row.date}</span></TableCell>
+              <TableCell className="break-words whitespace-normal"><SalesCustomerLink name={row.customer} />
+                <span className="block text-muted-foreground">{[row.location,saleRoute(row),paymentLabels[salePayment(row)] || salePayment(row) || t("Pago no registrado","Payment unrecorded")].filter(Boolean).join(" · ")}</span>
+              </TableCell>
+              <TableCell className="break-words whitespace-normal tabular-nums">{formatCents(row.amount)}</TableCell>
+            </TableRow>)}</TableBody>
+          </Table> : <div className="table-scroll"><table className="eva-mobile-records eva-sales-table">
             <thead><tr>
               <SortHeader label="Factura" active={sort.startsWith("number-")} direction={sort === "number-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("number")} />
               <SortHeader label="Fecha" active={sort.startsWith("date-")} direction={sort === "date-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("date")} />
               <SortHeader label="Cliente" active={sort.startsWith("customer-")} direction={sort === "customer-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("customer")} />
-              {!personal && <><SortHeader label="Vendedor" active={sort.startsWith("seller-")} direction={sort === "seller-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("seller")} /><SortHeader label="Locación" active={sort.startsWith("location-")} direction={sort === "location-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("location")} /></>}{personal && <><SortHeader label="Locación" active={sort.startsWith("location-")} direction={sort === "location-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("location")} /><SortHeader label="Ruta" active={sort.startsWith("route-")} direction={sort === "route-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("route")} /><SortHeader label="Pago registrado" active={sort.startsWith("payment-")} direction={sort === "payment-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("payment")} /></>}
+              <SortHeader label="Vendedor" active={sort.startsWith("seller-")} direction={sort === "seller-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("seller")} /><SortHeader label="Locación" active={sort.startsWith("location-")} direction={sort === "location-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("location")} />
               <SortHeader label="Importe" active={sort.startsWith("amount-")} direction={sort === "amount-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("amount")} />
             </tr></thead>
             <tbody key={currentPage} className="eva-page-enter">{visible.map((row) =>
               <tr key={JSON.stringify([row.number,row.date,row.customer])}>
-                <td data-label="Factura">{personal ? <strong>{row.number}</strong> : <a href={transactionLink(row.number,row.id)} target="_blank" rel="noreferrer">{row.number}</a>}</td>
+                <td data-label="Factura"><a href={transactionLink(row.number,row.id)} target="_blank" rel="noreferrer">{row.number}</a></td>
                 <td data-label="Fecha">{row.date}</td><td data-label="Cliente"><SalesCustomerLink name={row.customer} /></td>
-                {!personal && <><td data-label="Vendedor">{row.seller || "—"}</td><td data-label="Locación">{row.location || "—"}</td></>}
-                {personal && <><td data-label="Locación">{row.location || "—"}</td><td data-label="Ruta">{saleRoute(row) || "—"}</td><td data-label="Pago registrado">{paymentLabels[salePayment(row)] || salePayment(row) || "No registrado"}</td></>}
+                <td data-label="Vendedor">{row.seller || "—"}</td><td data-label="Locación">{row.location || "—"}</td>
                 <td data-label="Importe">{money.format(row.amount/100)}</td>
-              </tr>)}</tbody></table></div>
+              </tr>)}</tbody></table></div>}
           <div className="row"><button className="secondary" disabled={!currentPage} onClick={() => setPage(currentPage-1)}><Icon name="left" />Anterior</button>
             <span>Página {currentPage+1} de {Math.max(1,Math.ceil(count/pageSize))}</span>
             <button className="secondary" disabled={(currentPage+1)*pageSize>=count} onClick={() => setPage(currentPage+1)}>Siguiente<Icon name="right" /></button></div>
         </> : !loading && !detailLoading && !detailError && <p>{hasData ? "Sin facturas para estos filtros." : "No hay facturas guardadas en EVA para este período."}</p>}
-      </section>
+      </InvoicePanel>
       </>}
     </>}
   </section></SalesCustomerProvider>;
+}
+
+function SellerRanking({title,rows,format}: {title:string; rows:[string,number][]; format:(amount:number)=>string}) {
+  const t=usePortalText();
+  return <Card className="min-w-0 gap-2 border-border px-3 py-3 shadow-none">
+    <h2 className="m-0 text-sm font-semibold">{title}</h2>
+    <Table className="text-xs" aria-label={title}>
+      <TableHeader><TableRow className="border-border"><TableHead>{t("Cliente","Customer")}</TableHead><TableHead className="text-right">{t("Importe","Amount")}</TableHead></TableRow></TableHeader>
+      <TableBody>{rows.map(([name,amount])=><TableRow key={name} className="border-border">
+        <TableCell className="whitespace-normal break-words"><SalesCustomerLink name={name} /></TableCell>
+        <TableCell className="text-right tabular-nums">{format(amount)}</TableCell>
+      </TableRow>)}</TableBody>
+    </Table>
+  </Card>;
+}
+
+function SalesFilters({personal,open,onOpenChange,title,children}: {
+  personal: boolean; open: boolean; onOpenChange:(open:boolean)=>void; title:string; children:ReactNode;
+}) {
+  if (!personal) return <div className="card eva-sales-controls" aria-label={title}>{children}</div>;
+  return <Sheet open={open} onOpenChange={onOpenChange}>
+    <SheetContent side="bottom" aria-describedby={undefined} className="eva-filter-sheet max-h-[80dvh] overflow-y-auto p-4">
+      <SheetHeader className="p-0 pr-8"><SheetTitle>{title}</SheetTitle></SheetHeader>
+      {children}
+    </SheetContent>
+  </Sheet>;
 }
