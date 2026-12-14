@@ -4,64 +4,50 @@ import { usePortalText } from "./account-menu";
 import { ExternalLink } from "lucide-react";
 import styles from "./customer-catalog.module.css";
 import { useState, type FormEvent } from "react";
-import { message, supabase } from "./client";
+import { supabase } from "./client";
 import { CustomerDialog, customerName, customerRecordLink, type Customer } from "./customer-catalog";
 import { CustomerFinances } from "./customer-finances";
 import { transactionLink } from "./document-links";
 import { Icon } from "./eva-icon";
-import { invoiceQuery } from "./invoice-number";
-import { requestNetSuite } from "./netsuite-bridge";
+import { ExactDocumentDialog, exactDocumentDate, exactDocumentMoney, exactDocumentReference, findExactDocuments,
+  type DocumentContext, type ExactDocument } from "./exact-documents";
 
-type Match = { label: string; detail?: string; href?: string; customer?: Customer };
-export function GlobalSearch({ company, sellerOnly = false }: { company: { id: string; netsuite_account: string | null }; sellerOnly?: boolean }) {
+type Match = { label: string; detail?: string; href?: string; customer?: Customer; document?: ExactDocument; reference?: string };
+export function GlobalSearch({ company, sellerOnly = false, context = "general", allowNetSuite = false }: {
+  company: { id: string; netsuite_account: string | null }; sellerOnly?: boolean; context?: DocumentContext; allowNetSuite?: boolean;
+}) {
   const t = usePortalText();
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<Match[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [detailCustomer, setDetailCustomer] = useState<Customer>();
+  const [detailDocument, setDetailDocument] = useState<{ document: ExactDocument; reference: string }>();
+  const [documentMissing, setDocumentMissing] = useState(false);
   const [financeRevision, setFinanceRevision] = useState(0);
   const [open, setOpen] = useState(false);
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const term = query.trim();
     if (term.length < 2) return;
-    setOpen(true); setBusy(true); setError(""); setMatches(undefined);
+    setOpen(true); setBusy(true); setError(""); setMatches(undefined); setDocumentMissing(false);
     try {
       const account = company.netsuite_account;
-      const number = invoiceQuery(term);
-      if (sellerOnly && number) {
-        const result = await supabase!.rpc("read_eva_transaction_archive", {
-          target_company: company.id, document_kind: number.startsWith("CM") ? "credit" : "invoice", search_term: number,
-        });
-        if (result.error) throw new Error(result.error.message);
-        const records = result.data as { id: string; document: { number: string; customer: string; date?: string; amount?: number; status?: string } }[];
-        setMatches(records.filter(({ document }) => document.number.toUpperCase() === number).map(({ document }) => ({
-          label: document.number,
-          detail: [document.customer,document.date,document.status,document.amount == null ? "" :
-            new Intl.NumberFormat("en-US",{ style: "currency", currency: "USD" }).format(document.amount / 100)].filter(Boolean).join(" · "),
+      const number = exactDocumentReference(term);
+      if (account === "5616726" && number) {
+        const records = await findExactDocuments(company.id, number, context);
+        setDocumentMissing(!records.length);
+        if (records.length) setMatches(records.map((document) => ({
+          label: document.customer || document.number, document, reference: number,
+          detail: [document.number, exactDocumentDate(document.date), exactDocumentMoney(document.amount, document.currency),
+            document.kind === "credit" ? t("Nota de crédito", "Credit memo") : t("Factura", "Invoice"), document.status].filter(Boolean).join(" · "),
         })));
-      } else if (account === "5616726" && number) {
-        const fallback = { label: number, detail: "Buscar número exacto en NetSuite", href: transactionLink(number) };
-        setMatches([fallback]);
-        if (!number.startsWith("CM")) {
-          const saved = await supabase!.rpc("cached_sales_invoice", { target_company: company.id, reference: number });
-          if (saved.data?.some((row: { invoice_id?: string }) => row.invoice_id)) {
-            setMatches(saved.data.map((row: { number: string; invoice_id?: string; customer: string }) => ({
-              label: row.number, detail: row.customer, href: transactionLink(row.number, row.invoice_id),
-            })));
-            return;
-          }
+        else {
+          const references = /^(INV|CM)/.test(number) ? [number] : ["INV" + number, "CM" + number];
+          setMatches(allowNetSuite ? references.map((reference) => ({
+            label: t("Buscar en NetSuite", "Search in NetSuite") + " · " + reference, href: transactionLink(reference),
+          })) : []);
         }
-        try {
-          const report = await requestNetSuite<{ invoices?: { document: string; customer: string; invoiceId?: string }[] }>({
-            type: "eva-read-cad-invoices-range", from: "1900-01-01", to: "", documentNumber: number,
-            locationId: "@ALL@", credit: number.startsWith("CM"),
-          });
-          setMatches(report.invoices?.length ? report.invoices.map((row) => ({
-            label: number, detail: row.customer, href: transactionLink(number, row.invoiceId),
-          })) : [fallback]);
-        } catch { /* The exact search link remains usable without the extension. */ }
       } else {
         const result = await (sellerOnly ? supabase!.rpc("filtered_customer_catalog", {
           target_company: company.id, query_text: term, page_number: 0, shared_catalog: false,
@@ -73,7 +59,7 @@ export function GlobalSearch({ company, sellerOnly = false }: { company: { id: s
           href: sellerOnly ? undefined : customerRecordLink(account, row.internal_id), customer: row,
         })));
       }
-    } catch (reason) { setError(message(reason)); }
+    } catch { setError(t("No se pudo completar la búsqueda.", "The search could not be completed.")); }
     finally { setBusy(false); }
   }
   return <><div className="eva-global-search" onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); }}>
@@ -88,8 +74,9 @@ export function GlobalSearch({ company, sellerOnly = false }: { company: { id: s
         <button type="button" className="secondary" aria-label={t("Cerrar resultados", "Close results")} onClick={() => setOpen(false)}><Icon name="close" /></button></div>
       {busy && <span className={styles.loadingDots} role="status" aria-label={t("Buscando", "Searching")}><i /><i /><i /></span>}
       {error && <p role="alert">{error}</p>}
-      {matches?.length === 0 && <p>{t("Sin coincidencias.", "No matches.")}</p>}
-      <ul>{matches?.map(({ label, detail, href, customer }) => <li key={customer?.internal_id ?? JSON.stringify([label, href, detail])}>
+      {documentMissing ? <p>{t("No se encontró un documento disponible en EVA con este número.", "No document is available in EVA for this number.")}</p> :
+        matches?.length === 0 && <p>{t("Sin coincidencias.", "No matches.")}</p>}
+      <ul>{matches?.map(({ label, detail, href, customer, document, reference }) => <li key={document ? document.kind + ":" + document.id : customer?.internal_id ?? JSON.stringify([label, href, detail])}>
         {customer ? <div className={styles.searchResult}>
           <div className={styles.searchIdentity}><b title={label}>{label}</b>{detail && <small title={detail}>{detail}</small>}</div>
           {company.netsuite_account !== "5616726" && <div className={`${styles.searchAmount} ${styles.searchBalance}`}><small>{t("Balance", "Balance")}</small><b>{(() => {
@@ -102,10 +89,20 @@ export function GlobalSearch({ company, sellerOnly = false }: { company: { id: s
             <button type="button" className={styles.smallIcon} title="Vista rápida" aria-label="Vista rápida" onClick={() => setDetailCustomer(customer)}><Icon name="view" /></button>
             {href && <a className={styles.smallIcon} href={href} target="_blank" rel="noreferrer" title="Abrir en NetSuite" aria-label="Abrir en NetSuite"><ExternalLink size={15} /></a>}
           </div>
+        </div> : document && reference ? <div className={styles.searchResult}>
+          <button className="link" type="button" onClick={() => {
+            const handled = context === "billing" && !window.dispatchEvent(new CustomEvent("eva-billing-document-detail", {
+              cancelable: true, detail: { companyId: company.id, document },
+            }));
+            if (!handled) setDetailDocument({ document, reference });
+          }}><b>{label}</b></button>
+          <small>{detail}</small>
         </div> : <>{href ? <a href={href} target="_blank" rel="noreferrer">{label}</a> : <b>{label}</b>}{detail && <small>{detail}</small>}</>}
       </li>)}</ul>
     </div>}
   </div>
+    {detailDocument && <ExactDocumentDialog key={detailDocument.document.kind + detailDocument.document.id}
+      companyId={company.id} {...detailDocument} context={context} onClose={() => setDetailDocument(undefined)} />}
     {detailCustomer && <CustomerDialog key={detailCustomer.internal_id} customer={detailCustomer} companyId={company.id}
       account={company.netsuite_account} internalOnly={sellerOnly} showHistory={sellerOnly} onClose={() => { setDetailCustomer(undefined); setFinanceRevision((value) => value + 1); }} />}
   </>;

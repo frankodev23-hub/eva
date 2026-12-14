@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+
+const company = "00000000-0000-0000-0000-000000000001";
+const read = (path) => readFile(path, "utf8");
+
+test("exact invoice and credit lookup preserves context, exclusions, route validation and commercial detail", async () => {
+  const db = new PGlite();
+  const run = async (sql, args = []) => (await db.query(sql, args)).rows;
+  const role = (value) => run("select set_config('eva.test_role',$1,false)", [value]);
+  const find = (number, scope) => run("select * from eva_find_documents($1,$2,$3)", [company, number, scope]);
+  try {
+    await db.exec(`
+      create role anon; create role authenticated; create role service_role;
+      create schema private; create schema auth; create schema eva_sync; create schema eva_compact;
+      create function auth.uid() returns uuid language sql stable as $$select '${company}'::uuid$$;
+      create function private.eva_sales_seller(uuid) returns boolean language sql stable as
+        $$select current_setting('eva.test_role',true) in ('seller','combined')$$;
+      create function private.eva_employee_permissions(uuid,uuid)
+      returns table(access_level text,locations text[],sales_rep_key text,billing boolean,collections boolean)
+      language sql stable as $$
+        select case when r='owner' then 'owner' else 'employee' end,
+          case when r='empty' then '{}'::text[] else array['north'] end,'rep a',
+          r in ('owner','billing','combined','empty'),r in ('owner','combined','collections')
+        from current_setting('eva.test_role',true) r
+        where $1='${company}' and r<>'outsider'
+      $$;
+      create function private.location_key(text) returns text language sql immutable as $$select lower(btrim($1))$$;
+      create function private.followup_name_key(text) returns text language sql immutable as $$select lower(btrim($1))$$;
+      create function private.billing_access(c uuid) returns boolean language sql stable as
+        $$select billing from private.eva_employee_permissions(c,auth.uid())$$;
+      create function private.can_manage_route_catalog(uuid) returns boolean language sql stable as $$select private.billing_access($1)$$;
+      create function private.eva_dispatch_member(uuid,uuid) returns boolean language sql stable as $$select false$$;
+      create function private.eva_archive_document_access(uuid,jsonb,text) returns boolean language sql stable as $$select true$$;
+      create table customers(company_id uuid,internal_id text,location_key text,sales_rep_key text,fields jsonb);
+      create table eva_sync.invoices(company_id uuid,internal_id text,payload jsonb,primary key(company_id,internal_id));
+      create table eva_sync.credit_memos(like eva_sync.invoices including all);
+      create table eva_transaction_archive(company_id uuid,kind text,record_id text,document jsonb,transaction_date date);
+      create table billing_route_folders(company_id uuid,sheets jsonb);
+      create table eva_sync.document_exclusions(company_id uuid,document_type text,internal_id text);
+      create function eva_sync.document_excluded(uuid,text,text) returns boolean language sql stable as
+        $$select exists(select from eva_sync.document_exclusions where (company_id,document_type,internal_id)=($1,$2,$3))$$;
+      create function eva_sync.ev_numeric(text) returns numeric language sql immutable as $$select nullif($1,'')::numeric$$;
+      create table eva_compact.sales_details_header(company_id uuid,doc bigint,customer_id bigint);
+      create table eva_compact.sales_details_line(company_id uuid,doc bigint,line bigint,item_name int,units int,
+        quantity numeric,unit_price numeric,amount numeric,estimated_cost numeric,estimated_gross_profit numeric);
+      create table eva_compact.dictionary(company_id uuid,id int,value text);
+      create table eva_sync.payment_applications(company_id uuid,payment_id text,applied_transaction_id text,
+        line_unique_key text,applied_link_type text,payload jsonb);
+    `);
+    const originalDriver = await read("supabase/migrations/20261214090000_eva_driver_operations.sql");
+    await db.exec(originalDriver.slice(originalDriver.indexOf("create function private.eva_dispatch_scope"),
+      originalDriver.indexOf("alter policy billing_route_folders_read")));
+    const oldBilling = await read("supabase/migrations/20261206001000_billing_customer_id_2474.sql");
+    await db.exec(oldBilling);
+    const employee = await read("supabase/migrations/20261210090000_eva_employee_access.sql");
+    await db.exec(employee.slice(employee.indexOf("create function public.eva_validate_route_export"),
+      employee.indexOf("grant execute on function public.eva_validate_route_export")));
+    const billing = await read("supabase/migrations/20261214200000_eva_billing_synced_invoices.sql");
+    await db.exec(billing.slice(0,billing.indexOf("-- Resolve the same customer"))
+      .replace(",'private.assigned_driver_customers(uuid,date)',\n  'private.assigned_driver_stop_customer(uuid,date,text,text)'", "") + "commit;");
+    await db.exec(await read("supabase/migrations/20261214210000_eva_exact_document_lookup.sql"));
+    await db.exec((await read("diagnostics/eva-exact-document-verify.sql")).replace(/^\\set.*\r?\n/, ""));
+    await run("insert into customers values($1,'1','north','rep a','{}'),($1,'2','north','rep b','{}'),($1,'3','south','rep a','{}')", [company]);
+    const base = { status: "Open", currency: "USD", customer_id: "1", customer_name: "Cliente A", transaction_date: "07/23/2026",
+      amount: "10", amount_remaining: "5.70", sales_rep: "Rep A", territory: "East" };
+    for (const [id, kind, number, extra] of [
+      ["10", "invoice", "INV10", {}], ["11", "invoice", "INV11", {customer_id:"2",sales_rep:"Rep B"}],
+      ["12", "invoice", "INV12", {customer_id:"3"}], ["13", "invoice", "INV13", {status:"Paid In Full",amount_remaining:"0"}],
+      ["231804", "credit", "CM231804", {}], ["21", "credit", "CM21", {}],
+    ]) await run("insert into eva_sync." + (kind === "invoice" ? "invoices" : "credit_memos") + " values($1,$2,$3)",
+      [company, id, JSON.stringify({ ...base, document_number: number, ...extra })]);
+    await run("insert into eva_sync.document_exclusions values($1,'credit','21')", [company]);
+    for (const [id, number, balance] of [["231804","CM231804",900],["22","cm-22",990]]) {
+      await run("insert into eva_transaction_archive values($1,'credit',$2,$3,'2024-01-01')",
+        [company, id, JSON.stringify({ number, date:"2024-01-01", customer:"Cliente A",customerId:"1",status:"Open",balance })]);
+    }
+    await role("billing");
+    const credit = await find(" cm - 231804 ", "billing");
+    assert.equal(credit.length, 1);
+    assert.deepEqual([credit[0].document.date,credit[0].document.balance,credit[0].document.routeEligible], ["07/23/2026",570,true]);
+    assert.equal((await find("CM22","billing"))[0].document.date,"2024-01-01");
+    assert.equal((await find("INV13","billing"))[0].document.routeEligible,false);
+    assert.deepEqual(await find("INV12","billing"),[]);
+    assert.deepEqual(await find("CM21","billing"),[]);
+    for (const [id, number, cents] of [["231804","CM231804",-570],["22","cm-22",-990]]) {
+      const sheet = JSON.stringify([{rows:[{kind:"CREDIT",invoiceId:id,document:number}]}]);
+      assert.equal((await run("select private.eva_dispatch_scope($1,$2) allowed",[company,sheet]))[0].allowed,true);
+      await run("insert into billing_route_folders values($1,$2)",[company,sheet]);
+      const rows = JSON.stringify([{invoice_id:id,kind:"CREDIT",document:number.replace(/^cm[- ]?/i,""),customer:"Cliente A",amount_cents:cents}]);
+      assert.equal((await run("select eva_validate_route_export($1,$2) allowed",[company,rows]))[0].allowed,true);
+    }
+    await assert.rejects(run("insert into billing_route_folders values($1,$2)",[company,JSON.stringify([
+      {id:"day",rows:[{kind:"INVOICE",invoiceId:"13",document:"INV13"}]},
+    ])]), {code:"42501"});
+    await role("combined");
+    assert.equal((await find("INV11","collections")).length,1);
+    assert.deepEqual(await find("INV11","sales"),[]);
+    assert.deepEqual(await find("INV12","collections"),[]);
+    await role("empty");
+    assert.deepEqual(await find("CM231804","billing"),[]);
+    await role("outsider");
+    assert.deepEqual(await find("INV10","general"),[]);
+    await run("insert into eva_compact.sales_details_header values($1,10,1)",[company]);
+    await run("insert into eva_compact.sales_details_line values($1,10,1,1,2,2,5,10,6,4)",[company]);
+    await run("insert into eva_compact.dictionary values($1,1,'Product'),($1,2,'Case')",[company]);
+    await run("insert into eva_sync.payment_applications values($1,'99','10','1','Payment',$2)",[company,
+      JSON.stringify({customer_id:"1",payment_number:"PYMT99",applied_amount:"4.30"})]);
+    const detail = async (scope, id = "10") => (await run("select eva_exact_document_detail($1,'INV10',$2,$3,'invoice') detail",[company,scope,id]))[0].detail;
+    await role("combined");
+    assert.equal((await detail("sales")).lines[0].quantity,2);
+    assert.equal((await detail("collections")).applications[0].amount,430);
+    assert.equal("estimatedCost" in (await detail("sales")).lines[0],false);
+    assert.equal(await detail("sales","12"),null);
+    await role("owner");
+    assert.equal((await detail("sales")).lines[0].estimatedCost,6);
+    assert.deepEqual((await detail("billing")).lines,[]);
+    await db.exec((await read("diagnostics/eva-exact-document-rollback.sql")).replace(/^\\set.*\r?\n/, ""));
+    assert.equal((await run("select to_regprocedure('public.eva_find_documents(uuid,text,text)') proc"))[0].proc,null);
+  } finally { await db.close(); }
+});

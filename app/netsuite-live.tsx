@@ -9,6 +9,7 @@ import { defaultSheetTitle, displayRouteDate, exportDocumentNumber, missingRoute
 import { Icon } from "./eva-icon";
 import { compareRouteZones, routeZoneKey } from "./route-zone";
 import { appendRouteDocument, routeDocumentPlacement } from "./billing-route-documents";
+import { exactDocumentDate, exactDocumentMoney, exactDocumentReference, findExactDocuments, type ExactDocument } from "./exact-documents";
 
 type Period = "today" | "tomorrow" | "range";
 type RouteOrder = "name-asc" | "name-desc" | "price-asc" | "price-desc" |
@@ -18,6 +19,7 @@ type Kind = "INVOICE" | "CREDIT" | "COBRO";
 type RouteRow = {
   key: string; customer: string; date: string; assignment?: Assignment; document: string; kind: Kind;
   addedBy?: string; invoiceId?: string; amount: number; unavailable?: "Sin saldo" | "Saldo no disponible"; payment: string; check: string; received: string; comments: string;
+  detail?: ExactDocument;
 };
 type Assignment = { route: string; seller: string; location: string };
 type DateRange = { from: string; to: string };
@@ -52,6 +54,17 @@ function key(value: string) {
   return value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
+function exactRouteRow(doc: ExactDocument): RouteRow {
+  return {
+    key: doc.kind + ":" + doc.id, document: doc.number, customer: doc.customer ?? "",
+    date: exactDocumentDate(doc.date), invoiceId: doc.id, kind: doc.kind === "credit" ? "CREDIT" : "INVOICE",
+    assignment: { location: doc.location ?? "", seller: doc.seller ?? "", route: doc.territory ?? "" },
+    amount: doc.balance == null ? 0 : (doc.kind === "credit" ? -1 : 1) * Math.abs(doc.balance) / 100,
+    unavailable: doc.balance == null ? "Saldo no disponible" : doc.balance === 0 ? "Sin saldo" : undefined,
+    payment: "", check: "", received: "", comments: "", detail: doc,
+  };
+}
+
 export function NetSuiteLive({ companyId, user, token, territory, active }: { companyId: string; user: string; token: string; territory?: string | null; active: boolean }) {
   const t = usePortalText();
   const [matches, setMatches] = useState<RouteRow[]>([]);
@@ -62,13 +75,17 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   const [sellerFilter, setSellerFilter] = useState("");
   const [routeFilter, setRouteFilter] = useState("");
   const [query, setQuery] = useState("");
+  const [exactRows, setExactRows] = useState<RouteRow[]>();
+  const [exactBusy, setExactBusy] = useState(false);
+  const [exactError, setExactError] = useState("");
+  const exactRequest = useRef<AbortController>(null);
   const [selected, setSelected] = useState<RouteRow>();
   const [pane, setPane] = useState<"inbox" | "routes">("inbox");
   const documentDialog = useRef<HTMLDialogElement>(null);
   const inboxHeading = useRef<HTMLHeadingElement>(null);
   const routeHeading = useRef<HTMLHeadingElement>(null);
   const normalizedQuery = key(query.trim());
-  const filteredMatches = matches.filter((row) =>
+  const filteredMatches = exactRows ?? matches.filter((row) =>
     (!normalizedQuery || key(`${row.customer} ${row.document}`).includes(normalizedQuery)) &&
     (!invoiceTerritory || key(row.assignment?.location || "") === key(invoiceTerritory)) &&
     (documentType === "all" || row.kind === documentType) &&
@@ -76,6 +93,50 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
     (!routeFilter || key(row.assignment?.route || "") === key(routeFilter)));
   const resultSellers = [...new Set(matches.map((row) => row.assignment?.seller?.trim()).filter((v): v is string => Boolean(v)))].sort();
   const resultRoutes = [...new Set(matches.map((row) => row.assignment?.route?.trim()).filter((v): v is string => Boolean(v)))].sort();
+  useEffect(() => {
+    if (!active) return;
+    function openDetail(event: Event) {
+      const detail = (event as CustomEvent<{ companyId: string; document: ExactDocument }>).detail;
+      if (detail.companyId !== companyId) return;
+      event.preventDefault();
+      setSelected(exactRouteRow(detail.document));
+    }
+    window.addEventListener("eva-billing-document-detail", openDetail);
+    return () => {
+      window.removeEventListener("eva-billing-document-detail", openDetail);
+      exactRequest.current?.abort();
+    };
+  }, [companyId, active]);
+
+  function changeSearch(value: string) {
+    exactRequest.current?.abort();
+    setExactBusy(false);
+    setExactRows(undefined);
+    setExactError("");
+    setQuery(value);
+  }
+
+  async function lookupExact() {
+    const reference = exactDocumentReference(query);
+    if (!reference) {
+      setExactError(t("Escribe el número completo de una factura o nota de crédito.", "Enter the full invoice or credit memo number."));
+      return;
+    }
+    exactRequest.current?.abort();
+    const request = new AbortController();
+    exactRequest.current = request;
+    setExactBusy(true);
+    setExactRows([]);
+    setExactError("");
+    try {
+      const result = await findExactDocuments(companyId, reference, "billing", request.signal);
+      if (!request.signal.aborted) setExactRows(result.map(exactRouteRow));
+    } catch {
+      if (!request.signal.aborted) setExactError(t("No se pudo consultar el número de documento.", "The document number could not be retrieved."));
+    } finally {
+      if (!request.signal.aborted) setExactBusy(false);
+    }
+  }
   const [zoneMaps, setZoneMaps] = useState<Record<string, ReadonlyMap<string, string>>>({});
   const [routeOrder, setRouteOrder] = useState<RouteOrder>("zone-asc");
   const [sorting, setSorting] = useState(false);
@@ -356,6 +417,11 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
             document: document.number, invoiceId: document.id || id, kind: credit ? "CREDIT" : "INVOICE",
             amount: (credit ? -1 : 1) * Math.abs(document.balance ?? 0) / 100,
             unavailable: document.balance == null ? "Saldo no disponible" : document.balance === 0 ? "Sin saldo" : undefined,
+            detail: {
+              id: document.id || id, kind: credit ? "credit" : "invoice", number: document.number, date: document.date,
+              due: document.due, customer: document.customer, amount: document.amount, balance: document.balance, status: document.status,
+              currency: "USD", routeEligible: document.balance != null && document.balance !== 0,
+            },
             payment: "", check: "", received: "", comments: "",
           }];
         }));
@@ -370,8 +436,9 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   }, [active, companyId, from, to, revision]);
 
   function addToRoute(row: RouteRow) {
-    if (row.unavailable === "Saldo no disponible" || !readyToPersist || exporting) return;
-    const entry = { ...row, key: crypto.randomUUID(), addedBy: user };
+    if (addDisabled(row, false)) return;
+    const { detail: _detail, ...routeFields } = row;
+    const entry = { ...routeFields, key: crypto.randomUUID(), addedBy: user };
     setRows((previous) => appendRouteDocument(previous, entry));
   }
 
@@ -488,7 +555,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   }, [selected]);
 
   function addDisabled(row: RouteRow, inCurrent: boolean) {
-    return inCurrent || exporting || !readyToPersist || row.unavailable === "Saldo no disponible";
+    return inCurrent || exporting || !readyToPersist || row.unavailable === "Saldo no disponible" || row.detail?.routeEligible === false;
   }
 
   function showPane(next: typeof pane) {
@@ -507,9 +574,6 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
     </div>
     <section id="eva-billing-inbox" className="billing-pane billing-compact eva-billing-inbox" aria-labelledby="eva-inbox-title">
     <h3 id="eva-inbox-title" ref={inboxHeading} tabIndex={-1}><Icon name="invoice" /> {t("Bandeja de documentos", "Document inbox")}</h3>
-    <label className="eva-billing-search">{t("Buscar cliente o documento", "Search customers or documents")}
-      <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} />
-    </label>
     <div className="billing-search">
       <div className="row billing-periods" role="group" aria-label={t("Período", "Period")}>
         <button type="button" className="secondary" aria-pressed={period === "today"} onClick={() => setPeriod("today")}>{t("Hoy", "Today")}</button>
@@ -541,16 +605,27 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
         </select></label>
       </div>
     </details>
-    <p role="status" className="muted">{busy ? t("Consultando…", "Loading…") :
-      filteredMatches.length ? `${filteredMatches.length} ${t("documentos", "documents")}` : t("Sin documentos para estos filtros.", "No documents match these filters.")}</p>
-    {error && <p className="eva-feedback" role="alert">{error}</p>}
+    <div className="row eva-billing-lookup">
+      <label className="eva-billing-search">{t("Buscar cliente o documento", "Search customers or documents")}
+        <input type="search" value={query} onChange={(event) => changeSearch(event.target.value)} />
+      </label>
+      <button className="secondary" type="button" disabled={exactBusy || !query.trim()} onClick={() => void lookupExact()}>
+        {t("Búsqueda extensiva", "Search all dates")}
+      </button>
+      {exactRows && <button className="secondary" type="button" onClick={() => changeSearch("")}>{t("Limpiar", "Clear")}</button>}
+    </div>
+    <p role="status" className="muted">{(exactRows ? exactBusy : busy) ? t("Consultando…", "Loading…") :
+      filteredMatches.length ? `${filteredMatches.length} ${t("documentos", "documents")}` : exactRows
+        ? !exactError && t("Documento no disponible en EVA.", "Document unavailable in EVA.")
+        : t("Sin documentos para estos filtros.", "No documents match these filters.")}</p>
+    {(exactError || (!exactRows && error)) && <p className="eva-feedback" role="alert">{exactError || error}</p>}
     {filteredMatches.length > 0 && <ul className="eva-billing-list">
       {filteredMatches.map((row) => {
         const placement = routeDocumentPlacement(routeSheets, activeSheet, row);
         return <li className="eva-billing-document" key={row.key} data-placement={placement.status}>
           <div className="eva-billing-document-main">
             <strong>{row.customer}</strong>
-            <b>{row.unavailable === "Saldo no disponible" ? "—" : money.format(row.amount)}</b>
+            <b>{row.detail ? exactDocumentMoney(row.detail.balance, row.detail.currency) : row.unavailable === "Saldo no disponible" ? "—" : money.format(row.amount)}</b>
             <small>{row.document}</small><small>{displayRouteDate(row.date)}</small>
           </div>
           <div className="eva-billing-document-actions">
@@ -581,10 +656,12 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
         <dl className="eva-document-fields">
           <div><dt>{t("Cliente", "Customer")}</dt><dd>{selected.customer}</dd></div>
           <div><dt>{t("Fecha", "Date")}</dt><dd>{displayRouteDate(selected.date)}</dd></div>
-          <div><dt>{t("Saldo", "Balance")}</dt><dd>{selected.unavailable === "Saldo no disponible" ? "—" : money.format(selected.amount)}</dd></div>
-          {selected.unavailable && <div><dt>{t("Estado", "Status")}</dt><dd>{selected.unavailable}</dd></div>}
+          <div><dt>{t("Importe", "Amount")}</dt><dd>{exactDocumentMoney(selected.detail?.amount, selected.detail?.currency)}</dd></div>
+          <div><dt>{t("Saldo", "Balance")}</dt><dd>{selected.detail ? exactDocumentMoney(selected.detail.balance, selected.detail.currency) : selected.unavailable === "Saldo no disponible" ? "—" : money.format(selected.amount)}</dd></div>
+          {(selected.detail?.status || selected.unavailable) && <div><dt>{t("Estado", "Status")}</dt><dd>{selected.detail?.status || selected.unavailable}</dd></div>}
           <div><dt>{t("Ruta", "Route")}</dt><dd>{selected.assignment?.route.trim() || "—"}</dd></div>
           <div><dt>{t("Vendedor", "Sales rep")}</dt><dd>{selected.assignment?.seller.trim() || "—"}</dd></div>
+          <div><dt>{t("Locación", "Location")}</dt><dd>{selected.assignment?.location.trim() || "—"}</dd></div>
           {selected.comments && <div><dt>{t("Comentarios", "Comments")}</dt><dd>{selected.comments}</dd></div>}
         </dl>
         {selected.invoiceId && /^[1-9]\d{0,17}$/.test(selected.invoiceId) &&
