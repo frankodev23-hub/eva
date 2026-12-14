@@ -8,6 +8,7 @@ import { CustomerDialog, type Customer } from "./customer-catalog";
 import { Loading } from "./dashboard-ui";
 import { Icon } from "./eva-icon";
 import { WorkbenchChart } from "./workbench-chart";
+import { InternalTab } from "./internal-tab";
 import styles from "./sales-visit-board.module.css";
 
 type Stop = { customer_id: string; customer_name: string; seller: string; route: string; location: string };
@@ -27,7 +28,9 @@ function monday(day: string) {
   return offsetDate(day, -((new Date(day + "T00:00:00Z").getUTCDay() + 6) % 7));
 }
 
-export function SalesVisitBoard({ companyId, canEdit, showSummary = false, personal = false, account = null }: { companyId: string; canEdit: boolean; showSummary?: boolean; personal?: boolean; account?: string | null }) {
+export function SalesVisitBoard({ companyId, canEdit, showSummary = false, personal = false, account = null, performance }: {
+  companyId: string; canEdit: boolean; showSummary?: boolean; personal?: boolean; account?: string | null; performance?: ReactNode;
+}) {
   const t = usePortalText();
   const [anchor, setAnchor] = useState(dateInNY);
   const [period, setPeriod] = useState<"day" | "week" | "month">(personal ? "day" : "week");
@@ -43,6 +46,10 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
   const [pickerDay, setPickerDay] = useState<string>();
   const [editing, setEditing] = useState<Visit>();
   const [seller, setSeller] = useState("");
+  const [view, setView] = useState("summary");
+  const [location, setLocation] = useState("");
+  const [route, setRoute] = useState("");
+  const [outcome, setOutcome] = useState("");
   const [onlyFollowups, setOnlyFollowups] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -115,11 +122,23 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
   }
 
   const sellers = [...new Set(visits.map((visit) => visit.seller))].sort();
-  const visible = visits.filter((visit) => (!seller || visit.seller === seller) && (!onlyFollowups || visit.needs_followup));
+  const matching = visits.filter((visit) => (!seller || visit.seller === seller) &&
+    (!location || visit.location === location) && (!route || visit.route === route) && (!outcome || visit.outcome === outcome));
+  const visible = matching.filter((visit) => (!(onlyFollowups || (performance && view === "issues")) || visit.needs_followup));
   const rangeLabel = [start, ...(start === end ? [] : [end])].map((day) => dateFormat.format(new Date(day + "T00:00Z"))).join(" – ");
   const days = Array.from({ length: (Date.parse(end) - Date.parse(start)) / 86_400_000 + 1 }, (_, index) => offsetDate(start, index));
 
   return <section className={styles.board} aria-label="Rutas y visitas">
+    {!!performance && <nav className="eva-button-group" aria-label={t("Centro de vendedores", "Sales rep center")}>
+      {[
+        ["summary",t("Resumen","Overview")], ["tracking",t("Seguimiento","Activity")],
+        ["agenda",t("Agenda de visitas","Visit calendar")], ["sellers",t("Vendedores","Sales reps")],
+        ["performance",t("Rendimiento","Performance")], ["issues",t("Incidencias","Issues")],
+      ].map(([id,label]) => <InternalTab key={id} active={view === id} onClick={() => {
+        setView(id); setPickerDay(undefined); setEditing(undefined);
+      }}>{label}</InternalTab>)}
+    </nav>}
+    {performance && view === "performance" ? performance : <>
     <div className={styles.toolbar}>
       <h2>{personal ? "Mi rutero" : showSummary ? "Ventas · actividad de campo" : "Rutas y visitas"}</h2>
       <label>Vista<select value={period} onChange={(event) => {
@@ -132,6 +151,20 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
       {!personal && <label>{t("Vendedor", "Sales rep")}<select value={seller} onChange={(event) => setSeller(event.target.value)}>
         <option value="">{t("Todos", "All")}</option>{sellers.map((name) => <option key={name}>{name}</option>)}
       </select></label>}
+      {!!performance && <>
+        <label>{t("Locación","Location")}<select value={location} onChange={(event) => setLocation(event.target.value)}>
+          <option value="">{t("Todas","All")}</option>
+          {[...new Set(visits.map((visit)=>visit.location).filter(Boolean))].sort().map((item)=><option key={item}>{item}</option>)}
+        </select></label>
+        <label>{t("Ruta","Route")}<select value={route} onChange={(event) => setRoute(event.target.value)}>
+          <option value="">{t("Todas","All")}</option>
+          {[...new Set(visits.map((visit)=>visit.route).filter(Boolean))].sort().map((item)=><option key={item}>{item}</option>)}
+        </select></label>
+        <label>{t("Estado","Status")}<select value={outcome} onChange={(event) => setOutcome(event.target.value)}>
+          <option value="">{t("Todos","All")}</option>
+          {Object.entries(outcomes).map(([id,label])=><option key={id} value={id}>{label}</option>)}
+        </select></label>
+      </>}
       <label className={styles.check}><input type="checkbox" checked={onlyFollowups} onChange={(event) => setOnlyFollowups(event.target.checked)} /> Por atender</label>
     </div>
     {showSummary && <div className={styles.summary}>
@@ -140,13 +173,22 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
       <div><Icon name="wallet" /> Cobrado <strong>{new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(
         visible.reduce((total, visit) => total + Number(visit.amount ?? 0), 0))}</strong></div>
     </div>}
-    {showSummary && !loading && !error && visible.length > 0 && <section className="card">
+    {showSummary && (!performance || view === "summary") && !loading && !error && visible.length > 0 && <section className="card">
       <WorkbenchChart title={t("Volumen de visitas por fecha", "Visits by date")}
         items={days.map((day) => ({ label: dateFormat.format(new Date(day + "T00:00Z")),
           value: visible.filter((visit) => visit.visit_date === day).length })).filter(({ value }) => value > 0)} />
     </section>}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
-    {loading ? <Loading>Cargando visitas…</Loading> : <div key={start + end} className={`${styles.days} eva-page-enter`}>
+    {loading ? <Loading>Cargando visitas…</Loading> : performance && ["summary","tracking","sellers","issues"].includes(view) ?
+      <div className="table-scroll"><table>
+        <thead><tr><th>{t("Vendedor","Sales rep")}</th><th>{t("Cliente","Customer")}</th>
+          <th>{t("Fecha","Date")}</th><th>{t("Locación","Location")}</th><th>{t("Ruta","Route")}</th><th>{t("Estado","Status")}</th></tr></thead>
+        <tbody>{visible.map((visit)=><tr key={visit.id}>
+          <th scope="row">{visit.seller}</th><td>{visit.customer_name}</td><td>{visit.visit_date}</td>
+          <td>{visit.location}</td><td>{visit.route}</td><td>{outcomes[visit.outcome as keyof typeof outcomes] ?? visit.outcome}</td>
+        </tr>)}</tbody>
+      </table>{!visible.length && <p>{t("Sin visitas para estos filtros.","No visits match these filters.")}</p>}</div>
+      : <div key={start + end} className={`${styles.days} eva-page-enter`}>
       {days.map((day) => {
         const todayVisits = visible.filter((visit) => visit.visit_date === day);
         return <section className={styles.day} key={day}>
@@ -187,6 +229,7 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
         </section>;
       })}
     </div>}
+    </>}
     {customer && <CustomerDialog customer={customer} companyId={companyId} account={account} showHistory={personal} internalOnly={personal} onClose={() => setCustomer(undefined)} />}
     {pickerDay && canEdit && <VisitCustomerPicker companyId={companyId} start={start} end={end} initialDay={pickerDay}
       visits={visits} onClose={() => setPickerDay(undefined)} onSaved={() => setRevision((value) => value + 1)} />}

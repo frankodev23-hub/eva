@@ -7,6 +7,12 @@
 .controls button, .controls input, .actions button { min-height: 40px; padding: .3rem .45rem; }
 .controls button, .actions button { min-width: 40px; display: inline-grid; place-items: center; }
 .controls input { min-width: 0; font-size: 1rem; }
+.calendar, .progress, .completed { background: var(--surface); border: 1px solid var(--border); border-radius: .65rem; padding: .65rem; }
+.calendar, .progress { display: grid; gap: .45rem; }
+.progress progress { width: 100%; accent-color: var(--accent); }
+.completed summary { cursor: pointer; font-weight: 650; }
+.completed[open] summary { margin-bottom: .45rem; }
+.stop[data-next="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .week { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: .25rem; max-width: 30rem; }
 .week button { padding: .22rem; min-width: 0; min-height: 42px; display: grid; justify-items: center; gap: .06rem; line-height: 1.05; background: var(--surface); color: var(--ink); border: 1px solid var(--border); }
 .week button[data-route="true"] { border-bottom: 3px solid var(--accent); }

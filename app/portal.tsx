@@ -637,7 +637,8 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     }}>Reintentar</button></div> : <p role="status">Cargando datos de esta sección…</p>)}
     {panel === "drivers" && data && <LogisticsCenter key={id} companyId={id} locations={locations.map(({ location }) => location)}
       onManageEmployees={() => setPanel("team")} />}
-    {panel === "sellers" && <SalesVisitBoard companyId={id} canEdit showSummary />}
+    {panel === "sellers" && <SalesVisitBoard companyId={id} canEdit showSummary
+      performance={<SalesDashboard companyId={id} cad={company.netsuite_account === "5616726"} revision={syncRevision} />} />}
     {panel === "billing" && <Billing company={company} user={session.user.id} token={session.access_token} active />}
     {panel === "credits" && <CreditWorkspace key={id} companyId={id} token={session.access_token}
         userLocation={current?.customer_location} />}
@@ -842,7 +843,7 @@ function BusinessDashboard({ company, onNavigate }: {
 function displayRoleName(name?: string) {
   const label = name?.trim() || "";
   // Older catalog records can contain UTF-8 for ó interpreted as Latin-1.
-  if (/^facturaci(?:Ã³|ó|o)n$/i.test(label)) return "Facturación";
+  if (/^facturaci(?:ó|ó|o)n$/i.test(label)) return "Facturación";
   if (/^secretar(?:Ã[­í]?|í|i)a$/i.test(label)) return "Secretaría";
   if (/^cuentas por cobrar$/i.test(label)) return "Cuentas por Cobrar";
   return label;
