@@ -14,7 +14,7 @@ function harness(t,{expired=false,invoiceDue=false,documentsDue=false}={}){
  t.mock.timers.enable({apis:['setTimeout']});
  const data={
   evBackground:{enabled:true,mode:'financial',deletedRecordsDue:documentsDue?0:now+3600000,log:[],due:Object.fromEntries(financialSources.map(source=>[source,invoiceDue&&source==='invoices'?0:now+3600000]))},
-  evBackgroundAuth:{url:'https://demo.supabase.co',company:'cad',key:'test-key',token:'old-test-token',refresh:'old-test-refresh',expires:now/1000+(expired?-1:3600)},
+  evBackgroundAuth:{url:'https://tqeufbxwkjnrkdsfnvcf.supabase.co',company:'11111111-1111-4111-8111-111111111111',key:'test-key',token:'old-test-token',refresh:'old-test-refresh',expires:now/1000+(expired?-1:3600)},
  };
  const storage={
   get:async key=>({[key]:structuredClone(data[key])}),
@@ -28,20 +28,31 @@ function harness(t,{expired=false,invoiceDue=false,documentsDue=false}={}){
  globalThis.chrome={
   storage:{local:storage,session:storage},
   alarms:{get:async name=>alarms.get(name),create:async(name,options)=>alarms.set(name,options),onAlarm:{addListener:f=>handlers.alarm=f}},
-  runtime:{onStartup:{addListener:f=>handlers.startup=f},onInstalled:{addListener:f=>handlers.install=f}},
+  runtime:{getManifest:()=>({version:'2.0.0'}),onStartup:{addListener:f=>handlers.startup=f},onInstalled:{addListener:f=>handlers.install=f}},
  };
+ const controlAuth={...data.evBackgroundAuth,token:'admin-test-token'};
  let command;
+ async function status(){
+  const fetch=globalThis.fetch;
+  globalThis.fetch=(url,options)=>{
+   if(!url.endsWith('/eva_admin_can_view_sync'))return fetch(url,options);
+   assert.equal(JSON.parse(options.body).c,controlAuth.company);
+   return Promise.resolve(response(true));
+  };
+  try{return await command({type:'eva-background-status',controlAuth});}
+  finally{globalThis.fetch=fetch;}
+ }
  async function wait(){
   for(let i=0;i<80;i++){
    await new Promise(resolve=>setImmediate(resolve));
-   if(!(await command({type:'eva-background-status'})).running)return;
+   if(!(await status()).running)return;
   }
   assert.fail('Scheduler did not release its local lock');
  }
  return {
   data,alarms,advance:ms=>{now+=ms;},
   install:(probe,download=async()=>assert.fail('Unexpected download'))=>{command=installBackground(download,probe);},
-  status:()=>command({type:'eva-background-status'}),
+  status,
   fire:async name=>{if(name===retry)alarms.delete(name);handlers.alarm({name});await wait();},
   startup:async()=>{handlers.startup();await wait();},
  };

@@ -1,12 +1,18 @@
 "use client";
 
 import { usePortalText } from "./account-menu";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { supabase } from "./client";
 import { transactionLink } from "./document-links";
 import { Icon } from "./eva-icon";
-import { CustomerCue, CustomerSummary } from "./customer-cue";
+import { CustomerTabPanel, FinanceIndicators, type CustomerTab } from "./customer-card";
+import { Button } from "./ui/shadcn/button";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "./ui/shadcn/accordion";
+import { Separator } from "./ui/shadcn/separator";
+import { operationalCreditTotal, type CreditSnapshotDocument } from "./credit-availability";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/shadcn/table";
 import styles from "./customer-catalog.module.css";
+import cardStyles from "./customer-card.module.css";
 
 export type DriverFinanceStop = { day: string; sheet: string; row: string };
 
@@ -17,11 +23,15 @@ const baseKinds: Kind[] = ["invoices", "credits"];
 
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
-export function CustomerFinances({ companyId, customerId, compact = false, internalOnly = false, driverStop }: { companyId: string; customerId: string; compact?: boolean; internalOnly?: boolean; driverStop?: DriverFinanceStop }) {
+export function CustomerFinances({ companyId, customerId, compact = false, internalOnly = false, driverStop, tab = "summary", summary, invoices, credits }: {
+  companyId: string; customerId: string; compact?: boolean; internalOnly?: boolean; driverStop?: DriverFinanceStop;
+  tab?: CustomerTab; summary?: ReactNode; invoices?: ReactNode; credits?: ReactNode;
+}) {
   const t = usePortalText();
   const kinds: Kind[] = driverStop ? baseKinds : [...baseKinds, "unappliedPayments"];
   const labels = { unappliedPayments: t("Pagos no aplicados (provisional)", "Unapplied payments (provisional)"), invoices: t("Facturas abiertas", "Open invoices"), credits: t("Créditos disponibles", "Available credits") };
   const [reconciliation,setReconciliation] = useState<{official:number; calculated:number; difference:number}|null>(null);
+  const [operationalCredits, setOperationalCredits] = useState<number | null>(null);
   const [cached, setCached] = useState<Snapshot[]>([]);
   const [authorized, setAuthorized] = useState<boolean>();
   const [revision, setRevision] = useState(0);
@@ -35,6 +45,16 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
     return () => window.removeEventListener("eva-sync-complete", listener);
   }, [companyId]);
   const { day, sheet, row } = driverStop ?? {};
+  useEffect(() => {
+    setOperationalCredits(null);
+    if (compact || driverStop) return;
+    const controller = new AbortController();
+    void supabase!.rpc("eva_customer_open_credit_status", { c: companyId, k: customerId })
+      .abortSignal(controller.signal).then(({ data, error }) => {
+        if (!controller.signal.aborted && !error) setOperationalCredits(operationalCreditTotal(data as CreditSnapshotDocument[] | null));
+      });
+    return () => controller.abort();
+  }, [compact, driverStop, companyId, customerId, revision]);
   useEffect(() => {
     const controller = new AbortController();
     if (day && sheet && row) {
@@ -90,35 +110,66 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
       </div>;
     })}
   </div>;
-  if (authorized === false && !errors.general) return <small>{t("Saldos fuera de tu asignación.", "Balances outside your assignment.")}</small>;
-  return <div className={compact ? styles.compactFinances : styles.finances} aria-busy={authorized === undefined}>
-    <div className={styles.balance}><Icon name="wallet" /><div>{reconciliation?.official == null && hasBalance
-      ? t("Saldo calculado", "Calculated balance") : t("Balance general", "Account balance")}
-      <strong>{pending ? dots : balance}</strong></div></div>
-    {kinds.map((kind) => {
-      const snapshot = cached.find((row) => row.kind === kind);
-      const docs = snapshot?.documents ?? [];
-      const total = docs.reduce((sum, document) => sum + document.cents, 0);
-      return <section className={kind === "credits" ? styles.creditCard : styles.invoiceCard} key={kind}>
-        <CustomerCue icon={kind === "credits" ? "credit" : kind === "invoices" ? "invoice" : "wallet"}
-          tone={kind === "credits" ? "credit" : "information"}>{labels[kind]}{snapshot && ` · ${docs.length}`}</CustomerCue>
-        <strong>{pending ? dots : snapshot ? money.format((kind === "credits" ? Math.abs(total) : total) / 100) : "—"}</strong>
-        {docs.length > 0 && <details><CustomerSummary icon="folder">{t("Ver documentos", "View documents")}</CustomerSummary><ul>{docs.map((document) => <li className={styles.documentRow} key={document.id || document.number}>
-          {internalOnly ? <span>{document.number}</span> : <a href={transactionLink(document.number, document.id)} target="_blank" rel="noreferrer">{document.number}</a>}
-          {!compact && <span>{money.format((kind === "credits" ? Math.abs(document.cents) : document.cents) / 100)}</span>}
-          {document.memo && <small>{t("Memo", "Memo")} · {document.memo}</small>}
-        </li>)}</ul></details>}
-        {errors[kind] && <small role="alert">{errors[kind]}</small>}
-      </section>;
-    })}
-    {reconciliation?.difference != null && <small> {t("Diferencia provisional", "Provisional difference")}: {money.format(reconciliation.difference)} · {t("Calculado", "Calculated")}: {money.format(reconciliation.calculated)}</small>}
-    <div className={styles.financeTools}>
-      {errors.general && <div className="row"><small role="alert">{errors.general === "financial_unavailable"
-        ? t("No se pudieron consultar los saldos de este cliente.", "Could not load this customer’s balances.") : errors.general}</small>
-        <button type="button" className="secondary" onClick={() => setRevision((value) => value + 1)}>
-          <Icon name="refresh" /> Reintentar
-        </button></div>}
-      {!cached.length && authorized && !errors.general && <small>{t("Sin consulta guardada.", "No saved report.")}</small>}
-    </div>
+  const denied = authorized === false && !errors.general;
+  const total = (kind: Kind) => {
+    const report = cached.find((row) => row.kind === kind);
+    if (!report || denied) return "—";
+    const cents = report.documents.reduce((sum, doc) => sum + doc.cents, 0);
+    return money.format((kind === "credits" ? Math.abs(cents) : cents) / 100);
+  };
+  const payment = cached.find((row) => row.kind === "unappliedPayments");
+  function documents(kind: Kind) {
+    if (denied) return <p className={cardStyles.note}>{t("Saldos fuera de tu asignación.", "Balances outside your assignment.")}</p>;
+    const snapshot = cached.find((row) => row.kind === kind);
+    if (pending) return <p role="status">{t("Cargando documentos…", "Loading documents…")}</p>;
+    if (!snapshot?.documents.length) return <p className={cardStyles.note}>{snapshot
+      ? t("No hay documentos abiertos.", "No open documents.") : t("Sin consulta guardada.", "No saved report.")}</p>;
+    return <Table>
+      <TableHeader><TableRow><TableHead>{t("Documento", "Document")}</TableHead><TableHead className="text-right">{t("Importe", "Amount")}</TableHead></TableRow></TableHeader>
+      <TableBody>{snapshot.documents.map((document) => <TableRow key={document.id || document.number}>
+        <TableCell className="whitespace-normal">
+          {internalOnly ? document.number : <a href={transactionLink(document.number, document.id)} target="_blank" rel="noreferrer">{document.number}</a>}
+          {document.memo && <small className={cardStyles.documentMemo}>{t("Memo", "Memo")} · {document.memo}</small>}
+        </TableCell>
+        <TableCell className="text-right">{money.format((kind === "credits" ? Math.abs(document.cents) : document.cents) / 100)}</TableCell>
+      </TableRow>)}</TableBody>
+    </Table>;
+  }
+  const errorNotice = errors.general && <div className="flex flex-wrap items-center gap-2">
+    <small role="alert">{errors.general === "financial_unavailable"
+      ? t("No se pudieron consultar los saldos de este cliente.", "Could not load this customer’s balances.") : errors.general}</small>
+    <Button type="button" variant="outline" size="sm" onClick={() => setRevision((value) => value + 1)}>{t("Reintentar", "Retry")}</Button>
   </div>;
+  return <>
+    <CustomerTabPanel tab="summary" active={tab}>
+      <FinanceIndicators values={pending ? [dots,dots,dots] : [denied ? "—" : balance,total("invoices"),
+        denied || operationalCredits == null ? "—" : money.format(operationalCredits / 100)]}/>
+      {denied ? <p className={cardStyles.note}>{t("Saldos fuera de tu asignación.", "Balances outside your assignment.")}</p> : <>
+        {reconciliation?.official == null && hasBalance && <small className={cardStyles.note}>{t("Balance calculado con los documentos disponibles.", "Balance calculated from available documents.")}</small>}
+        {reconciliation?.difference != null && <small className={cardStyles.note}>{t("Diferencia provisional", "Provisional difference")}: {money.format(reconciliation.difference)} · {t("Calculado", "Calculated")}: {money.format(reconciliation.calculated)}</small>}
+        {cached.some((report)=>report.kind === "credits") && <p className={cardStyles.note}>
+          {t("Créditos abiertos contables", "Accounting open credits")} · {total("credits")}</p>}
+        {!!payment?.documents.length && <section>
+          <h3>{labels.unappliedPayments} · {total("unappliedPayments")}</h3>
+          {documents("unappliedPayments")}
+        </section>}
+      </>}
+      {errorNotice}
+      {summary}
+    </CustomerTabPanel>
+    {(["invoices","credits"] as const).map((kind) => <CustomerTabPanel key={kind} tab={kind} active={tab}>
+      <h3>{kind === "credits" ? t("Créditos abiertos contables", "Accounting open credits") : labels[kind]}
+        {!denied && cached.some((report) => report.kind === kind)
+          ? ` · ${cached.find((report) => report.kind === kind)?.documents.length} · ${total(kind)}` : ""}</h3>
+      {errorNotice || (!(kind === "invoices" ? invoices : credits) && documents(kind))}
+      {(kind === "invoices" ? invoices : credits) && <><Separator/>{kind === "invoices" ? invoices : credits}</>}
+      {!!cached.find((report) => report.kind === kind)?.documents.length && !denied
+        && (kind === "invoices" ? invoices : credits) && <Accordion type="single" collapsible>
+          <AccordionItem value="accounting">
+            <AccordionTrigger>{t("Ver documentos del saldo contable","View accounting balance documents")}</AccordionTrigger>
+            <AccordionContent>{documents(kind)}</AccordionContent>
+          </AccordionItem>
+        </Accordion>}
+    </CustomerTabPanel>)}
+  </>;
 }

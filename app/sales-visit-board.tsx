@@ -1,5 +1,6 @@
 "use client";
 
+import { DatePicker, DateTimePicker } from "./ui/date-picker";
 import { usePortalText } from "./account-menu";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { message, supabase } from "./client";
@@ -354,8 +355,8 @@ function VisitCustomerPicker({ companyId, initialDay, start, end, visits, onSave
 
   return <RouteDialog title="Agregar clientes al rutero" busy={Boolean(pending)} onClose={onClose}>
     <div className={styles.pickerFilters}>
-      <label>Fecha<input type="date" min={start} max={end} value={day} disabled={Boolean(pending)}
-        onChange={(event) => { const value=event.target.value; if (value >= start && value <= end) setDay(value); }} /></label>
+      <div><DatePicker label="Fecha de visita" min={start} max={end} value={day} disabled={Boolean(pending)}
+        onChange={(value)=>{if (value >= start && value <= end) setDay(value);}} /></div>
       <label>Ruta<select value={route} onChange={(event) => { setRoute(event.target.value); setPage(0); }}>
         <option value="">Todas mis rutas</option>{routes.map((value) => <option key={value}>{value}</option>)}
       </select></label>
@@ -421,7 +422,7 @@ function VisitEditor({ visit, busy, cancel, save }: {
         <label>Ventas<textarea name="sales" rows={2} maxLength={2000} /></label>
       </div>
     </details>
-    <label>Recordatorio personal<input name="reminder" type="datetime-local" /></label>
+    <DateTimePicker label="Recordatorio personal" name="reminder" />
     <div className={styles.toolbar}><button disabled={busy}><Icon name="save" />Guardar</button>
       <button type="button" className="secondary" disabled={busy} onClick={cancel}>Cancelar</button></div>
   </form>;

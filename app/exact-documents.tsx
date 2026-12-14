@@ -1,26 +1,40 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { usePortalText } from "./account-menu";
 import { supabase } from "./client";
 import { transactionLink } from "./document-links";
-import { Icon } from "./eva-icon";
+import { SharedModal } from "./shared-modal";
 import { invoiceDate } from "./invoice-number";
+import { creditAvailability } from "./credit-availability";
+import { FinancialStatusBadge } from "./financial-status-badge";
+import type { PrintableDocument, PrintableLine } from "./document-pdf";
+import { DocumentPreview } from "./document-preview";
+import { Button } from "./ui/shadcn/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/shadcn/table";
+import { Printer } from "lucide-react";
 
 export type DocumentContext = "general" | "billing" | "sales" | "collections";
 export type ExactDocument = {
   id: string; kind: "invoice" | "credit"; number: string; date: string | null; due: string | null;
   customer: string; seller?: string | null; territory?: string | null; location?: string | null;
   status?: string | null; currency?: string | null; amount?: number | null; balance?: number | null;
-  terms?: string | null; created?: string | null; modified?: string | null; routeEligible: boolean;
+  terms?: string | null; created?: string | null; modified?: string | null; routeEligible: boolean; memo?: string | null;
 };
 type Detail = {
   document: ExactDocument;
-  lines: { item: string | null; quantity: number | null; unit: string | null; unitPrice: number | null; amount: number | null;
-    estimatedCost?: number | null; estimatedProfit?: number | null; margin?: number | null }[];
+  lines: (PrintableLine & { estimatedCost?: number | null; estimatedProfit?: number | null; margin?: number | null })[];
   applications: { number: string | null; date: string | null; type: string | null; linkType: string | null;
-    appliedTo: string | null; amount: number | null }[];
+    appliedTo: string | null; amount: number | null; method?: string | null; reference?: string | null }[];
+  commercialLineTotal?: number | null;
+  print?: Partial<PrintableDocument>;
 };
+
+function documentRequest(companyId: string, reference: string, context: DocumentContext, document: ExactDocument) {
+  return supabase!.rpc("eva_document_print_detail", {
+    c: companyId, reference, context, document_id: document.id, kind: document.kind,
+  });
+}
 
 export function exactDocumentReference(value: string) {
   const key = value.replace(/[\s#-]+/g, "").toUpperCase();
@@ -48,50 +62,81 @@ export function exactDocumentDate(date: string | null | undefined) {
   return date ? invoiceDate(date) || date : "—";
 }
 
-export function ExactDocumentDialog({ companyId, document, reference, context, onClose }: {
-  companyId: string; document: ExactDocument; reference: string; context: DocumentContext; onClose: () => void;
+export function ExactDocumentDialog({ companyId, document, reference, context, onClose, allowNetSuite = context === "billing" }: {
+  companyId: string; document: ExactDocument; reference: string; context: DocumentContext; onClose: () => void; allowNetSuite?: boolean;
 }) {
   const t = usePortalText();
-  const dialog = useRef<HTMLDialogElement>(null);
   const [detail, setDetail] = useState<Detail>();
   const [error, setError] = useState(false);
+  const [preview, setPreview] = useState<Blob>();
+  const [generating, setGenerating] = useState(false);
+  const [printError, setPrintError] = useState(false);
   useEffect(() => {
-    if (!dialog.current?.open) dialog.current?.showModal();
-    if (context === "billing") return;
     const request = new AbortController();
-    void supabase!.rpc("eva_exact_document_detail", {
-      target_company: companyId, exact_reference: reference, lookup_context: context,
-      document_id: document.id, document_kind: document.kind,
-    }).abortSignal(request.signal).then(({ data, error }) => {
+    void documentRequest(companyId,document.number,context,document).abortSignal(request.signal).then(({ data, error }) => {
       if (!request.signal.aborted) {
         if (error || !data) setError(true);
         else setDetail(data as Detail);
       }
     });
     return () => request.abort();
-  }, [companyId, context, document.id, document.kind, reference]);
+  }, [companyId, context, document, reference]);
+
+  async function preparePreview() {
+    setGenerating(true); setPrintError(false);
+    try {
+      const {data,error}=await documentRequest(companyId,document.number,context,document);
+      const current=data as Detail | null;
+      if(error || !current?.lines.length) throw new Error("missing_document");
+      const {generateDocumentPdf}=await import("./document-pdf");
+      setPreview(generateDocumentPdf({...current.document,...current.print,lines:current.lines,commercialTotal:current.commercialLineTotal}));
+    } catch {
+      setPrintError(true);
+    } finally {setGenerating(false);}
+  }
 
   const doc = detail?.document ?? document;
+  const credit = doc.kind === "credit" ? creditAvailability(doc) : null;
+  const applicationTotal=(type:string)=>{
+    const linked=detail?.applications.filter(row=>row.type===type) ?? [];
+    return linked.length && linked.every(row=>row.amount!=null) ? linked.reduce((sum,row)=>sum+row.amount!,0) : null;
+  };
   const fields = [
     [t("Cliente", "Customer"), doc.customer], [t("Fecha", "Date"), exactDocumentDate(doc.date)],
-    [t("Importe", "Amount"), exactDocumentMoney(doc.amount, doc.currency)], [t("Saldo", "Balance"), exactDocumentMoney(doc.balance, doc.currency)],
-    [t("Estado", "Status"), doc.status], [t("Vencimiento", "Due date"), doc.due ? exactDocumentDate(doc.due) : null],
+    [t("Importe original", "Original amount"), exactDocumentMoney(doc.amount, doc.currency)],
+    [t("Pagos vinculados", "Linked payments"), exactDocumentMoney(applicationTotal("payment"),doc.currency)],
+    [t("Créditos vinculados", "Linked credits"), exactDocumentMoney(applicationTotal("credit"),doc.currency)],
+    [t("Saldo pendiente", "Remaining balance"), exactDocumentMoney(doc.balance, doc.currency)],
+    [t("Suma de líneas comerciales","Commercial line total"), detail?.commercialLineTotal == null ? null : exactDocumentMoney(detail.commercialLineTotal,doc.currency,false)],
+    [t("Estado en NetSuite", "NetSuite status"), doc.status],
+    [t("Disponibilidad operativa", "Operational availability"), credit && {
+      available: t("Disponible","Available"), expired: t("No disponible — Vencido","Unavailable — Expired"),
+      applied: t("No disponible — Aplicado","Unavailable — Applied"), excluded: t("No disponible — Anulado o excluido","Unavailable — Voided or excluded"),
+      unknown: t("Disponibilidad sin confirmar","Availability unconfirmed"),
+    }[credit.state]],
+    [t("Vencimiento", "Due date"), doc.due ? exactDocumentDate(doc.due) : null],
     [t("Vendedor", "Sales rep"), doc.seller], [t("Ruta / territorio", "Route / territory"), doc.territory],
     [t("Locación", "Location"), doc.location], [t("Términos", "Terms"), doc.terms],
     [t("Creado", "Created"), doc.created], [t("Última modificación disponible", "Last available update"), doc.modified],
   ];
   const showCosts = detail?.lines.some((line) => "estimatedCost" in line);
-  return <dialog ref={dialog} className="eva-profile-dialog eva-exact-document-dialog" aria-label={doc.number} onClose={onClose}>
-    <header><h2>{doc.number}</h2><button className="secondary eva-dialog-close" type="button" aria-label={t("Cerrar", "Close")}
-      onClick={() => dialog.current?.close()}><Icon name="close" /></button></header>
+  return <SharedModal title={doc.number} onClose={onClose} className="sm:max-w-3xl">
+    <div className="flex flex-wrap items-center gap-2">
+      <FinancialStatusBadge document={doc} />
+      {!!detail?.lines.length && <Button variant="outline" size="sm" disabled={generating} onClick={()=>void preparePreview()}>
+        <Printer/>{generating?t("Preparando PDF…","Preparing PDF…"):t("Vista previa PDF","PDF preview")}
+      </Button>}
+    </div>
+    {printError && <p role="alert">{t("No se pudo generar el PDF con los datos autorizados.","Could not generate the PDF with authorized data.")}</p>}
     <dl className="eva-document-fields">{fields.filter(([, value]) => Boolean(value)).map(([label, value]) =>
       <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-    {context === "billing" && /^[1-9]\d{0,17}$/.test(doc.id) &&
+    {(doc.memo || document.memo) && <p><strong>Memo</strong> · {doc.memo || document.memo}</p>}
+    {allowNetSuite && /^[1-9]\d{0,17}$/.test(doc.id) &&
       <a href={transactionLink(doc.kind === "credit" ? "CM1" : "INV1", doc.id)} target="_blank" rel="noreferrer">
         {t("Abrir en NetSuite", "Open in NetSuite")}
       </a>}
     {error ? <p role="status">{t("No se pudo consultar el detalle adicional.", "Additional details could not be loaded.")}</p> :
-      !detail && context !== "billing" && <p role="status">{t("Consultando detalle…", "Loading details…")}</p>}
+      !detail && <p role="status">{t("Consultando detalle…", "Loading details…")}</p>}
     {detail && <>
       <h3>{t("Productos", "Products")}</h3>
       {detail.lines.length ? <div className="table-scroll"><table><thead><tr>
@@ -99,16 +144,23 @@ export function ExactDocumentDialog({ companyId, document, reference, context, o
           ...(showCosts ? [t("Costo est.", "Est. cost"), t("Utilidad est.", "Est. profit"), t("Margen est.", "Est. margin")] : [])]
           .map((label) => <th key={label}>{label}</th>)}
       </tr></thead><tbody>{detail.lines.map((line, index) => <tr key={index}>
-        <td>{line.item ?? "—"}</td><td>{line.quantity ?? "—"}</td><td>{line.unit ?? "—"}</td>
+        <td>{line.item ?? line.catalogName ?? "—"}
+          {line.catalogName && line.item && line.catalogName !== line.item && <small className="block">{line.catalogName}</small>}
+          {line.code && <small className="block text-muted-foreground">{line.code}</small>}</td><td>{line.quantity ?? "—"}</td><td>{line.unit ?? "—"}</td>
         <td>{exactDocumentMoney(line.unitPrice, doc.currency, false)}</td><td>{exactDocumentMoney(line.amount, doc.currency, false)}</td>
         {showCosts && <><td>{exactDocumentMoney(line.estimatedCost, doc.currency, false)}</td>
           <td>{exactDocumentMoney(line.estimatedProfit, doc.currency, false)}</td><td>{line.margin == null ? "—" : line.margin + "%"}</td></>}
       </tr>)}</tbody></table></div> : <p>{t("No hay líneas de producto disponibles en EVA.", "No product lines are available in EVA.")}</p>}
       <h3>{t("Pagos y créditos aplicados", "Applied payments and credits")}</h3>
-      {detail.applications.length ? <ul>{detail.applications.map((entry, index) =>
-        <li key={index}>{[entry.number, entry.type, entry.linkType, entry.appliedTo, exactDocumentDate(entry.date),
-          exactDocumentMoney(entry.amount, doc.currency)].filter(Boolean).join(" · ")}</li>)}</ul> :
-        <p>{t("No hay aplicaciones vinculadas disponibles en EVA.", "No linked applications are available in EVA.")}</p>}
+      {detail.applications.length ? <Table>
+        <TableHeader><TableRow>{[t("Documento","Document"),t("Fecha","Date"),t("Método","Method"),t("Referencia","Reference"),t("Aplicado","Applied")].map(label=><TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
+        <TableBody>{detail.applications.map((entry,index)=><TableRow key={index}>
+          <TableCell>{entry.number ?? "—"}<small className="block">{entry.type==="credit"?t("Crédito","Credit"):entry.type==="payment"?t("Pago","Payment"):entry.linkType}</small></TableCell>
+          <TableCell>{exactDocumentDate(entry.date)}</TableCell><TableCell>{entry.method ?? "—"}</TableCell><TableCell>{entry.reference ?? "—"}</TableCell>
+          <TableCell>{exactDocumentMoney(entry.amount,doc.currency)}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table> : <p>{t("Las fuentes disponibles no contienen aplicaciones vinculadas.", "Available sources contain no linked applications.")}</p>}
     </>}
-  </dialog>;
+    {preview && <DocumentPreview number={doc.number} pdf={preview} onClose={()=>setPreview(undefined)}/>}
+  </SharedModal>;
 }

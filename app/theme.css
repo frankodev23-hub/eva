@@ -49,18 +49,18 @@ body { background: var(--canvas); color: var(--ink); font-family: "Inter", "Sego
 .login { padding: clamp(1.35rem, 4vw, 2.25rem); }
 .access-page .portal-links { gap: .65rem; }
 .access-page .portal-links a { border: 1px solid var(--border); background: var(--soft); padding: .7rem; border-radius: .65rem; text-decoration: none; }
-input, select, textarea { color: var(--ink); background: var(--surface); border: 1px solid var(--border); }
-input::placeholder, textarea::placeholder { color: var(--muted); }
-button, main .billing-action { color: var(--on-action); background: var(--action); }
+input:where(:not([data-slot])), select, textarea:where(:not([data-slot])) { color: var(--ink); background: var(--surface); border: 1px solid var(--border); }
+input:where(:not([data-slot]))::placeholder, textarea:where(:not([data-slot]))::placeholder { color: var(--muted); }
+button:where(:not([data-slot])), main .billing-action { color: var(--on-action); background: var(--action); }
 .secondary { color: var(--ink); background: var(--soft); border-color: var(--border); }
 .link { color: var(--accent); background: transparent; }
 .theme-toggle { width: 2.45rem; font-size: 1rem; }
 :focus-visible { outline-color: var(--focus); }
 [role="alert"] { color: var(--alert-ink); background: var(--alert-bg); }
 [role="status"] { color: var(--success); }
-th, .route-sheet-table th { color: var(--ink); background: var(--table-head); }
-tbody tr:nth-child(even) { background: var(--stripe); }
-tbody tr:hover { background: var(--soft); }
+th:where(:not([data-slot])), .route-sheet-table th { color: var(--ink); background: var(--table-head); }
+tbody tr:where(:not([data-slot])):nth-child(even) { background: var(--stripe); }
+tbody tr:where(:not([data-slot])):hover { background: var(--soft); }
 .route-sheet-table td[data-kind="INVOICE"] { background: var(--invoice); }
 .route-sheet-table td[data-kind="CREDIT"] { background: var(--credit); color: var(--ink); }
 .route-sheet-table td[data-kind="COBRO"] { background: var(--charge); }
@@ -191,10 +191,6 @@ html[data-theme="dark"] .billing-results tbody tr[data-route-added]:hover { back
 .eva-chart-row:nth-of-type(3n + 3) progress { accent-color: #b54981; }
 .eva-search-slot { flex: 1 1 17rem; max-width: 32rem; min-width: 0; margin-inline: auto; }
 .eva-search-slot:empty { display: none; }
-.eva-global-search { position: relative; }
-.eva-global-search form { display: flex; gap: .35rem; }
-.eva-global-search input { flex: 1; min-width: 0; }
-.eva-global-search button { flex: none; }
 .eva-search-results {
   position: absolute; z-index: 28; inset: calc(100% + .4rem) 0 auto;
   max-height: min(62vh, 25rem); overflow: auto; background: var(--surface);
@@ -212,7 +208,6 @@ html[data-theme="dark"] .billing-results tbody tr[data-route-added]:hover { back
 @media (max-width: 740px) {
   .eva-search-slot { order: 1; flex: 1 0 100%; max-width: none; }
   .portal-navigation { order: 2; }
-  .eva-global-search input, .eva-global-search button { min-height: 44px; }
 }
 .eva-master-sync { position: relative; }
 .eva-master-sync > button { display: inline-flex; align-items: center; gap: .4rem; padding-block: .15rem; }
@@ -421,7 +416,6 @@ main :is(.card, .eva-dashboard) > h2 { margin-block: 0 .7rem; }
 .eva-profile-dialog::backdrop { background: rgb(12 18 30 / 55%); }
 .eva-profile-dialog > header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .75rem; padding-bottom: .65rem; border-bottom: 1px solid var(--border); }
 .eva-profile-dialog > header h2 { min-width: 0; margin: 0; font-size: 1.2rem; line-height: 1.25; overflow-wrap: break-word; }
-.eva-profile-dialog .eva-dialog-close { display: grid; place-items: center; padding: 0; width: 44px; border: 1px solid var(--border); background: var(--soft); color: var(--ink); }
 .eva-profile-dialog form { display: grid; gap: .75rem; margin-top: .85rem; }
 .eva-profile-dialog form > label { display: grid; min-width: 0; gap: .3rem; }
 .eva-profile-dialog form > label > input { box-sizing: border-box; width: 100%; min-width: 0; }

@@ -131,7 +131,6 @@
 
 .eva-topbar .portal-brand > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .eva-topbar .portal-brand > .eva-brand { flex: none; }
-.eva-topbar .eva-global-search input { width: 0; }
 .eva-topbar .eva-account { min-width: 0; }
 .eva-topbar .eva-account-trigger { max-width: 100%; }
 .eva-topbar .eva-account-trigger > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -380,27 +379,6 @@
   inline-size: 40px; min-inline-size: 40px; min-block-size: 40px;
   display: inline-grid; place-items: center; padding: 0;
 }
-.eva-search-results-header {
-  display: flex; align-items: center; justify-content: space-between; gap: .65rem;
-  min-height: 36px; padding: 0 .45rem;
-}
-.eva-search-result-row {
-  display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 2fr) 2.25rem;
-  align-items: center; gap: .45rem; padding: .2rem .45rem; min-width: 0; min-height: 48px;
-}
-.eva-search-result-identity { min-width: 0; display: grid; }
-.eva-search-result-identity button { display: flex; justify-content: flex-start; align-items: center; gap: .35rem; text-align: start; white-space: normal; padding: .15rem 0; }
-.eva-search-result-identity strong { overflow-wrap: anywhere; }
-.eva-search-result-identity small { color: var(--muted); overflow-wrap: anywhere; padding-inline-start: 1.25rem; }
-.eva-search-result-identity small:empty { display: none; }
-.eva-search-document-row { display: grid; gap: .22rem; padding: .3rem .45rem; }
-.eva-search-document-row button { text-align: start; white-space: normal; justify-content: flex-start; }
-.eva-search-result-row .eva-search-finances { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .25rem; min-width: 0; }
-.eva-search-finances > div { min-width: 0; text-align: end; }
-.eva-search-finances > [data-secondary="true"] { grid-column: 1 / -1; justify-self: end; }
-.eva-search-finances small { display: flex; justify-content: flex-end; align-items: center; gap: .2rem; }
-.eva-search-finances small svg { width: .72rem; height: .72rem; flex: none; }
-.eva-search-finances b { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: .7rem; }
 .eva-seller-client-mobile { display: none; }
 .eva-seller-delivery-groups { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,27rem),1fr)); gap: .7rem; }
 .eva-seller-delivery-group { border: 1px solid var(--border); border-radius: var(--eva-panel-radius,.7rem); padding: .65rem; min-width: 0; }
@@ -452,8 +430,6 @@
   min-inline-size: var(--eva-dense-action,44px); flex: none;
 }
 .eva-dense-empty { margin: .3rem 0; color: var(--muted); font-size: .85rem; }
-.eva-dense-filter-dialog .eva-sales-filter-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: .5rem; margin-block: .65rem; }
-.eva-dense-filter-dialog .eva-sales-chips { flex-wrap: wrap; }
 .eva-commercial-trend > header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.4rem; }
 .eva-commercial-trend > header h2 { margin: 0; }
 .eva-commercial-trend > header label { display:flex; gap:.35rem; align-items:center; }
@@ -472,27 +448,12 @@
 .eva-seller-delivery-group li details { font-size:.85rem; }
 .eva-seller-delivery-customer button { min-width: 0; overflow-wrap: anywhere; text-align: start; }
 .eva-seller-client-mobile small.eva-client-cod { color: var(--eva-success); font-weight: 650; }
-.eva-global-search .eva-search-results li { padding-block:.12rem; }
-.eva-search-result-row { padding-block:.12rem; }
-.eva-search-result-row .eva-dense-icon,
-.eva-search-results-header .eva-compact-icon { min-block-size:36px; min-inline-size:36px; inline-size:36px; }
-.eva-search-result-row .eva-dense-icon svg,.eva-search-results-header .eva-compact-icon svg { inline-size:16px;block-size:16px; }
-.eva-search-result-identity :is(button,small), .eva-search-document-row { font-size:.78rem; }
 @media (min-width: 390px) { .eva-dense-metrics { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 @media (min-width: 1050px) { .eva-dense-metrics { grid-template-columns:repeat(auto-fit,minmax(8.4rem,1fr)); } }
 @media (max-width: 650px) {
-  .eva-dense-filter-dialog { margin: auto .35rem max(.3rem,env(safe-area-inset-bottom)); width: calc(100% - .7rem); max-width:none; }
   .eva-seller-client-list tbody tr { padding-block:.25rem; }
   .eva-seller-client-list .eva-seller-client-mobile { margin-block-start:.08rem; line-height:1.2; }
   .eva-seller-client-mobile small { flex-basis:auto; }
-  .eva-global-search .eva-search-results-header { padding-block:0; }
-  .eva-search-result-row .eva-search-open { grid-area:1/2; }
-  .eva-search-result-row .eva-dense-icon,.eva-search-results-header .eva-compact-icon {
-    min-inline-size:44px;min-block-size:44px;inline-size:44px;
-  }
-}
-@media (min-width: 900px) {
-  .eva-global-search .eva-search-results { width: min(100%, 62rem); max-width: 100%; }
 }
 @media (max-width: 650px) {
   .eva-client-filter-panel[data-mobile-open="false"] { display: none; }
@@ -503,9 +464,6 @@
     border: 1px solid var(--border); border-radius: .75rem; box-shadow: 0 .75rem 2rem rgb(0 0 0 / 25%);
   }
   .eva-client-filter-panel .eva-seller-filter-close { display: inline-flex; justify-self: end; }
-  .eva-search-result-row { grid-template-columns: minmax(0,1fr) auto; gap: .35rem .55rem; }
-  .eva-search-result-row .eva-search-finances { grid-column: 1/-1; grid-row: 2; }
-  .eva-search-result-row > a { grid-area: 1/2; }
   .eva-compact-icon { min-inline-size: 44px; min-block-size: 44px; }
   .customer-dashboard .table-scroll > table.eva-seller-client-list { display: block; width: 100%; min-width: 0; }
   .eva-seller-client-list thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }

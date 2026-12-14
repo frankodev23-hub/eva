@@ -1,5 +1,6 @@
 "use client";
 
+import { ActionTooltip } from "./ui/action-tooltip";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { supabase } from "./client";
@@ -293,7 +294,7 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
             digits.length < 2 ? digits : `${digits.slice(0, 2)}-${digits.slice(2)}`);
           setNotFound(false); setResults([]); setStatus(""); setProduct(undefined); onSelect(undefined);
         }} /></label>
-      <button type="submit" aria-label="Buscar producto" title="Buscar producto"><Icon name="search" /><span className={styles.fullTab}>Buscar</span></button>
+      <ActionTooltip label="Buscar producto"><button type="submit" aria-label="Buscar producto"><Icon name="search" /><span className={styles.fullTab}>Buscar</span></button></ActionTooltip>
     </form>
     {status && <p role="status" className={notFound ? styles.productMissing : undefined}>{status}</p>}
     {!!results.length && <ul className={styles.productResults}>{results.map((item) => <li key={item.code}>

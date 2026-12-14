@@ -1,5 +1,8 @@
 "use client";
 
+import { DatePicker, DateRangePicker } from "./ui/date-picker";
+import { WindowClose } from "./ui/window-close";
+import { ActionTooltip } from "./ui/action-tooltip";
 import { usePortalText } from "./account-menu";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { message, supabase } from "./client";
@@ -12,6 +15,7 @@ import { Icon } from "./eva-icon";
 import { compareRouteZones, routeZoneKey } from "./route-zone";
 import { appendRouteDocument, routeDocumentPlacement } from "./billing-route-documents";
 import { exactDocumentDate, exactDocumentMoney, exactDocumentReference, findExactDocuments, type ExactDocument } from "./exact-documents";
+import { creditAvailability } from "./credit-availability";
 
 type Period = "today" | "tomorrow" | "range";
 type RouteOrder = "name-asc" | "name-desc" | "price-asc" | "price-desc" |
@@ -558,7 +562,12 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   }, [selected]);
 
   function addDisabled(row: RouteRow, inCurrent: boolean) {
-    return inCurrent || exporting || !readyToPersist || row.unavailable === "Saldo no disponible" || row.detail?.routeEligible === false;
+    return inCurrent || exporting || !readyToPersist || row.unavailable === "Saldo no disponible" || row.detail?.routeEligible === false
+      || (row.kind === "CREDIT" && creditAvailability(row.detail ?? { date: row.date, balance: row.amount }).state !== "available");
+  }
+
+  function expiredCredit(row: RouteRow) {
+    return row.kind === "CREDIT" && creditAvailability(row.detail ?? { date: row.date, balance: row.amount }).state === "expired";
   }
 
   function showPane(next: typeof pane) {
@@ -584,8 +593,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
         <button type="button" className="secondary" aria-pressed={period === "range"} onClick={() => setPeriod("range")}>{t("Rango", "Date range")}</button>
       </div>
       {period === "range" && <div className="row billing-range">
-        <label>{t("Desde", "From")}<input type="date" value={range.from} onChange={(event) => setRange({ ...range, from: event.target.value })} /></label>
-        <label>{t("Hasta", "To")}<input type="date" value={range.to} onChange={(event) => setRange({ ...range, to: event.target.value })} /></label>
+        <DateRangePicker from={range.from} to={range.to} onApply={(from,to)=>setRange({from,to})} />
       </div>}
     </div>
     <details className="eva-billing-filters">
@@ -630,6 +638,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
             <strong>{row.customer}</strong>
             <b>{row.detail ? exactDocumentMoney(row.detail.balance, row.detail.currency) : row.unavailable === "Saldo no disponible" ? "—" : money.format(row.amount)}</b>
             <small>{row.document}</small><small>{displayRouteDate(row.date)}</small>
+            {expiredCredit(row) && <small>{t("No disponible — Vencido","Unavailable — Expired")}</small>}
           </div>
           <div className="eva-billing-document-actions">
             <button className="secondary" type="button" aria-haspopup="dialog" aria-label={`${t("Detalle", "Details")} · ${row.document}`}
@@ -652,8 +661,8 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
       onClose={() => setSelected(undefined)}>
       <header>
         <h2 id="eva-document-title">{t("Detalle del documento", "Document details")}</h2>
-        <button type="button" className="secondary eva-dialog-close" aria-label={t("Cerrar", "Close")}
-          onClick={() => documentDialog.current?.close()}><Icon name="close" /></button>
+        <WindowClose label={t("Cerrar", "Close")}
+          onClick={() => documentDialog.current?.close()} />
       </header>
         <h4>{selected.document}</h4>
         <dl className="eva-document-fields">
@@ -680,13 +689,10 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
     <h3 id="route-heading" ref={routeHeading} tabIndex={-1}><Icon name="calendar" /> {t("Hoja de ruta", "Route sheet")}</h3>
     <div className="route-workbench-heading">
       <div className="row route-day-controls">
-        <label><input aria-label="Fecha de ruta" title="Fecha de ruta" type="date" value={book.date} disabled={exporting}
-          onChange={(event) => {
-            const date = event.target.value;
-            if (sheetDateSerial(date) !== null) setBook((previous) => ({ ...previous, date }));
-          }} /></label>
+        <DatePicker label={t("Fecha de ruta","Route date")} value={book.date} disabled={exporting}
+          onChange={(date)=>{if (sheetDateSerial(date)!==null) setBook((previous)=>({...previous,date}));}} />
         <strong className="route-month">{monthLabel(selectedMonth)}</strong>
-        <details className="route-history-menu"><summary title="Abrir archivo de rutas" aria-label="Abrir archivo de rutas"><Icon name="folder" /></summary>
+        <details className="route-history-menu"><ActionTooltip label="Abrir archivo de rutas"><summary aria-label="Abrir archivo de rutas"><Icon name="folder" /></summary></ActionTooltip>
           <div className="route-history-popover">
             <label>Mes<select value={archiveMonth || selectedMonth} onChange={(event) => setArchiveMonth(event.target.value)}>
               {months.map((month) => <option key={month} value={month}>{monthLabel(month)}</option>)}
@@ -767,8 +773,8 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
             dragged.current = null; setDropTarget("");
           }}>
           <td><div className="route-row-actions">
-            <button type="button" className="secondary row-handle" draggable
-              aria-label={`Mover ${row.document} con flecha arriba o abajo`} title="Arrastra o usa las flechas"
+            <ActionTooltip label="Arrastra o usa las flechas"><button type="button" className="secondary row-handle" draggable
+              aria-label={`Mover ${row.document} con flecha arriba o abajo`}
               onDragStart={(event) => { dragged.current = row.key; event.dataTransfer.setData("text/plain", row.key); event.dataTransfer.effectAllowed = "move"; }}
               onDragEnd={() => { dragged.current = null; setDropTarget(""); }}
               onKeyDown={(event) => {
@@ -776,13 +782,13 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
                 event.preventDefault();
                 const target = rows[index + (event.key === "ArrowUp" ? -1 : 1)];
                 if (target) moveRow(row.key, target.key);
-              }}>⠿</button>
-            <button type="button" className="secondary row-remove" aria-label={`Quitar ${row.document}`} title="Quitar"
-              onClick={() => setRows((previous) => previous.filter((item) => item.key !== row.key))}><Icon name="close" /></button>
-            {zoneMaps[draft.id]?.get(row.customer) && <a className="route-map-link"
-              aria-label={`Abrir en Google Maps: ${row.customer}`} title="Abrir en Google Maps"
+              }}>⠿</button></ActionTooltip>
+            <ActionTooltip label="Quitar"><button type="button" className="secondary row-remove" aria-label={`Quitar ${row.document}`}
+              onClick={() => setRows((previous) => previous.filter((item) => item.key !== row.key))}><Icon name="close" /></button></ActionTooltip>
+            {zoneMaps[draft.id]?.get(row.customer) && <ActionTooltip label="Abrir en Google Maps"><a className="route-map-link"
+              aria-label={`Abrir en Google Maps: ${row.customer}`}
               href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(zoneMaps[draft.id].get(row.customer)!)}`}
-              target="_blank" rel="noopener noreferrer"><Icon name="mapPin" /></a>}
+              target="_blank" rel="noopener noreferrer"><Icon name="mapPin" /></a></ActionTooltip>}
           </div></td>
           <td>{row.customer}</td>
           <td data-kind={row.kind}>{row.kind === "CREDIT" ? row.kind : <select aria-label={`Tipo ${row.document}`} value={row.kind}
@@ -811,8 +817,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
           <button type="button" className="secondary route-tab-delete" aria-label={`Eliminar ${item.name}`}
             disabled={exporting} onClick={() => deleteDraft(item.id)}><Icon name="close" /></button>
         </div>)}
-        <button type="button" className="secondary icon-button" aria-label="Nueva hoja de ruta"
-          title="Nueva hoja de ruta" disabled={exporting} onClick={addDraft}><Icon name="plus" /></button>
+        <ActionTooltip label="Nueva hoja de ruta"><button type="button" className="secondary icon-button" aria-label="Nueva hoja de ruta" disabled={exporting} onClick={addDraft}><Icon name="plus" /></button></ActionTooltip>
       </div>
     <div className="route-save-state" aria-live="polite">
       {folderBusy ? "Guardando…" : folderError ? <>

@@ -1,0 +1,59 @@
+.calendar[data-slot="calendar"] {
+  background: var(--chrome-background);
+  color: var(--chrome-foreground);
+  font-family: inherit;
+}
+
+.calendar :is(:global(.rdp-weekday), :global(.rdp-day)) {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.calendar :is(:global(.rdp-week), :global(.rdp-weekdays)) {
+  border: 0;
+  background: transparent;
+}
+
+.calendar button:is([data-day], :global(.rdp-button_previous), :global(.rdp-button_next)) {
+  appearance: none;
+  min-height: var(--cell-size);
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: .8125rem;
+  cursor: pointer;
+}
+
+.calendar button:is([data-day], :global(.rdp-button_previous), :global(.rdp-button_next)):where(:hover:not(:disabled):not([aria-disabled="true"])),
+.calendar button[data-today="true"] {
+  background: var(--chrome-secondary);
+  color: var(--chrome-foreground);
+}
+
+.calendar button[data-range-middle="true"] {
+  background: var(--chrome-secondary);
+  color: var(--chrome-foreground);
+}
+
+.calendar button:is([data-selected-single="true"], [data-range-start="true"], [data-range-end="true"]) {
+  background: var(--chrome-primary);
+  color: var(--chrome-primary-foreground);
+}
+
+.calendar button:is([data-day], :global(.rdp-button_previous), :global(.rdp-button_next)):is(:disabled,[aria-disabled="true"]) {
+  color: var(--chrome-muted);
+  cursor: not-allowed;
+}
+
+.calendar button:is([data-day], :global(.rdp-button_previous), :global(.rdp-button_next)):focus-visible {
+  outline: 2px solid var(--chrome-muted);
+  outline-offset: 1px;
+}
+
+.calendar :global(.rdp-day) {
+  background: transparent;
+  border: 0;
+}

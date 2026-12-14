@@ -1,0 +1,132 @@
+import { jsPDF } from "jspdf";
+import autoTable from "jspdf-autotable";
+import { toCanvas } from "bwip-js/browser";
+
+export type PrintableLine = {
+  code?: string | null; item?: string | null; catalogName?: string | null; ordered?: number | null; shipped?: number | null;
+  quantity?: number | null; unit?: string | null; upc?: string | null; suggested?: number | null;
+  unitPrice?: number | null; amount?: number | null; inventory?: string | null; options?: string | null;
+};
+
+export type PrintableDocument = {
+  kind: "invoice" | "credit"; number: string; company?: string | null; companyAddress?: string | null;
+  logo?: string | null; date?: string | null; customer?: string | null; billTo?: string | null; shipTo?: string | null;
+  terms?: string | null; due?: string | null; phone?: string | null; route?: string | null; weight?: string | null;
+  seller?: string | null; order?: string | null; location?: string | null; po?: string | null; project?: string | null;
+  subsidiary?: string | null; shippingMethod?: string | null; shippedFrom?: string | null;
+  amount?: number | null; subtotal?: number | null; tax?: number | null; discount?: number | null;
+  commercialTotal?: number | null;
+  conditions?: string[]; lines: PrintableLine[];
+};
+
+const margin = 36;
+const width = 540;
+const plain = (value?: string | number | null) => value == null ? "—" : String(value);
+const decimal = (value?: number | null) => value == null ? "—" : value.toFixed(2);
+const cents = (value?: number | null) => decimal(value == null ? undefined : value / 100);
+const catalogDescription = (line: PrintableLine) =>
+  line.catalogName && (!line.item || line.item === line.code) && line.catalogName !== line.code
+    ? line.catalogName : null;
+const documentDescription = (line: PrintableLine) =>
+  line.item && line.item !== line.code ? line.item : catalogDescription(line) || "—";
+
+function heading(pdf: jsPDF, doc: PrintableDocument, credit: boolean) {
+  pdf.setTextColor(26);
+  if (doc.logo?.startsWith("data:image/png;base64,")) pdf.addImage(doc.logo,"PNG",margin,28,68,48,undefined,"FAST");
+  pdf.setFont("helvetica",credit ? "bold" : "normal").setFontSize(credit ? 16 : 26);
+  if (credit) pdf.text("Credit Memo",365,52);
+  else pdf.text("Invoice",576,58,{align:"right"});
+  pdf.setFont("helvetica","normal").setFontSize(10);
+  pdf.text(doc.company || "",doc.logo ? 116 : margin,46);
+  if (doc.companyAddress) pdf.text(pdf.splitTextToSize(doc.companyAddress,235),doc.logo ? 116 : margin,60);
+  if (!credit) {
+    pdf.text("#"+doc.number,576,89,{align:"right"});
+    if (doc.date) pdf.text(doc.date,576,109,{align:"right"});
+  }
+}
+
+function invoice(pdf: jsPDF, doc: PrintableDocument) {
+  pdf.setFont("helvetica","bold").setFontSize(9);
+  pdf.text("Bill To",margin,127);
+  pdf.text("Ship To",183,127);
+  pdf.setFont("helvetica","normal").setFontSize(8);
+  const bill = pdf.splitTextToSize(doc.billTo || doc.customer || "—",139);
+  const ship = pdf.splitTextToSize(doc.shipTo || "—",139);
+  pdf.text(bill,margin,140);
+  pdf.text(ship,183,140);
+  pdf.setFillColor(226,226,226).rect(330,115,246,77,"F");
+  pdf.setFont("helvetica","bold").setFontSize(11).text("TOTAL $",337,130);
+  pdf.setFont("helvetica","normal").setFontSize(26).text(cents(doc.amount),569,164,{align:"right"});
+  pdf.setFontSize(9).text("Due date: "+plain(doc.due),569,185,{align:"right"});
+  const start = Math.max(206,148+Math.max(bill.length,ship.length)*9);
+  autoTable(pdf,{startY:start,margin:{left:margin,right:margin},theme:"plain",
+    head:[["Terms","Customer Phone","Route","Total Weight","Sales Rep","Order Number","Warehouse Location"]],
+    body:[[doc.terms,doc.phone,doc.route,doc.weight,doc.seller,doc.order,doc.location].map(plain)],
+    headStyles:{fillColor:226,textColor:25},styles:{fontSize:8,cellPadding:3}});
+  autoTable(pdf,{ startY:(pdf as jsPDF & {lastAutoTable:{finalY:number}}).lastAutoTable.finalY+10,
+    margin:{ top:116,bottom:65,left:margin,right:margin },showHead:"everyPage",rowPageBreak:"avoid",theme:"plain",
+    head:[["Order","Ship","U/M","UPC Code","Item Code","Description","Suggest","Price","Amount"]],
+    body:doc.lines.map(line=>[plain(line.ordered),plain(line.shipped),plain(line.unit),plain(line.upc),plain(line.code),
+      line.shipped == null && line.quantity != null
+        ? `${documentDescription(line)}\nSource quantity: ${line.quantity}` : documentDescription(line),
+      decimal(line.suggested),decimal(line.unitPrice),decimal(line.amount)]),
+    headStyles:{fillColor:226,textColor:25},styles:{fontSize:8,cellPadding:3,overflow:"linebreak"},
+    columnStyles:{0:{cellWidth:32},1:{cellWidth:29},2:{cellWidth:31},3:{cellWidth:73},4:{cellWidth:47},
+      6:{cellWidth:42,halign:"right"},7:{cellWidth:42,halign:"right"},8:{cellWidth:51,halign:"right"}}});
+  let end=(pdf as jsPDF & {lastAutoTable:{finalY:number}}).lastAutoTable.finalY+14;
+  const conditions = (doc.conditions || []).flatMap(line=>pdf.splitTextToSize(line,width) as string[]);
+  if(end+120+conditions.length*10>723){pdf.addPage();end=123;}
+  pdf.setFontSize(9).setFont("helvetica","normal");
+  for(const [label,value] of [["Subtotal",doc.subtotal],["Tax Total",doc.tax],["Discount",doc.discount]] as const){
+    pdf.text(label,475,end,{align:"right"});pdf.text(cents(value),572,end,{align:"right"});end+=15;
+  }
+  pdf.setFillColor(226,226,226).rect(margin,end-10,width,20,"F");
+  pdf.setFont("helvetica","bold").text("Total",475,end+3,{align:"right"});
+  pdf.text(cents(doc.amount),572,end+3,{align:"right"});
+  pdf.setFont("helvetica","normal").text("Received by: ____________________  PymtMet: __________  CollectBy: __________  Date: _________",margin,end+28);
+  if(conditions.length) pdf.text(conditions,margin,end+44,{lineHeightFactor:1.15});
+}
+
+function creditMemo(pdf: jsPDF, doc: PrintableDocument) {
+  pdf.setFontSize(9);
+  const fields=[["Date",doc.date],["Credit #",doc.number],["PO #",doc.po],["Project",doc.project],["Subsidiary",doc.subsidiary],["Shipping Method",doc.shippingMethod],["Shipped From",doc.shippedFrom]];
+  fields.forEach(([label,value],i)=>{
+    pdf.setFont("helvetica","bold").text(plain(label),365,115+i*12);
+    pdf.setFont("helvetica","normal").text(plain(value),472,115+i*12,{maxWidth:104});
+  });
+  pdf.setFont("helvetica","bold").text("Bill To",margin,186);
+  pdf.setFont("helvetica","normal").text(pdf.splitTextToSize(doc.billTo || doc.customer || "—",285),margin,201);
+  autoTable(pdf,{startY:278,margin:{top:116,bottom:70,left:margin,right:margin},theme:"grid",showHead:"everyPage",rowPageBreak:"avoid",
+    head:[["Item","Quantity","Units","Inventory Detail","Description","Rate","Options","Amount"]],
+    body:doc.lines.map(line=>[plain(line.code),plain(line.quantity),plain(line.unit),plain(line.inventory),documentDescription(line),decimal(line.unitPrice),plain(line.options),decimal(line.amount)]),
+    styles:{fontSize:7.5,cellPadding:3,lineColor:167,textColor:26},
+    headStyles:{fillColor:[102,104,104],textColor:255},
+    columnStyles:{0:{cellWidth:50},1:{cellWidth:44,halign:"right"},2:{cellWidth:42},3:{cellWidth:104},5:{cellWidth:43,halign:"right"},6:{cellWidth:56},7:{cellWidth:50,halign:"right"}}});
+  let end=(pdf as jsPDF & {lastAutoTable:{finalY:number}}).lastAutoTable.finalY+18;
+  if(end>721){pdf.addPage();end=132;}
+  pdf.setFont("helvetica","bold").setFontSize(10).text("Total",487,end,{align:"right"});
+  pdf.setFont("helvetica","normal").text(cents(doc.amount),572,end,{align:"right"});
+  if(doc.amount == null && doc.commercialTotal != null) {
+    pdf.setFontSize(8).text("Commercial line total",487,end+12,{align:"right"});
+    pdf.text(decimal(doc.commercialTotal),572,end+12,{align:"right"});
+  }
+}
+
+export function generateDocumentPdf(doc: PrintableDocument) {
+  const pdf=new jsPDF({unit:"pt",format:"letter",compress:true});
+  pdf.setProperties({title:doc.number,subject:"EVA document reconstruction"});
+  if(doc.kind==="credit") creditMemo(pdf,doc); else invoice(pdf,doc);
+  const barcode=document.createElement("canvas");
+  toCanvas(barcode,{bcid:"code128",text:doc.number,scale:3,height:8,includetext:true,textsize:8,paddingwidth:3});
+  const pages=pdf.getNumberOfPages();
+  for(let page=1;page<=pages;page++){
+    pdf.setPage(page);
+    heading(pdf,doc,doc.kind==="credit");
+    pdf.addImage(barcode.toDataURL("image/png"),"PNG",margin,734,124,124*barcode.height/barcode.width);
+    pdf.setFont("helvetica","normal").setFontSize(8).setTextColor(65);
+    pdf.text(`${page} of ${pages}`,572,742,{align:"right"});
+    pdf.text("EVA reconstruction · Missing fields shown as —",572,756,{align:"right"});
+    if(doc.lines.some(catalogDescription))pdf.text("Descriptions may reflect the current item catalog",572,767,{align:"right"});
+  }
+  return pdf.output("blob");
+}
