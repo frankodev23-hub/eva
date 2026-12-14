@@ -20,12 +20,12 @@ test("logistics keeps legacy references, validates linkage and scopes route deta
       create table auth.users(id uuid,raw_user_meta_data jsonb);
       create table company_roles(company_id uuid,id uuid,name text);
       create table company_members(company_id uuid,user_id uuid,role_id uuid,additional_role_ids uuid[] default '{}',
-        active boolean default true,locations text[],access_level text,email text,customer_location text,
+        active boolean default true,locations text[],access_level text,email text,customer_location text,sales_rep text,
         additional_locations text[] default '{}',primary key(company_id,user_id));
       create table company_invitations(company_id uuid,driver_label text,email text,expires_at timestamptz);
       create table route_catalog(company_id uuid,kind text,label text,territory text);
       create table driver_route_assignments(company_id uuid,user_id uuid,route_label text,primary key(company_id,user_id),unique(company_id,route_label));
-      create table private.eva_route_dispatch(company_id uuid,day date,sheet_id text,driver_id uuid,primary key(company_id,day,sheet_id));
+      create table private.eva_route_dispatch(company_id uuid,day date,sheet_id text,driver_id uuid not null,primary key(company_id,day,sheet_id));
       create table private.eva_route_activity(id bigint generated always as identity,company_id uuid,day date,sheet_id text,row_key text,
         actor_id uuid,driver_id uuid,kind text,details jsonb,recorded_at timestamptz default now());
       create table billing_route_folders(id uuid primary key,company_id uuid,route_date date,name text,sheets jsonb,updated_at timestamptz default now());
@@ -33,12 +33,16 @@ test("logistics keeps legacy references, validates linkage and scopes route deta
       create table driver_delivery_results(company_id uuid,delivery_day date,sheet_id text,row_key text,invoice text,customer text,
         outcome text,payment text,amount numeric,notes text,receipt_name text,receipt_type text,receipt bytea,driver_id uuid,
         updated_at timestamptz default now(),returned boolean,complaint boolean);
-      create table customers(company_id uuid,internal_id text,location_key text,fields jsonb);
+      create table customers(company_id uuid,internal_id text,location_key text,fields jsonb,
+        sales_rep_key text generated always as (lower(fields->>'Sales Rep')) stored);
       create table eva_sync.invoices(company_id uuid,internal_id text,payload jsonb);
       create table eva_sync.credit_memos(like eva_sync.invoices);
       create table eva_transaction_archive(company_id uuid,kind text,record_id text,document jsonb);
-      create table eva_sync.publication_pilot(company_id uuid,source text,published_at timestamptz);
-      create table eva_sync.sync_runs(company_id uuid,id uuid,source text,started_at timestamptz,status text);
+      create table eva_sync.publication_pilot(company_id uuid,source text,published_at timestamptz,result jsonb);
+      create table eva_sync.sync_runs(company_id uuid,id uuid,source text,started_at timestamptz,status text,finished_at timestamptz);
+      create table eva_sync.recovery_pilot(company_id uuid,source text,last_closed_day date);
+      create function public.driver_stop_seller(uuid,date,text,text) returns table(seller text,phone text)
+        language sql as $$select null::text,null::text where false$$;
       create table customer_followups(id uuid,company_id uuid,internal_id text,author_id uuid);
       create table customer_notifications(company_id uuid,followup_id uuid,recipient_id uuid,read_at timestamptz);
       create function private.eva_notification_visible(uuid,uuid) returns boolean language sql as $$select true$$;
@@ -244,5 +248,52 @@ test("logistics keeps legacy references, validates linkage and scopes route deta
     await run(updateHeader,[draftFolder,"driver","Sin cuenta"]);
     assert.equal(await value("select count(*)::int from private.eva_route_dispatch where sheet_id='draft'"),0);
     await db.exec(publicationRollback);
+    await db.exec(publicationSync);
+    const automatic = await sql("supabase/migrations/20261215110000_eva_billing_route_assignment.sql");
+    const autoVerify = (await sql("diagnostics/eva-billing-route-assignment-verify.sql")).replace(/^\\set.*\r?\n/,"");
+    const autoRollback = (await sql("diagnostics/eva-billing-route-assignment-rollback.sql")).replace(/^\\set.*\r?\n/,"");
+    await db.exec(automatic);
+    await db.exec(autoVerify);
+    const newDay = await value("select ($1::date+1)::text",[moved]);
+    const activeFolder=uuid(29);
+    const pendingResource=await value(edit,[company,null,"driver","Pendiente","North",true,null,null,null,false]);
+    const draft = {...sheet,id:"auto",header:{...sheet.header,driver:""},rows:[]};
+    await run("insert into billing_route_folders values($1,$2,$3,'Auto',$4)",[activeFolder,company,newDay,JSON.stringify([draft])]);
+    assert.equal(await value("select count(*)::int from private.eva_route_dispatch where sheet_id='auto'"),0);
+    const complete = {...sheet,id:"auto",header:{...sheet.header,driver:"Pendiente"}};
+    await run("update billing_route_folders set sheets=$2 where id=$1",[activeFolder,JSON.stringify([complete])]);
+    assert.deepEqual(await run("select driver_id,resource_id from private.eva_route_dispatch where sheet_id='auto'"),
+      [{driver_id:null,resource_id:pendingResource}]);
+    await run(edit,[company,pendingResource,"driver","Pendiente","North",true,null,null,employee,true]);
+    await actor(employee);
+    assert.equal((await run("select * from driver_route_day($1,$2)",[company,newDay])).length,1);
+    const notices = await run("select * from eva_route_notices($1)",[company]);
+    assert.equal(notices[0].event,"assigned");
+    await actor(other);
+    assert.deepEqual(await run("select * from eva_route_notices($1)",[company]),[]);
+    await run("select eva_read_route_notice($1,$2)",[company,notices[0].id]);
+    await actor(employee);
+    assert.equal((await run("select * from eva_route_notices($1)",[company]))[0].read_at,null);
+    await actor(admin);
+    await run(updateHeader,[activeFolder,"driver","Sin cuenta"]);
+    await actor(employee);
+    assert.deepEqual(await run("select * from driver_route_day($1,$2)",[company,newDay]),[]);
+    assert.equal((await run("select * from eva_route_notices($1)",[company]))[0].event,"reassigned");
+    await actor(other);
+    assert.equal((await run("select * from driver_route_day($1,$2)",[company,newDay])).length,1);
+    await assert.rejects(run("select eva_save_rep_contact($1,'9','1',null,null)",[company]),{code:"42501"});
+    await actor(admin);
+    await run("update eva_sync.invoices set payload=payload||'{\"sales_rep_id\":\"9\",\"sales_rep\":\"Seller\"}'::jsonb");
+    await run("select eva_save_rep_contact($1,'9','555',null,'rep@example.test')",[company]);
+    assert.equal((await run("select * from eva_commercial_rep_directory($1)",[company]))[0].delivery_routes.length>0,true);
+    const beforeReplay=await value("select count(*)::int from private.eva_route_notices");
+    await run(updateHeader,[activeFolder,"driver","Sin cuenta"]);
+    assert.equal(await value("select count(*)::int from private.eva_route_notices"),beforeReplay);
+    await run(updateHeader,[activeFolder,"driver",""]);
+    await actor(other);
+    assert.deepEqual(await run("select * from driver_route_day($1,$2)",[company,newDay]),[]);
+    assert.equal((await run("select * from eva_route_notices($1)",[company]))[0].event,"cancelled");
+    await actor(admin);
+    await db.exec(autoRollback);
   } finally { await db.close(); }
 });

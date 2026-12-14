@@ -9,6 +9,7 @@ import { Loading } from "./dashboard-ui";
 import { Icon } from "./eva-icon";
 import { WorkbenchChart } from "./workbench-chart";
 import { InternalTab } from "./internal-tab";
+import { CommercialRepDirectory } from "./commercial-rep-directory";
 import styles from "./sales-visit-board.module.css";
 
 type Stop = { customer_id: string; customer_name: string; seller: string; route: string; location: string };
@@ -138,7 +139,8 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
         setView(id); setPickerDay(undefined); setEditing(undefined);
       }}>{label}</InternalTab>)}
     </nav>}
-    {performance && view === "performance" ? performance : <>
+    {performance && view === "performance" ? performance : performance && view === "sellers" ?
+      <CommercialRepDirectory companyId={companyId} /> : <>
     <div className={styles.toolbar}>
       <h2>{personal ? "Mi rutero" : showSummary ? "Ventas · actividad de campo" : "Rutas y visitas"}</h2>
       <label>Vista<select value={period} onChange={(event) => {

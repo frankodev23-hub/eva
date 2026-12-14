@@ -16,12 +16,12 @@ type Resource = {
 type Route = {
   sheet_id: string; route: string; vehicle: string; driver: string | null; driver_id: string | null;
   locations: string[]; stops: number; recorded: number; delivered: number; latest_activity: string | null;
-  incidents: number; status: "draft" | "assigned" | "in_progress" | "completed";
+  incidents: number; status: "draft" | "pending_account" | "assigned" | "in_progress" | "completed";
 };
 type Activity = { row_key: string | null; kind: string; details: { invoice?: string; notes?: string; due?: string }; recorded_at: string };
 const tabs: [Tab, string][] = [["summary", "Resumen"], ["routes", "Rutas asignadas"], ["tracking", "Seguimiento"],
   ["drivers", "Conductores"], ["fleet", "Flota"], ["incidents", "Incidencias"]];
-const statuses = { draft: "Borrador", assigned: "Asignada", in_progress: "En curso", completed: "Paradas registradas" };
+const statuses = { draft: "Borrador", pending_account: "Asignada sin cuenta EVA", assigned: "Asignada", in_progress: "En curso", completed: "Paradas registradas" };
 const kinds: Record<string, string> = { assigned: "Asignación", en_route: "En camino", promise: "Promesa de pago", issue: "Incidencia",
   return: "Devolución", rescheduled: "Reprogramada", delivery: "Entrega / cobro informado" };
 const dateInNY = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York", dateStyle: "short" }).format(new Date());
