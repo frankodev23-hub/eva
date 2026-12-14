@@ -315,6 +315,7 @@ export function CustomerDialog({ customer, companyId, account, onClose, readOnly
   const t = usePortalText();
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const [showCommercialActivity, setShowCommercialActivity] = useState(false);
 
   useEffect(() => {
     const element = dialog.current;
@@ -327,11 +328,8 @@ export function CustomerDialog({ customer, companyId, account, onClose, readOnly
   const balance = fieldValue(customer, "Balance");
   const numericBalance = /^-?\$?\s*(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(balance)
     ? Number(balance.replace(/[$,\s]/g, "")) : NaN;
-  const lastModified = fieldValue(customer, "Last Modified");
-  const datePrefix = lastModified.match(/^(\d{4}-\d{2}-\d{2})(?:T|$)/)?.[1];
-  const date = datePrefix ? new Date(datePrefix + "T00:00:00Z") : null;
-  const modified = date && Number.isFinite(date.getTime())
-    ? new Intl.DateTimeFormat("es-US", { dateStyle: "medium", timeZone: "UTC" }).format(date) : lastModified;
+  const terms = fieldValue(customer, "Terms");
+  const dueOnDelivery = /^(COD(?:HOT)?|CASHONDELIVERY)$/.test(terms.toUpperCase().replace(/[^A-Z0-9]/g, ""));
   const comments = fieldValue(customer, "Comments");
   const href = internalOnly ? undefined : customerRecordLink(account, customer.internal_id);
   const address = fieldValue(customer, "Shipping Address");
@@ -339,7 +337,6 @@ export function CustomerDialog({ customer, companyId, account, onClose, readOnly
   if (addressLines.length > 1 && addressLines[0].trim().toLowerCase() === name.trim().toLowerCase()) addressLines.shift();
   const info = [
     { label: t("Teléfono", "Phone"), icon: null, value: dial.length >= 7 ? <a href={`tel:${dial}`}>{phone}</a> : phone },
-    { label: t("Términos de pago", "Payment terms"), icon: "calendar", value: fieldValue(customer, "Terms") },
     { label: t("Nivel de precio", "Price level"), icon: "invoice", value: fieldValue(customer, "Price Level") },
     { label: t("Vendedor", "Sales rep"), icon: "people", value: fieldValue(customer, "Sales Rep") },
     { label: t("Territorio", "Territory"), icon: "route", value: fieldValue(customer, "CAD Territory") },
@@ -351,7 +348,9 @@ export function CustomerDialog({ customer, companyId, account, onClose, readOnly
     <div className={styles.profile}>
       <span className={styles.avatar}><Store aria-hidden="true" /></span>
       <div><h2 id={titleId}>{name}</h2>
-        {modified !== "—" && modified.trim() && <small>{t("Última modificación", "Last modified")} · {modified}</small>}
+        {dueOnDelivery ? <span className="eva-tone eva-status-tag" data-tone="success">
+          {t("Cobrar al momento de la entrega", "Collect on delivery")}
+        </span> : <small>{t("Términos de pago", "Payment terms")} · {terms}</small>}
       </div>
       <div className={styles.profileActions}>{href && <a href={href} target="_blank" rel="noreferrer"><ExternalLink size={16} aria-hidden="true" /> Abrir en NetSuite</a>}
       <button type="button" className="secondary" autoFocus aria-label="Cerrar ficha" onClick={() => dialog.current?.close()}><Icon name="close" /></button></div>
@@ -363,18 +362,77 @@ export function CustomerDialog({ customer, companyId, account, onClose, readOnly
       {account === "5616726" && <CustomerFinances key={customer.internal_id} companyId={companyId} customerId={customer.internal_id} internalOnly={internalOnly} driverStop={driverStop} />}
     </div>
     {!readOnly && <CustomerEvaDetails companyId={companyId} customerId={customer.internal_id} />}
+    <CustomerComments key={customer.internal_id} companyId={companyId} customerId={customer.internal_id}
+      original={comments} readOnly={readOnly} />
     {account === "5616726" && showHistory && <CustomerDocumentHistory companyId={companyId} customerId={customer.internal_id} internalOnly={internalOnly} />}
-    {account === "5616726" && !readOnly && <>
-      <CustomerCommercialToday key={customer.internal_id} companyId={companyId} customerId={customer.internal_id} />
-      <CustomerProductSales companyId={companyId} customerId={customer.internal_id} mobileCards={internalOnly} />
-    </>}
+    {account === "5616726" && !readOnly && <details onToggle={(event) => setShowCommercialActivity(event.currentTarget.open)}>
+      <summary>{t("Actividad comercial", "Commercial activity")}</summary>
+      {showCommercialActivity && <>
+        <CustomerCommercialToday key={customer.internal_id} companyId={companyId} customerId={customer.internal_id} />
+        <CustomerProductSales companyId={companyId} customerId={customer.internal_id} mobileCards={internalOnly} />
+      </>}
+    </details>}
     <dl className={styles.details}>{info.filter(({ value }) => typeof value !== "string" || (value !== "—" && value.trim())).map((field) => { const { label, icon, value } = field; return <div key={label} className={"wide" in field ? styles.fullWidth : undefined}>
       <dt>{icon ? <Icon name={icon} /> : <Phone size={16} aria-hidden="true" />}{label}</dt><dd>{value}</dd>
     </div>; })}</dl>
-    {comments !== "—" && comments.trim() && <section className={styles.notes}>
-      <h3><Icon name="message" />Comentarios</h3><p>{comments}</p>
-    </section>}
   </dialog>;
+}
+
+function CustomerComments({ companyId, customerId, original, readOnly }: {
+  companyId: string; customerId: string; original: string; readOnly: boolean;
+}) {
+  const t = usePortalText();
+  const [entries, setEntries] = useState<{ id: string; body: string; origin: string; created_at: string }[]>();
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const request = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void supabase!.rpc("eva_customer_comment_history", { c: companyId, k: customerId })
+      .abortSignal(controller.signal).then(({ data, error }) => {
+        if (controller.signal.aborted) return;
+        if (error) setError(true);
+        else setEntries(data ?? []);
+      });
+    return () => controller.abort();
+  }, [companyId, customerId, revision]);
+
+  async function append(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft.trim() || saving) return;
+    setSaving(true);
+    setError(false);
+    request.current ??= crypto.randomUUID();
+    try {
+      const result = await supabase!.rpc("eva_append_customer_comment", {
+        c: companyId, k: customerId, comment: draft, request_id: request.current,
+      });
+      if (result.error) { setError(true); return; }
+      setDraft("");
+      request.current = undefined;
+      setRevision((count) => count + 1);
+    } catch { setError(true); }
+    finally { setSaving(false); }
+  }
+
+  return <section className={styles.notes}>
+    <h3><Icon name="message" />{t("Comentarios del cliente", "Customer comments")}</h3>
+    {original !== "—" && original.trim() && <><small>NetSuite</small><p style={{ whiteSpace: "pre-wrap" }}>{original}</p></>}
+    {entries?.map((entry) => <article key={entry.id}>
+      <small>{entry.origin === "workbook" ? t("Importación", "Import") : "EVA"} · {new Date(entry.created_at).toLocaleDateString(t("es-US","en-US"))}</small>
+      <p style={{ whiteSpace: "pre-wrap" }}>{entry.body}</p>
+    </article>)}
+    {!readOnly && <form onSubmit={(event) => void append(event)}>
+      <label>{t("Añadir instrucción operativa visible para el equipo asignado", "Add an operational instruction visible to the assigned team")}
+        <textarea value={draft} onChange={(event) => { request.current = undefined; setDraft(event.target.value); }} disabled={saving} maxLength={8000} rows={2}/>
+      </label>
+      <button type="submit" disabled={saving || !draft.trim()}>{t("Agregar comentario", "Add comment")}</button>
+    </form>}
+    {error && <p role="alert">{t("No se pudo completar la consulta o el guardado de comentarios.", "Could not load or save comments.")}</p>}
+  </section>;
 }
 
 function CustomerDocumentHistory({ companyId, customerId, internalOnly }: { companyId: string; customerId: string; internalOnly: boolean }) {

@@ -371,7 +371,10 @@ type StopCard = {
   business_hours: string | null; delivery_hours: string | null; account_balance: number | null; overdue_balance?: number | null; account_balance_at: string | null;
   seller: string | null; seller_phone: string | null; seller_alternate_phone: string | null;
   route_net: number | null;
-  documents: { number: string; type: string; date: string | null; original: number | null; available: number | null; status: string | null }[];
+  territory?: string | null; location?: string | null; customer_comment?: string | null;
+  notes?: { id: string; body: string; origin: string; created_at: string }[];
+  financial?: { kind: "invoices" | "credits"; documents: { id?: string; number: string; cents: number; memo?: string }[] }[];
+  documents: { number: string; type: string; date: string | null; original: number | null; available: number | null; status: string | null; memo?: string | null }[];
 };
 
 function DriverStopCard({ companyId, day, stop, defaultNANP, onClose }: {
@@ -398,29 +401,64 @@ function DriverStopCard({ companyId, day, stop, defaultNANP, onClose }: {
           <h3>{t("Términos de pago","Payment terms")}</h3>
           {cod ? <span className="eva-tone eva-status-tag" data-tone="success">{t("Cobrar al momento de la entrega","Collect on delivery")}</span>
             : <p>{card.terms || t("Sin registrar","Not recorded")}</p>}
+        </section>
+        <section className={routeStyles.stopFinances} aria-label={t("Resumen financiero", "Financial summary")}>
+          <div data-card-tone="balance">
+            <small>{t("Balance general", "Account balance")}</small><strong>{value(card.account_balance)}</strong>
+            {card.overdue_balance != null && card.overdue_balance !== card.account_balance &&
+              <small>{t("Vencido", "Overdue")} · {value(card.overdue_balance)}</small>}
+          </div>
+          {(["invoices", "credits"] as const).map((kind) => {
+            const snapshot = card.financial?.find((entry) => entry.kind === kind);
+            const docs = snapshot?.documents ?? [];
+            const label = kind === "invoices" ? t("Facturas abiertas", "Open invoices") : t("Créditos disponibles", "Available credits");
+            const total = snapshot ? value(Math.abs(docs.reduce((sum, document) => sum + document.cents, 0)) / 100) : "—";
+            return <details key={kind} data-card-tone={kind === "invoices" ? "invoice" : "credit"}>
+              <summary><span>{label}{snapshot && ` · ${docs.length}`}</span><strong>{total}</strong></summary>
+              {docs.length ? <ul className={routeStyles.documentList}>{docs.map((document) => <li key={document.id || document.number}>
+                <strong>{document.number} · {value(Math.abs(document.cents) / 100)}</strong>
+                {document.memo && <small className={routeStyles.stopMemo}>{t("Memo del documento", "Document memo")} · {document.memo}</small>}
+              </li>)}</ul> : <small>{snapshot ? t("Sin documentos abiertos.", "No open documents.") : t("Sin cobertura confirmada.", "Coverage unavailable.")}</small>}
+            </details>;
+          })}
+        </section>
+        <section data-card-tone="discount"><h3>{t("Descuento autorizado","Authorized discount")}</h3>
+          <strong>{card.discount == null ? t("Sin registrar", "Not set") : `${card.discount} %`}</strong></section>
+        {(card.customer_comment || Boolean(card.notes?.length)) && <section data-card-tone="instructions">
+          <h3>{t("Comentarios e instrucciones", "Comments and instructions")}</h3>
+          {card.customer_comment && <><small>NetSuite</small><p className={routeStyles.stopMemo}>{card.customer_comment}</p></>}
+          {card.notes?.map((note) => <div key={note.id}><small>{note.origin === "workbook" ? t("Importación", "Import") : "EVA"} ·
+            {" "}{new Date(note.created_at).toLocaleDateString(t("es-US","en-US"))}</small><p className={routeStyles.stopMemo}>{note.body}</p></div>)}
+        </section>}
+        <section>
+          <h3>{t("Documentos de esta entrega","Delivery documents")}</h3>
+          {card.documents?.length ? <ul className={routeStyles.documentList}>{card.documents.map((item,index) => {
+            const credit = item.type === "CREDIT";
+            const remaining = credit ? t("Crédito disponible", "Available credit") : t("Saldo pendiente", "Remaining balance");
+            return <li key={index} data-card-tone={credit ? "credit" : "invoice"}>
+              <strong><Icon name="invoice" /> {item.number} · {credit ? t("Crédito","Credit") : t("Factura","Invoice")}</strong>
+              <small>{[item.date,item.status].filter(Boolean).join(" · ")}</small>
+              <span>{item.original != null && item.available != null && item.original !== item.available
+                ? <>{t("Original","Original")} {value(item.original)} · {remaining} {value(item.available)}</>
+                : <>{item.available != null ? remaining : t("Importe original","Original amount")} {value(item.available ?? item.original)}</>}</span>
+              {item.memo && <small className={routeStyles.stopMemo}>{t("Memo del documento","Document memo")} · {item.memo}</small>}
+            </li>;
+          })}</ul> : <p>{t("Sin documentos verificados.","No verified documents.")}</p>}
+          <p><strong>{t("Importe neto de la hoja","Net route-sheet amount")} · {value(card.route_net)}</strong></p>
+        </section>
+        <details><summary>{t("Dirección y datos de la tienda", "Address and store details")}</summary>
           <dl className="eva-document-fields">
             <div><dt>{t("Dirección","Address")}</dt><dd>{card.address || "—"}
               {card.address && <a className={routeStyles.call} href={navigationUrl(card.address)} target="_blank" rel="noreferrer">
                 <Icon name="mapPin" /> {t("Navegar","Navigate")}</a>}</dd></div>
             <div><dt>{t("Teléfono de la tienda","Store phone")}</dt><dd>{storePhone ? <a className={routeStyles.call} href={"tel:"+storePhone}>
               <Icon name="phone" /> {card.phone}</a> : "—"}</dd></div>
-            <div data-card-tone="discount"><dt>{t("Descuento autorizado","Authorized discount")}</dt><dd>{card.discount == null ? "—" : card.discount+" %"}</dd></div>
-            <div data-card-tone="hours"><dt>{t("Horario de atención","Business hours")}</dt><dd>{card.business_hours || "—"}</dd></div>
-            <div data-card-tone="hours"><dt>{t("Horario de entrega","Delivery hours")}</dt><dd>{card.delivery_hours || "—"}</dd></div>
-            <div data-card-tone="balance"><dt>{t("Saldo total de la cuenta","Total account balance")}</dt><dd>{value(card.account_balance)}
-              {card.account_balance_at && <small> · {new Date(card.account_balance_at).toLocaleDateString(t("es-US","en-US"),{timeZone:"America/New_York"})}</small>}</dd></div>
-            <div data-card-tone="overdue"><dt>{t("Saldo vencido de la cuenta", "Overdue account balance")}</dt><dd>{value(card.overdue_balance ?? null)}</dd></div>
+            <div><dt>{t("Horario de atención","Business hours")}</dt><dd>{card.business_hours || "—"}</dd></div>
+            <div><dt>{t("Horario de entrega","Delivery hours")}</dt><dd>{card.delivery_hours || "—"}</dd></div>
+            <div><dt>{t("Territorio","Territory")}</dt><dd>{card.territory || "—"}</dd></div>
+            <div><dt>{t("Locación","Location")}</dt><dd>{card.location || "—"}</dd></div>
           </dl>
-        </section>
-        <section>
-          <h3>{t("Documentos de esta entrega","Delivery documents")}</h3>
-          {card.documents?.length ? <ul className={routeStyles.documentList}>{card.documents.map((item,index)=><li key={index} data-card-tone={item.type === "CREDIT" ? "credit" : "invoice"}>
-            <strong><Icon name="invoice" /> {item.number} · {item.type==="CREDIT"?t("Crédito","Credit"):t("Factura","Invoice")}</strong>
-            <small>{[item.date,item.status].filter(Boolean).join(" · ")}</small>
-            <span>{t("Original","Original")} {value(item.original)} · {t("Saldo disponible","Available balance")} {value(item.available)}</span>
-          </li>)}</ul> : <p>{t("Sin documentos verificados.","No verified documents.")}</p>}
-          <p><strong>{t("Importe neto de la hoja","Net route-sheet amount")} · {value(card.route_net)}</strong></p>
-        </section>
+        </details>
         <section data-card-tone="seller">
           <h3>{t("Vendedor asignado","Assigned sales rep")}</h3>
           <p>{card.seller || "—"}</p>

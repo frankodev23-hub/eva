@@ -10,7 +10,7 @@ import styles from "./customer-catalog.module.css";
 export type DriverFinanceStop = { day: string; sheet: string; row: string };
 
 type Kind = "invoices" | "credits" | "unappliedPayments";
-type Document = { number: string; cents: number; id?: string };
+type Document = { number: string; cents: number; id?: string; memo?: string };
 type Snapshot = { kind: Kind; documents: Document[]; queried_at: string };
 const baseKinds: Kind[] = ["invoices", "credits"];
 
@@ -57,8 +57,7 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
     ]).then(([access, result, reconciliation]) => {
       if (!current) return;
       if (access.error || result.error) {
-        const failure = access.error ?? result.error;
-        setErrors({ general: `Supabase · ${failure?.code || "sin código"} · ${failure?.message}` });
+        setErrors({ general: "financial_unavailable" });
       }
       setAuthorized(access.data === true);
       if (!reconciliation.error) setReconciliation(reconciliation.data);
@@ -89,7 +88,8 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
   </div>;
   if (authorized === false && !errors.general) return <small>{t("Saldos fuera de tu asignación.", "Balances outside your assignment.")}</small>;
   return <div className={compact ? styles.compactFinances : styles.finances} aria-busy={authorized === undefined}>
-    <div className={styles.balance}><Icon name="wallet" /><div>{t("Balance general", "Net balance")}
+    <div className={styles.balance}><Icon name="wallet" /><div>{reconciliation?.official == null && hasBalance
+      ? t("Saldo calculado", "Calculated balance") : t("Balance general", "Account balance")}
       <strong>{pending ? dots : balance}</strong></div></div>
     {kinds.map((kind) => {
       const snapshot = cached.find((row) => row.kind === kind);
@@ -97,24 +97,23 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
       const total = docs.reduce((sum, document) => sum + document.cents, 0);
       return <section className={kind === "credits" ? styles.creditCard : styles.invoiceCard} key={kind}>
         <span><Icon name={kind === "credits" ? "wallet" : "invoice"} /> {labels[kind]}{snapshot && ` · ${docs.length}`}</span>
-        <strong>{pending ? dots : snapshot ? money.format(total / 100) : "—"}</strong>
-        {docs.length > 0 && <ul>{docs.map((document) => <li className={styles.documentRow} key={document.number}>
+        <strong>{pending ? dots : snapshot ? money.format((kind === "credits" ? Math.abs(total) : total) / 100) : "—"}</strong>
+        {docs.length > 0 && <details><summary>{t("Ver documentos", "View documents")}</summary><ul>{docs.map((document) => <li className={styles.documentRow} key={document.id || document.number}>
           {internalOnly ? <span>{document.number}</span> : <a href={transactionLink(document.number, document.id)} target="_blank" rel="noreferrer">{document.number}</a>}
-          {!compact && <span>{money.format(document.cents / 100)}</span>}
-        </li>)}</ul>}
+          {!compact && <span>{money.format((kind === "credits" ? Math.abs(document.cents) : document.cents) / 100)}</span>}
+          {document.memo && <small>{t("Memo", "Memo")} · {document.memo}</small>}
+        </li>)}</ul></details>}
         {errors[kind] && <small role="alert">{errors[kind]}</small>}
       </section>;
     })}
     {reconciliation?.difference != null && <small> {t("Diferencia provisional", "Provisional difference")}: {money.format(reconciliation.difference)} · {t("Calculado", "Calculated")}: {money.format(reconciliation.calculated)}</small>}
     <div className={styles.financeTools}>
-      {errors.general && <div className="row"><small role="alert">{errors.general}</small>
+      {errors.general && <div className="row"><small role="alert">{errors.general === "financial_unavailable"
+        ? t("No se pudieron consultar los saldos de este cliente.", "Could not load this customer’s balances.") : errors.general}</small>
         <button type="button" className="secondary" onClick={() => setRevision((value) => value + 1)}>
           <Icon name="refresh" /> Reintentar
         </button></div>}
       {!cached.length && authorized && !errors.general && <small>{t("Sin consulta guardada.", "No saved report.")}</small>}
-      {!compact && cached.map((snapshot) => <small key={snapshot.kind}>{labels[snapshot.kind]} · <time dateTime={snapshot.queried_at}>
-        {new Date(snapshot.queried_at).toLocaleString("es-US", { timeZone: "America/New_York" })}
-      </time></small>)}
     </div>
   </div>;
 }
