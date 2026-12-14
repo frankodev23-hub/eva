@@ -440,6 +440,63 @@ test("logistics keeps legacy references, validates linkage and scopes route deta
     await run(`update eva_sync.customer_balances set payload=payload||'{"overdue_balance":"90.00"}' where company_id=$1`,[company]);
     await actor(employee);
     assert.equal((await value("select eva_driver_stop_card($1,$2,'ready','stop')",[company,today])).overdue_balance,90);
+
+    await db.exec(`
+      create function private.can_read_customer(uuid,text,text) returns boolean language sql stable as $$
+        select private.is_location_admin($1)
+      $$;
+      create function private.customer_quick_financial_access(uuid,text) returns boolean language sql stable as $$
+        select private.is_location_admin($1)
+      $$;
+      create function public.load_customer_financial_summary_legacy_20261208(uuid,text)
+        returns table(kind text,documents jsonb,queried_at timestamptz) language sql as $$select null::text,null::jsonb,null::timestamptz where false$$;
+      create function public.load_driver_stop_finances(uuid,text,date,text,text)
+        returns table(kind text,documents jsonb,queried_at timestamptz) language sql as $$select null::text,null::jsonb,null::timestamptz where false$$;
+      create function eva_sync.filter_document_array(uuid,text,jsonb) returns jsonb language sql as $$select $3$$;
+      alter table customers add unique(company_id,internal_id);
+      alter table customer_eva_details add unique(company_id,customer_id);
+      alter table eva_sync.invoices add column updated_at timestamptz default now();
+      alter table eva_sync.credit_memos add column updated_at timestamptz default now();
+      alter table eva_sync.customers add column internal_id text generated always as (payload->>'internal_id') stored;
+    `);
+    await db.exec(await sql("supabase/migrations/20261215160000_eva_customer_operating_notes.sql"));
+    await db.exec(await sql("diagnostics/eva-customer-operating-notes-verify.sql"));
+    await actor(admin);
+    const importNote = "select private.eva_import_customer_note($1,'30','Fixture Shop',2,'Store instruction',$2,$3)";
+    const workbookBatch = "a".repeat(64);
+    await run(`update public.customers set fields=fields||'{"Company Name":"Fixture Shop","Comments":"Original note"}' where company_id=$1 and internal_id='30'`,[company]);
+    await run(`update eva_sync.customers set payload=payload||'{"company_name":"Fixture Shop"}' where company_id=$1`,[company]);
+    assert.equal(await value(importNote,[company,4,workbookBatch]),"review_discount");
+    assert.equal(await value(importNote,[company,2.25,workbookBatch]),"note");
+    assert.equal(await value(importNote,[company,2.25,workbookBatch]),"already_processed");
+    assert.equal(await value("select count(*) from public.eva_customer_comment_history($1,'30')",[company]),1);
+    assert.equal(await value("select fields->>'Comments' from public.customers where company_id=$1 and internal_id='30'",[company]),"Original note");
+    await run(`update eva_sync.invoices set payload=payload||'{"currency":"USD","memo":"Document memo"}' where company_id=$1`,[company]);
+    await run(`update eva_sync.credit_memos set payload=payload||'{"currency":"USD","customer_id":"30"}' where company_id=$1`,[company]);
+    await run(`insert into eva_sync.invoices(company_id,internal_id,payload) values($1,'31','{"customer_id":"30","currency":"USD","document_number":"INV31","amount_remaining":"10.00"}')`,[company]);
+    await actor(employee);
+    const finalCard=await value("select eva_driver_stop_card($1,$2,'ready','stop')",[company,today]);
+    assert.equal(finalCard.account_balance,375.5);
+    assert.equal(finalCard.customer_comment,"Original note");
+    assert.equal(finalCard.notes[0].body,"Store instruction");
+    assert.equal(finalCard.documents.find(doc=>doc.number==="INV10").memo,"Document memo");
+    assert.ok(finalCard.financial.find(row=>row.kind==="invoices").documents.some(doc=>doc.number==="INV31"));
+    await actor(other);
+    assert.equal(await value("select eva_driver_stop_card($1,$2,'ready','stop')",[company,today]),null);
+    assert.equal(await value("select count(*) from public.eva_customer_comment_history($1,'30')",[company]),0);
+    await assert.rejects(run("select public.eva_append_customer_comment($1,'30','Denied',$2)",[company,uuid(97)]),/insufficient_privilege/);
+    await actor(admin);
+    const appendNote = "select public.eva_append_customer_comment($1,'30','Follow-up instruction',$2)";
+    assert.equal(await value(appendNote,[company,uuid(98)]),uuid(98));
+    assert.equal(await value(appendNote,[company,uuid(98)]),uuid(98));
+    assert.equal(await value("select count(*) from public.eva_customer_comment_history($1,'30')",[company]),2);
+    const revertImport = (await sql("diagnostics/eva-customer-workbook-rollback.sql"))
+      .replace(/^\\set.*\r?\n/,"").replace(":'workbook_batch'", `'${workbookBatch}'`);
+    await db.exec(revertImport);
+    assert.equal(await value("select count(*) from public.eva_customer_comment_history($1,'30')",[company]),1);
+    assert.equal(await value("select discount_percent::double precision from customer_eva_details where company_id=$1 and customer_id='30'",[company]),2.25);
+    await db.exec(await sql("diagnostics/eva-customer-operating-notes-rollback.sql"));
+    await actor(employee);
     await db.exec(await sql("diagnostics/eva-admin-sync-diagnostics-rollback.sql"));
     assert.equal((await value("select eva_driver_stop_card($1,$2,'ready','stop')",[company,today])).overdue_balance,undefined);
     await db.exec(cardRollback);
