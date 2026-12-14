@@ -20,14 +20,16 @@ test("logistics keeps legacy references, validates linkage and scopes route deta
       create table auth.users(id uuid,raw_user_meta_data jsonb);
       create table company_roles(company_id uuid,id uuid,name text);
       create table company_members(company_id uuid,user_id uuid,role_id uuid,additional_role_ids uuid[] default '{}',
-        active boolean default true,locations text[],access_level text,email text,primary key(company_id,user_id));
+        active boolean default true,locations text[],access_level text,email text,customer_location text,
+        additional_locations text[] default '{}',primary key(company_id,user_id));
       create table company_invitations(company_id uuid,driver_label text,email text,expires_at timestamptz);
       create table route_catalog(company_id uuid,kind text,label text,territory text);
       create table driver_route_assignments(company_id uuid,user_id uuid,route_label text,primary key(company_id,user_id),unique(company_id,route_label));
       create table private.eva_route_dispatch(company_id uuid,day date,sheet_id text,driver_id uuid,primary key(company_id,day,sheet_id));
       create table private.eva_route_activity(id bigint generated always as identity,company_id uuid,day date,sheet_id text,row_key text,
         actor_id uuid,driver_id uuid,kind text,details jsonb,recorded_at timestamptz default now());
-      create table billing_route_folders(id uuid primary key,company_id uuid,route_date date,name text,sheets jsonb);
+      create table billing_route_folders(id uuid primary key,company_id uuid,route_date date,name text,sheets jsonb,updated_at timestamptz default now());
+      grant select,insert,update,delete on driver_route_assignments to authenticated;
       create table driver_delivery_results(company_id uuid,delivery_day date,sheet_id text,row_key text,invoice text,customer text,
         outcome text,payment text,amount numeric,notes text,receipt_name text,receipt_type text,receipt bytea,driver_id uuid,updated_at timestamptz default now());
       create table customers(company_id uuid,internal_id text,location_key text,fields jsonb);
@@ -44,12 +46,19 @@ test("logistics keeps legacy references, validates linkage and scopes route deta
       create function private.role_assignment(text) returns text language sql immutable as $$select lower($1)$$;
       create function private.eva_employee_permissions(c uuid,u uuid)
         returns table(access_level text,locations text[],billing boolean) language sql stable as $$
-        select m.access_level,m.locations,false from public.company_members m where (m.company_id,m.user_id)=(c,u) and m.active
+        select m.access_level,m.locations||array_remove(array_prepend(private.location_key(m.customer_location),m.additional_locations),null),false
+        from public.company_members m where (m.company_id,m.user_id)=(c,u) and m.active
       $$;
       create function private.company_access(c uuid) returns text language sql stable as
         $$select access_level from private.eva_employee_permissions(c,auth.uid())$$;
       create function private.is_location_admin(c uuid) returns boolean language sql stable as
         $$select private.company_access(c) in ('owner','admin')$$;
+      create function private.lock_company_management(c uuid) returns void language plpgsql as
+        $$begin if not private.is_location_admin(c) then raise insufficient_privilege; end if; end$$;
+      create function private.resolve_customer_location(uuid,text,text) returns text language sql as $$select $2$$;
+      create function public.update_employee_with_locations(uuid,uuid,uuid,text,text,boolean,text[],uuid[],text[])
+        returns void language sql as $$update public.company_members set role_id=$3,active=$6,customer_location=null,
+        additional_role_ids=$8,additional_locations=$9 where (company_id,user_id)=($1,$2)$$;
       create function private.driver_sheet_matches(uuid,text,text) returns boolean language sql stable as $$select $2=$3$$;
       create function private.eva_claim_event(uuid,uuid,jsonb) returns integer language sql as $$select null::integer$$;
       create function private.eva_finish_event(uuid,uuid,integer) returns integer language sql as $$select $3$$;
@@ -115,5 +124,49 @@ test("logistics keeps legacy references, validates linkage and scopes route deta
     await assert.rejects(run(save,[company,null,"vehicle","Van","South",true,null,null,null]),{code:"42501"});
     await assert.rejects(db.exec(rollback),/Hay datos logísticos nuevos/);
     await db.exec("rollback");
+
+    const linkMigration = await sql("supabase/migrations/20261214230000_eva_driver_account_links.sql");
+    const linkVerify = (await sql("diagnostics/eva-driver-account-links-verify.sql")).replace(/^\\set.*\r?\n/,"");
+    const linkRollback = (await sql("diagnostics/eva-driver-account-links-rollback.sql")).replace(/^\\set.*\r?\n/,"");
+    await db.exec(linkMigration);
+    await db.exec(linkVerify);
+    await db.exec(linkRollback);
+    await db.exec(linkMigration);
+    await actor(admin);
+    const edit = "select eva_save_logistics_resource_edit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)";
+    const team = "select eva_update_employee_logistics($1,$2,$3,$4,null,true,'{}',$5,'{}',$6,$7)";
+    await run("update company_members set locations='{}' where user_id=$1",[employee]);
+    let directory = await value("select eva_driver_link_directory($1)",[company]);
+    assert.deepEqual(directory.accounts.find(({id}) => id===employee).locations,[]);
+    await assert.rejects(run(edit,[company,driverId,"driver","Nombre nuevo","North",true,null,null,employee,false]),/necesita la locación/);
+    await run(edit,[company,driverId,"driver","Nombre nuevo","North",true,null,null,null,false]);
+    await run(team,[company,employee,uuid(11),"North",[uuid(10)],driverId,false]);
+    directory = await value("select eva_driver_link_directory($1)",[company]);
+    assert.equal(directory.accounts.find(({id}) => id===employee).resource,driverId);
+    await assert.rejects(run(edit,[company,independent,"driver","Sin cuenta","North",true,null,null,employee,false]),/Confirma la reasignación/);
+    const today = await value("select ((now() at time zone 'America/New_York')::date)::text");
+    await run("insert into billing_route_folders values($1,$2,$3,'Current',$4)",[uuid(22),company,today,JSON.stringify([sheet])]);
+    await run("select eva_dispatch_assign($1,$2,'sheet',$3,$4)",[company,today,employee,uuid(23)]);
+    const matches = "select private.eva_driver_route_matches($1,$2,'sheet',$3,'Nombre legado',$4)";
+    assert.equal(await value(matches,[company,today,"Nombre legado",employee]),true);
+    await run(edit,[company,independent,"driver","Sin cuenta","North",true,null,null,employee,true]);
+    assert.equal(await value(matches,[company,today,"Sin cuenta",employee]),false);
+    assert.equal(await value(matches,[company,day,"Sin cuenta",employee]),true);
+    await assert.rejects(db.exec(linkRollback),/republica las rutas/);
+    await db.exec("rollback");
+    await assert.rejects(run(team,[company,employee,uuid(11),"North",[uuid(10)],driverId,false]),/Confirma la reasignación/);
+    await run(team,[company,employee,uuid(11),"North",[uuid(10)],driverId,true]);
+    assert.equal(await value(matches,[company,today,"Nombre legado",employee]),true);
+    const unlocated = await value(edit,[company,null,"vehicle","Van libre",null,true,"FREE-1",null,null,false]);
+    assert.ok(unlocated);
+    await assert.rejects(run(edit,[company,null,"vehicle","Van libre",null,true,null,null,null,false]),/Ya existe/);
+    await actor(dispatcher);
+    assert.equal(await value("select eva_driver_link_directory($1)",[company]),null);
+    assert.equal(await value("select count(*)::int from eva_logistics_picker($1) where label='Van libre'",[company]),1);
+    await assert.rejects(run("select eva_dispatch_set_unlocated_vehicle($1,$2,'sheet','Van libre')",[company,today]),{code:"42501"});
+    await actor(admin);
+    await run("select eva_dispatch_set_unlocated_vehicle($1,$2,'sheet','Van libre')",[company,today]);
+    assert.equal((await value("select eva_dispatch_candidates($1,$2)",[company,today])).routes[0].vehicle,"Van libre");
+    await db.exec(linkVerify);
   } finally { await db.close(); }
 });

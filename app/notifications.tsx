@@ -1,6 +1,7 @@
 "use client";
 
 import { usePortalText } from "./account-menu";
+import { InternalTab } from "./internal-tab";
 import { Icon } from "./eva-icon";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -143,8 +144,8 @@ export function Notifications({ company }: { company: string }) {
       <span className="notification-count">{pending.length}{pending.length === 100 ? "+" : ""} {t("pendientes", "pending")}</span>
     </div>
     <div className="eva-button-group" role="group" aria-label={t("Estado de la tarea", "Task status")}>
-      <button type="button" className="secondary" aria-pressed={!completed} onClick={() => setCompleted(false)}>{t("Pendientes", "Pending")}</button>
-      <button type="button" className="secondary" aria-pressed={completed} onClick={() => setCompleted(true)}>{t("Completadas", "Completed")}</button>
+      <InternalTab active={!completed} onClick={() => setCompleted(false)}>{t("Pendientes", "Pending")}</InternalTab>
+      <InternalTab active={completed} onClick={() => setCompleted(true)}>{t("Completadas", "Completed")}</InternalTab>
     </div>
     {error && <p className="eva-feedback" role="alert">{error}</p>}
     <div className={selected ? "eva-workbench-pair eva-workbench-directory" : undefined}>

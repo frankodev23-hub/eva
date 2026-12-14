@@ -8,6 +8,8 @@ import { CustomerDialog, customerName, type Customer } from "./customer-catalog"
 import type { DriverFinanceStop } from "./customer-finances";
 import { Icon } from "./eva-icon";
 import { WorkbenchChart } from "./workbench-chart";
+import { useRouteCatalog } from "./route-catalog";
+import { InternalTab } from "./internal-tab";
 import routeStyles from "./driver-route.module.css";
 import styles from "./sales-visit-board.module.css";
 
@@ -312,7 +314,7 @@ function DriverEventEditor({ companyId, day, stop, onClose, onSave }: {
 }
 
 type DispatchData = {
-  routes: { id: string; label: string | null; driver_id: string | null; stops: number;
+  routes: { id: string; label: string | null; driver_id: string | null; vehicle?: string | null; stops: number;
     recorded: number; delivered: number; partial: number; failed: number }[];
   drivers: { user_id: string; label: string }[];
 };
@@ -327,6 +329,9 @@ export function DispatchRoutes({ companyId, selectedDay, onAssigned }: {
   const [status, setStatus] = useState("");
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
+  const t = usePortalText();
+  const { entries } = useRouteCatalog(companyId);
+  const unlocatedVehicles = entries.filter(({kind, territory}) => kind === "vehicle" && !territory?.trim());
   useEffect(() => {
     const controller = new AbortController();
     void supabase!.rpc("eva_dispatch_candidates", { c: companyId, d: day })
@@ -337,15 +342,21 @@ export function DispatchRoutes({ companyId, selectedDay, onAssigned }: {
   }, [companyId, day, revision]);
   async function assign(event: FormEvent<HTMLFormElement>, sheet: string) {
     event.preventDefault();
-    const driver = new FormData(event.currentTarget).get("driver");
-    if (!driver || busy) return;
+    const fields = new FormData(event.currentTarget);
+    const updatingVehicle = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("name") === "saveVehicle";
+    const driver = fields.get("driver");
+    const vehicle = fields.get("vehicle");
+    if (busy || (updatingVehicle ? !vehicle : !driver)) return;
     setBusy(true);
     setStatus("");
     setFailure("");
     try {
-      const { error } = await submitEvent(supabase!, "eva_dispatch_assign", { c: companyId, d: day, s: sheet, driver });
+      const { error } = updatingVehicle
+        ? await supabase!.rpc("eva_dispatch_set_unlocated_vehicle", { c: companyId, d: day, s: sheet, vehicle })
+        : await submitEvent(supabase!, "eva_dispatch_assign", { c: companyId, d: day, s: sheet, driver });
       if (error) throw new Error(error.message);
       setStatus("AsignaciÃ³n registrada.");
+      if (updatingVehicle) setStatus(t("Vehículo guardado.", "Vehicle saved."));
       setRevision((value) => value + 1);
       onAssigned?.();
     } catch (error) {
@@ -365,7 +376,7 @@ export function DispatchRoutes({ companyId, selectedDay, onAssigned }: {
     {!current ? <p role="status">Cargando rutasâ€¦</p> : current.error ? <p role="alert">{current.error}</p> :
       !current.data ? <p role="status">Sin permiso para publicar rutas.</p> :
         !current.data.routes.length && <p role="status">No hay hojas de ruta autorizadas para esta fecha.</p>}
-    {current?.data?.routes.map((route) => <form key={`${day}:${route.id}:${route.driver_id}`}
+    {current?.data?.routes.map((route) => <form key={`${day}:${route.id}:${route.driver_id}:${route.vehicle}`}
       className={routeStyles.dispatchRow} onSubmit={(event) => void assign(event, route.id)}>
       <strong>{route.label || route.id} Â· {route.stops} documentos</strong>
       <span>{route.recorded}/{route.stops} registradas Â· {route.delivered} entregadas Â· {route.partial} parciales Â· {route.failed} no entregadas</span>
@@ -376,6 +387,16 @@ export function DispatchRoutes({ companyId, selectedDay, onAssigned }: {
       <button type="submit" disabled={busy || !route.stops || !current.data?.drivers.length}>
         {route.driver_id ? "Reasignar ruta" : "Publicar ruta"}
       </button>
+      {unlocatedVehicles.length > 0 && <>
+        <select name="vehicle" aria-label={t("Vehículo sin locación", "Vehicle without location")}
+          defaultValue={unlocatedVehicles.some(({label}) => label === route.vehicle) ? route.vehicle ?? "" : ""} disabled={busy}>
+          <option value="">{route.vehicle || t("Seleccionar vehículo", "Select vehicle")}</option>
+          {unlocatedVehicles.map(({label, display_name}) => <option key={label} value={label}>{display_name}</option>)}
+        </select>
+        <button type="submit" name="saveVehicle" formNoValidate className="secondary" disabled={busy}>
+          {t("Guardar vehículo", "Save vehicle")}
+        </button>
+      </>}
     </form>)}
     {status && <p role="status">{status}</p>}
     {failure && <p role="alert">{failure}</p>}
@@ -505,8 +526,8 @@ export function SellerDeliveries({ companyId }: { companyId: string }) {
   return <section className="card">
     <div className={styles.toolbar}>
       <h2><Icon name="truck" /> Entregas de mis clientes</h2>
-      <button type="button" className="secondary" aria-pressed={!yesterday} onClick={() => setYesterday(false)}>Hoy</button>
-      <button type="button" className="secondary" aria-pressed={yesterday} onClick={() => setYesterday(true)}>Ayer</button>
+      <InternalTab active={!yesterday} onClick={() => setYesterday(false)}>Hoy</InternalTab>
+      <InternalTab active={yesterday} onClick={() => setYesterday(true)}>Ayer</InternalTab>
     </div>
     <DeliveryTable companyId={companyId} day={shiftDay(today(),yesterday ? -1 : 0)} />
   </section>;

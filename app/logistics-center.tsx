@@ -5,6 +5,8 @@ import { supabase } from "./client";
 import { DeliveryTable, DispatchRoutes, DriverRouteHistory } from "./driver-workspace";
 import { Icon } from "./eva-icon";
 import { confirmOperation, showOperationNotice } from "./operation-feedback";
+import { driverAccountIssue, useDriverLinkDirectory, type DriverAccount } from "./driver-account-links";
+import { InternalTab } from "./internal-tab";
 
 type Tab = "summary" | "routes" | "tracking" | "drivers" | "fleet" | "incidents";
 type Resource = {
@@ -25,8 +27,8 @@ const kinds: Record<string, string> = { assigned: "Asignación", en_route: "En c
 const dateInNY = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York", dateStyle: "short" }).format(new Date());
 const locationKey = (value: string) => value.trim().toLocaleLowerCase();
 
-export function LogisticsCenter({ companyId, employees, locations, management = true }: {
-  companyId: string; employees: { user_id: string; email: string; active: boolean; locations: string[] }[];
+export function LogisticsCenter({ companyId, locations, management = true, onManageEmployees }: {
+  companyId: string; onManageEmployees?: () => void;
   locations: string[]; management?: boolean;
 }) {
   const [tab, setTab] = useState<Tab>("summary");
@@ -42,6 +44,7 @@ export function LogisticsCenter({ companyId, employees, locations, management = 
   const [editor, setEditor] = useState<{ kind: Resource["kind"]; row?: Resource }>();
   const catalogTab = tab === "drivers" || tab === "fleet";
   const resourceType = tab === "drivers" ? "driver" : "vehicle";
+  const { directory, error: linkError } = useDriverLinkDirectory(companyId, management && tab === "drivers", revision);
 
   useEffect(() => {
     if (!catalogTab) return;
@@ -94,21 +97,21 @@ export function LogisticsCenter({ companyId, employees, locations, management = 
     <div className="eva-page-heading"><h1><Icon name="truck" /> Conductores</h1></div>
     <nav className="eva-button-group" aria-label="Operaciones logísticas">
       {tabs.filter(([value]) => management || (value !== "drivers" && value !== "fleet")).map(([value, title]) =>
-        <button key={value} type="button" className="secondary" aria-current={tab === value ? "page" : undefined}
-          onClick={() => setTab(value)}>{title}</button>)}
+        <InternalTab key={value} active={tab === value} onClick={() => setTab(value)}>{title}</InternalTab>)}
     </nav>
     {catalogTab ? <section className="card">
       <div className="eva-dashboard-heading"><h2>{resourceType === "driver" ? "Administración de conductores" : "Flota"}</h2>
         <button type="button" onClick={() => setEditor({ kind: resourceType })}><Icon name="plus" />{resourceType === "driver" ? "Nuevo conductor" : "Nuevo vehículo"}</button>
       </div>
       {catalogError && <p role="alert">{catalogError}</p>}
+      {tab === "drivers" && linkError && <p role="alert">{linkError}</p>}
       {!inventory && !catalogError && <p role="status">Consultando catálogo…</p>}
       <div className="table-scroll"><table><thead><tr>
         <th>Nombre o identificación</th><th>Locación</th><th>{resourceType === "driver" ? "Empleado vinculado" : "Placa / conductor habitual"}</th>
         <th>Estado</th><th>Acciones</th>
       </tr></thead><tbody>{inventory?.filter((row) => row.kind === resourceType).map((row) => <tr key={row.id}>
         <th scope="row">{row.name}</th><td>{row.location || "Sin locación"}</td>
-        <td>{resourceType === "driver" ? employees.find(({ user_id }) => user_id === row.employee)?.email ?? "Sin cuenta EVA"
+        <td>{resourceType === "driver" ? directory?.accounts.find(({ id }) => id === row.employee)?.email ?? (row.employee ? "Cuenta vinculada" : "Sin cuenta EVA")
           : [row.plate, inventory.find(({ id }) => id === row.usual_driver)?.name].filter(Boolean).join(" · ") || "—"}</td>
         <td>{row.ambiguous ? "Referencia histórica ambigua" : row.active ? "Activo" : "Inactivo"}</td>
         <td><button type="button" className="secondary" disabled={row.ambiguous}
@@ -148,17 +151,18 @@ export function LogisticsCenter({ companyId, employees, locations, management = 
     {tab === "routes" && <DispatchRoutes companyId={companyId} selectedDay={day} onAssigned={() => setRevision((value) => value + 1)} />}
     {tab === "tracking" && management && <DriverRouteHistory companyId={companyId} />}
     {selected && <RouteActivityDialog companyId={companyId} {...selected} onClose={() => setSelected(undefined)} />}
-    {editor && <ResourceEditor companyId={companyId} {...editor} locations={locations} employees={employees}
+    {editor && <ResourceEditor companyId={companyId} {...editor} locations={locations} accounts={directory?.accounts} linkError={linkError}
+      onManageEmployees={onManageEmployees}
       resources={inventory ?? []} onClose={() => setEditor(undefined)} onSaved={() => {
         setEditor(undefined); setRevision((value) => value + 1); showOperationNotice("Registro guardado.");
       }} />}
   </section>;
 }
 
-function ResourceEditor({ companyId, kind, row, locations, employees, resources, onClose, onSaved }: {
+function ResourceEditor({ companyId, kind, row, locations, accounts, linkError, resources, onClose, onSaved, onManageEmployees }: {
   companyId: string; kind: Resource["kind"]; row?: Resource; locations: string[];
-  employees: { user_id: string; email: string; active: boolean; locations: string[] }[];
-  resources: Resource[]; onClose: () => void; onSaved: () => void;
+  accounts?: DriverAccount[]; linkError: string;
+  resources: Resource[]; onClose: () => void; onSaved: () => void; onManageEmployees?: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [location, setLocation] = useState(row?.location ?? "");
@@ -166,21 +170,26 @@ function ResourceEditor({ companyId, kind, row, locations, employees, resources,
   const [usualDriver, setUsualDriver] = useState(row?.usual_driver ?? "");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const selectedAccount = accounts?.find((account) => account.id === employee);
+  const issue = kind === "driver" && employee && accounts ? driverAccountIssue(selectedAccount, location) : "";
+  const previousResource = selectedAccount?.resource && selectedAccount.resource !== row?.id
+    ? resources.find((resource) => resource.id === selectedAccount.resource)?.name ?? selectedAccount.link_label : "";
   const title = (row ? "Editar " : "Nuevo ") + (kind === "driver" ? "conductor" : "vehículo");
   useEffect(() => { dialog.current?.showModal(); }, []);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    if (row?.employee && row.employee !== employee && !await confirmOperation("Cambiar vínculo",
-      "El historial se conserva. La cuenta anterior dejará de recibir las rutas que dependan de este vínculo.")) return;
+    const reassign = Boolean(employee && (previousResource || (row?.employee && row.employee !== employee)));
+    if ((reassign || (row?.employee && !employee)) && !await confirmOperation("Cambiar vínculo",
+      "El historial se conserva. La cuenta anterior perderá acceso a las rutas afectadas. Despachos puede publicar nuevamente las rutas vigentes.")) return;
     setSaving(true);
     setError("");
     try {
-      const { error } = await supabase!.rpc("eva_save_logistics_resource", {
+      const { error } = await supabase!.rpc("eva_save_logistics_resource_edit", {
         c: companyId, resource: row?.id ?? null, resource_kind: kind, resource_name: fields.get("name"),
         location, enabled: fields.get("active") === "yes", vehicle_plate: fields.get("plate"),
-        customary_driver: usualDriver || null, linked_employee: employee || null,
+        customary_driver: usualDriver || null, linked_employee: employee || null, reassign,
       });
       if (error) setError(error.message);
       else onSaved();
@@ -192,22 +201,31 @@ function ResourceEditor({ companyId, kind, row, locations, employees, resources,
       disabled={saving} onClick={() => dialog.current?.close()}><Icon name="close" /></button></header>
     <form onSubmit={(event) => void save(event)}>
       <label>{kind === "driver" ? "Nombre" : "Identificación"}<input name="name" defaultValue={row?.name} required maxLength={120} /></label>
-      <label>Locación<select value={location} required onChange={(event) => {
-        setLocation(event.target.value); setEmployee(""); setUsualDriver("");
+      <label>Locación<select value={location} required={kind === "driver"} onChange={(event) => {
+        setLocation(event.target.value); setUsualDriver("");
       }}>
-        <option value="">Seleccionar</option>{[...new Set([...(row?.location ? [row.location] : []), ...locations])].map((value) => <option key={value}>{value}</option>)}
+        <option value="">{kind === "driver" ? "Seleccionar" : "Sin locación asignada"}</option>
+        {[...new Set([...(row?.location ? [row.location] : []), ...locations])].map((value) => <option key={value}>{value}</option>)}
       </select></label>
-      {kind === "driver" ? <label>Empleado vinculado<select value={employee} onChange={(event) => setEmployee(event.target.value)}>
+      {kind === "driver" ? <><label>Empleado vinculado<select value={employee} disabled={!accounts || saving} onChange={(event) => setEmployee(event.target.value)}>
         <option value="">Sin cuenta EVA</option>
-        {employees.filter((item) => item.user_id === employee || (item.active && location &&
-          item.locations.some((loc) => locationKey(loc) === locationKey(location)))).map((item) =>
-          <option key={item.user_id} value={item.user_id}>{item.email}</option>)}
-      </select></label> : <>
+        {!accounts && employee && <option value={employee}>Cuenta vinculada</option>}
+        {accounts?.map((item) => <option key={item.id} value={item.id}>
+          {item.email}{item.resource || item.link_label ? " · Vinculada a " + (resources.find((resource) => resource.id === item.resource)?.name ?? item.link_label) : ""}
+          {driverAccountIssue(item, location) ? " · Requiere revisión" : ""}
+        </option>)}
+      </select></label>
+      {linkError && <p role="alert">{linkError}</p>}
+      {issue && <p role="status">{issue}</p>}
+      {issue && onManageEmployees && <button type="button" className="secondary" onClick={async () => {
+        if (await confirmOperation("Abrir Equipo", "Los cambios sin guardar en este formulario se descartarán.")) onManageEmployees();
+      }}>Abrir Equipo</button>}
+      </> : <>
         <label>Placa<input name="plate" defaultValue={row?.plate ?? ""} maxLength={24} /></label>
         <label>Conductor habitual<select value={usualDriver} onChange={(event) => setUsualDriver(event.target.value)}>
           <option value="">Sin asignar</option>
-          {resources.filter((item) => item.kind === "driver" && (item.id === usualDriver || (item.active && item.location
-            && locationKey(item.location) === locationKey(location)))).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          {resources.filter((item) => item.kind === "driver" && (item.id === usualDriver || (item.active && (!location || (item.location
+            && locationKey(item.location) === locationKey(location)))))).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label>
       </>}
       <label>Estado<select name="active" defaultValue={row?.active === false ? "no" : "yes"}>
@@ -215,7 +233,7 @@ function ResourceEditor({ companyId, kind, row, locations, employees, resources,
       </select></label>
       {error && <p role="alert">{error}</p>}
       <footer><button type="button" className="secondary" disabled={saving} onClick={() => dialog.current?.close()}>Cancelar</button>
-        <button type="submit" disabled={saving}>{saving ? "Guardando…" : "Guardar"}</button></footer>
+        <button type="submit" disabled={saving || (kind === "driver" && (!accounts || Boolean(issue) && (employee !== row?.employee || location !== row?.location)))}>{saving ? "Guardando…" : "Guardar"}</button></footer>
     </form>
   </dialog>;
 }

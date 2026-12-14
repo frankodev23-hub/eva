@@ -1,6 +1,7 @@
 "use client";
 
 import { usePortalText } from "./account-menu";
+import { InternalTab } from "./internal-tab";
 import { useEffect, useState } from "react";
 import { message, supabase } from "./client";
 import { transactionLink } from "./document-links";
@@ -141,11 +142,11 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
     <div className={styles.heading}><h1>{t("Cuentas por cobrar", "Accounts receivable")}</h1>
     </div>
     <nav className={styles.filters} aria-label="Cuentas por cobrar">
-      <button type="button" className="secondary" aria-pressed={tab === "invoices"} onClick={() => setTab("invoices")}><Icon name="invoice" />{t("Facturas abiertas", "Open invoices")}</button>
-      <button type="button" className="secondary" aria-pressed={tab === "visits"} onClick={() => setTab("visits")}><Icon name="route" />{t("Rutas y visitas", "Routes and visits")}</button>
-      <button type="button" className="secondary" aria-pressed={tab === "deliveries"} onClick={() => setTab("deliveries")}><Icon name="truck" />{t("Entregas", "Deliveries")}</button>
-      <button type="button" className="secondary" aria-pressed={tab === "notifications"} onClick={() => setTab("notifications")}><Icon name="bell" />{t("Avisos", "Notifications")}</button>
-      <button type="button" className="secondary" aria-pressed={tab === "agenda"} onClick={() => setTab("agenda")}><Icon name="calendar" />{t("Agenda y seguimiento", "Calendar and follow-up")}</button>
+      <InternalTab active={tab === "invoices"} onClick={() => setTab("invoices")}><Icon name="invoice" />{t("Facturas abiertas", "Open invoices")}</InternalTab>
+      <InternalTab active={tab === "visits"} onClick={() => setTab("visits")}><Icon name="route" />{t("Rutas y visitas", "Routes and visits")}</InternalTab>
+      <InternalTab active={tab === "deliveries"} onClick={() => setTab("deliveries")}><Icon name="truck" />{t("Entregas", "Deliveries")}</InternalTab>
+      <InternalTab active={tab === "notifications"} onClick={() => setTab("notifications")}><Icon name="bell" />{t("Avisos", "Notifications")}</InternalTab>
+      <InternalTab active={tab === "agenda"} onClick={() => setTab("agenda")}><Icon name="calendar" />{t("Agenda y seguimiento", "Calendar and follow-up")}</InternalTab>
     </nav>
     {tab === "visits" && <SalesVisitBoard companyId={companyId} canEdit={!scoped} />}
     {tab === "deliveries" && <DeliveryResults companyId={companyId} />}

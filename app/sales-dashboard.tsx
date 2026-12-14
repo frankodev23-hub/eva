@@ -1,6 +1,7 @@
 "use client";
 
 import { usePortalText } from "./account-menu";
+import { InternalTab } from "./internal-tab";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "./client";
 import { DashboardPeriod } from "./dashboard-period";
@@ -294,9 +295,9 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   return <SalesCustomerProvider companyId={companyId} account={account ?? (cad ? "5616726" : null)} personal={personal}><section className={`eva-dashboard eva-sales-pro${personal ? " eva-personal-sales" : ""}`}>
     <div className="eva-dashboard-heading"><h1>{personal ? t("Mis ventas", "My sales") : t("Ventas General", "Company sales")}</h1><span className="eva-sales-kicker">{t("Inteligencia comercial", "Sales intelligence")}</span></div>
     {cad && !personal && <nav className="eva-sales-nav" aria-label="Ventas">
-      <button className="secondary" aria-pressed={tab === "sales"} onClick={() => setTab("sales")}><Icon name="sales" />{t("Facturación", "Invoicing")}</button>
-      <button className="secondary" aria-pressed={tab === "visits"} onClick={() => setTab("visits")}><Icon name="route" />{t("Visitas", "Visits")}</button>
-      <button type="button" className="secondary" aria-pressed={tab === "history"} onClick={() => setTab("history")}><Icon name="folder" />{t("Histórico compacto", "Compact history")}</button>
+      <InternalTab active={tab === "sales"} onClick={() => setTab("sales")}><Icon name="sales" />{t("Facturación", "Invoicing")}</InternalTab>
+      <InternalTab active={tab === "visits"} onClick={() => setTab("visits")}><Icon name="route" />{t("Visitas", "Visits")}</InternalTab>
+      <InternalTab active={tab === "history"} onClick={() => setTab("history")}><Icon name="folder" />{t("Histórico compacto", "Compact history")}</InternalTab>
     </nav>}
     {tab === "history" ? <CompactSalesHistory companyId={companyId} /> : tab === "visits" ? <SalesVisitBoard companyId={companyId} account={account} canEdit={canEditVisits} personal={personal} showSummary /> : <>
       <section className="card eva-sales-controls">

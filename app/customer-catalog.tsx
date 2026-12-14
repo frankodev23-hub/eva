@@ -1,5 +1,7 @@
 "use client";
 
+import { InternalTab } from "./internal-tab";
+
 import { CustomerCommercialToday, CustomerProductSales } from "./customer-product-sales";
 
 import { usePortalText } from "./account-menu";
@@ -397,8 +399,8 @@ function CustomerDocumentHistory({ companyId, customerId, internalOnly }: { comp
   return <details onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>Historial de facturas y créditos</summary>
     <div className="row">
-      <button type="button" className="secondary" aria-pressed={kind === "invoice"} onClick={() => { setKind("invoice"); setPage(0); }}>Facturas</button>
-      <button type="button" className="secondary" aria-pressed={kind === "credit"} onClick={() => { setKind("credit"); setPage(0); }}>Créditos</button>
+      <InternalTab active={kind === "invoice"} onClick={() => { setKind("invoice"); setPage(0); }}>Facturas</InternalTab>
+      <InternalTab active={kind === "credit"} onClick={() => { setKind("credit"); setPage(0); }}>Créditos</InternalTab>
     </div>
     {!current ? <Loading>Cargando documentos…</Loading> : current.error ? <p role="alert">{current.error}</p>
       : !current.rows.length ? <p>Sin documentos guardados en EVA.</p> : <div className="table-scroll">
