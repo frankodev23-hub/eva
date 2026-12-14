@@ -7,7 +7,8 @@
 .controls button, .controls input, .actions button { min-height: 40px; padding: .3rem .45rem; }
 .controls button, .actions button { min-width: 40px; display: inline-grid; place-items: center; }
 .controls input { min-width: 0; font-size: 1rem; }
-.heading h2 { white-space: nowrap; }
+.heading { flex-wrap: wrap; }
+.heading h2 { white-space: nowrap; font-size: 1.05rem; margin-inline-end: auto; }
 .datePicker { display: flex; align-items: center; gap: .2rem; }
 .datePicker button { padding: .24rem .36rem; min-height: 42px; white-space: nowrap; }
 .datePicker button svg { width: 1rem; height: 1rem; }
@@ -29,16 +30,24 @@
 .group { display: grid; gap: .35rem; }
 .stops { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,29rem),1fr)); gap: .4rem; }
 .stop { --mark: var(--muted); display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: .4rem; min-width: 0; padding: .4rem .45rem; border: 1px solid var(--border); border-inline-start: 3px solid var(--mark); border-radius: .6rem; background: var(--surface); }
-.stop[data-state="missed"], .stop[data-state="failed"] { --mark: #da535f; }
-.stop[data-state="delivered"] { --mark: #2ca47a; }
-.stop[data-state="partial"] { --mark: #b88626; }
+.stop[data-state="missed"], .stop[data-state="failed"], .stop[data-state="issue"] { --mark: var(--eva-error); }
+.stop[data-state="delivered"] { --mark: var(--eva-success); }
+.stop[data-state="partial"], .stop[data-state="pending"] { --mark: var(--eva-warning); }
+.stop[data-state="rescheduled"] { --mark: var(--eva-scheduled); }
+.stop[data-state="en_route"] { --mark: var(--eva-working); }
 .stopInfo { min-width: 0; }
-.stopInfo h4, .stopInfo p { margin: 0; line-height: 1.25; font-size: .86rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.stopInfo h4, .stopInfo p { margin: 0; line-height: 1.25; font-size: .86rem; overflow-wrap: anywhere; }
 .stopInfo p { color: var(--muted); font-size: .78rem; }
 .stopInfo p svg { width: .85rem; height: .85rem; margin-inline-end: .15rem; vertical-align: -2px; }
 .marker { display: inline-block; width: .48rem; height: .48rem; margin-inline-end: .35rem; border-radius: 50%; background: var(--mark); vertical-align: 1px; }
-.actions { display: flex; flex-wrap: nowrap; gap: .15rem; }
-.actions button { padding: .15rem; }
+.actions { display: flex; flex-wrap: wrap; gap: .15rem; }
+.actions :is(button,a) { padding: .15rem; min-height: 44px; min-width: 44px; display: inline-grid; place-items: center; }
+.actions a { border: 1px solid var(--border); background: var(--soft); border-radius: .5rem; }
+.noticeBell { flex: none; min-width: 44px; min-height: 44px; padding: .3rem; }
+.noticeList { list-style: none; padding: 0; display: grid; gap: .35rem; }
+.noticeList button { width: 100%; text-align: left; display: grid; grid-template-columns: 1.2rem 1fr; align-items: center; column-gap: .45rem; }
+.noticeList small { grid-column: 2; }
+.noticeList button[data-unread="true"] { border-inline-start: 3px solid var(--eva-state); background: color-mix(in srgb, var(--eva-state) 10%, var(--surface)); }
 .stop[data-state="missed"] button[data-register] { background: var(--alert-bg); color: var(--alert-ink); }
 .call { display: inline-flex; gap: .4rem; align-items: center; padding: .65rem 0; }
 @media (max-width: 440px) {
@@ -59,8 +68,13 @@
 .stop .actions button { min-width: 44px; }
 @media (max-width: 405px) {
   .stop { grid-template-columns: minmax(0,1fr); }
-  .actions { justify-content: flex-end; }
+  .actions { justify-content: flex-start; }
   .controls { flex-wrap: wrap; }
+}
+@media (max-width: 560px) {
+  .stop { grid-template-columns: minmax(0,1fr); gap: .2rem; }
+  .datePicker button { padding-inline: .28rem; }
+  .heading { gap: .25rem; }
 }
 .contactLinks, .dispatchRow {
   display: flex;

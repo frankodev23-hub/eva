@@ -144,7 +144,10 @@ export function LogisticsCenter({ companyId, locations, management = true, onMan
           <th scope="row">{route.route || route.sheet_id}</th><td>{route.driver || "Sin asignar"}</td><td>{route.vehicle || "—"}</td>
           <td>{day}</td><td>{route.locations.join(", ") || "—"}</td>
           <td>{route.recorded}/{route.stops}{route.stops > 0 && <progress aria-label="Paradas registradas" value={route.recorded} max={route.stops} />}</td>
-          <td>{statuses[route.status]}</td><td>{route.latest_activity ? new Date(route.latest_activity).toLocaleString("es-US") : "—"}</td>
+          <td><span className="eva-status-tag eva-tone" data-tone={route.status === "completed" ? "success"
+            : route.status === "in_progress" ? "working" : route.status === "pending_account" ? "warning"
+            : route.status === "assigned" ? "scheduled" : "info"}>{statuses[route.status]}</span></td>
+          <td>{route.latest_activity ? new Date(route.latest_activity).toLocaleString("es-US") : "—"}</td>
           <td><button type="button" className="secondary" onClick={() => setSelected({ route, day, incidentsOnly: tab === "incidents" })}>Ver detalle</button></td>
         </tr>)}</tbody></table></div>}
     </section>}

@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { InstallApp } from "./install-app";
+import { disableDevicePush, PushSettings } from "./push-settings";
 import { Icon } from "./eva-icon";
 import { supabase } from "./client";
 import { accountPreferences, defaultPreferences, palettes, preferenceKey, validHex, type Preferences } from "./account-preferences";
@@ -15,6 +16,7 @@ export function usePortalText() {
 export function AccountMenu({ userId, email, profile, setLanguage }: {
   userId: string; email: string; profile: { full_name?: string; phone?: string; eva_avatar?: boolean; eva_preferences?: unknown }; setLanguage: (language: "es" | "en") => void;
 }) {
+  const [pushOpen, setPushOpen] = useState(false);
   const [open, setOpen] = useState(false);
   const [prefs, setPrefs] = useState(defaultPreferences);
   const [newColor, setNewColor] = useState("#12685e");
@@ -203,10 +205,16 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
           if (validHex(prefs.palette)) setNewColor(prefs.palette);
         }}><Icon name="settings" />{t("Preferencias", "Preferences")}</button>
         <button type="button" className="secondary eva-account-signout" title={t("Cerrar sesión", "Sign out")}
-          aria-label={t("Cerrar sesión", "Sign out")} onClick={() => void supabase?.auth.signOut()}><Icon name="logout" /></button>
+          aria-label={t("Cerrar sesión", "Sign out")} onClick={async () => {
+            try { await disableDevicePush(); } finally { await supabase?.auth.signOut(); }
+          }}><Icon name="logout" /></button>
       </div>
       <InstallApp english={prefs.language === "en"} />
+      <button type="button" className="secondary" onClick={() => setPushOpen(true)}>
+        <Icon name="bell" />{t("Notificaciones push", "Push notifications")}
+      </button>
     </section>
+    {pushOpen && <PushSettings t={t} onClose={() => setPushOpen(false)} />}
     {draft && <dialog ref={preferencesDialog} className="eva-profile-dialog eva-preferences-dialog"
       data-discard-without-confirmation
       aria-labelledby={`${prefix}-preferences`} onCancel={event => {

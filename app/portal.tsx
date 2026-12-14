@@ -196,7 +196,8 @@ function Workspace({ session, mode, branding, navigation, searchSlot, syncSlot }
     setCompanies(visible);
     setHasMembership(memberships.data.length > 0);
     setSelected((previous) => {
-      const candidate = preferredCompany || previous;
+      const fromNotice = new URLSearchParams(window.location.search).get("company");
+      const candidate = preferredCompany || previous || fromNotice;
       return visible.some(({ id }) => id === candidate) ? candidate : visible[0]?.id || "";
     });
     setLoaded(true);
@@ -307,6 +308,14 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   const [teamSearch, setTeamSearch] = useState("");
   const [teamStatus, setTeamStatus] = useState("all");
   const [employeePanel, setEmployeePanel] = useState<"billing" | "credits" | "customers" | "receivables" | "agenda" | "notifications" | "visits" | "deliveries" | "dispatch" | "seller-route" | "seller-deliveries" | "netsuite-settings">();
+  useEffect(() => {
+    const destination = new URLSearchParams(window.location.search).get("eva");
+    if (destination === "route") setEmployeePanel("deliveries");
+    if (destination === "notifications") {
+      setEmployeePanel("notifications");
+      setPanel("notifications");
+    }
+  }, []);
   const [manualNetSuiteAllowed, setManualNetSuiteAllowed] = useState(false);
   const [accessData, setAccessData] = useState<{ current: Member | null; roles: Role[]; departments: { id: string; name: string }[] }>();
   const [data, setData] = useState<{ locations: CustomerLocation[]; salesReps: SalesRep[]; members: Member[]; invitations: Invitation[]; driverLinks: { user_id: string; route_label: string }[] }>();
@@ -477,7 +486,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       const personal = sellerWorkspace;
       const showCustomers = personal && employeePanel === "customers";
       const showAgenda = personal && employeePanel === "agenda";
-      const showNotices = personal && employeePanel === "notifications";
+      const showNotices = employeePanel === "notifications";
       const showRoute = personal && employeePanel === "seller-route";
       const showDeliveries = personal && employeePanel === "seller-deliveries";
       const showBilling = billingRole && employeePanel === "billing";

@@ -46,6 +46,8 @@ test("logistics keeps legacy references, validates linkage and scopes route deta
       create table customer_followups(id uuid,company_id uuid,internal_id text,author_id uuid);
       create table customer_notifications(company_id uuid,followup_id uuid,recipient_id uuid,read_at timestamptz);
       create function private.eva_notification_visible(uuid,uuid) returns boolean language sql as $$select true$$;
+      create function private.eva_employee_customer_access(uuid,text,uuid) returns boolean language sql as
+        $$select exists(select from public.company_members where (company_id,user_id)=($1,$3) and active)$$;
       create function private.location_key(text) returns text language sql immutable as $$select nullif(lower(btrim($1)),'')$$;
       create function private.followup_name_key(text) returns text language sql immutable as $$select lower(btrim($1))$$;
       create function private.role_assignment(text) returns text language sql immutable as $$select lower($1)$$;
@@ -293,6 +295,39 @@ test("logistics keeps legacy references, validates linkage and scopes route deta
     await actor(other);
     assert.deepEqual(await run("select * from driver_route_day($1,$2)",[company,newDay]),[]);
     assert.equal((await run("select * from eva_route_notices($1)",[company]))[0].event,"cancelled");
+    await actor(admin);
+    const pushMigration=await sql("supabase/migrations/20261215120000_eva_web_push.sql");
+    const pushVerify=(await sql("diagnostics/eva-web-push-verify.sql")).replace(/^\\set.*\r?\n/,"");
+    const pushRollback=(await sql("diagnostics/eva-web-push-rollback.sql")).replace(/^\\set.*\r?\n/,"");
+    await db.exec(pushMigration);
+    await db.exec(pushVerify);
+    const token="t".repeat(64);
+    await run("insert into private.eva_push_worker_config values(true,sha256(convert_to($1,'UTF8')))",[token]);
+    const register="select eva_push_register($1,$2,$3)";
+    const endpoint="https://web.push.apple.com/synthetic-subscription";
+    await actor(other);
+    await run(register,[endpoint,"A".repeat(87),"B".repeat(22)]);
+    assert.equal(await value("select eva_push_test($1)",[endpoint]),true);
+    assert.equal(await value("select eva_push_test($1)",[endpoint]),false);
+    await assert.rejects(run(register,["https://fcm.googleapis.com.invalid/unenrolled","A".repeat(87),"B".repeat(22)]),{code:"22023"});
+    await assert.rejects(run("select * from eva_push_claim($1)",["invalid"]),{code:"42501"});
+    await actor(admin);
+    await run("insert into private.eva_route_notices(company_id,recipient,day,sheet_id,route,stops,event) values($1,$2,$3,'sheet','R1',1,'assigned')",[company,other,moved]);
+    const batch=await run("select * from eva_push_claim($1)",[token]);
+    assert.deepEqual(batch.map(({kind})=>kind).sort(),["route","test"]);
+    assert.deepEqual(await run("select * from eva_push_claim($1)",[token]),[]);
+    const testJob=batch.find(({kind})=>kind==="test");
+    const routeJob=batch.find(({kind})=>kind==="route");
+    await run("select eva_push_finish($1,$2,$3,'retry')",[token,testJob.id,testJob.lease]);
+    assert.equal(await value("select count(*)::int from private.eva_push_jobs where completed_at is null and due_at>now()"),1);
+    await run("select eva_push_finish($1,$2,$3,'gone')",[token,routeJob.id,routeJob.lease]);
+    await actor(other);
+    assert.equal(await value("select eva_push_status($1)",[endpoint]),false);
+    await run(register,[endpoint,"A".repeat(87),"B".repeat(22)]);
+    await run("update company_members set active=false where user_id=$1",[other]);
+    await run("insert into private.eva_route_notices(company_id,recipient,day,sheet_id,route,stops,event) values($1,$2,$3,'sheet','R1',1,'assigned')",[company,other,moved]);
+    assert.deepEqual(await run("select * from eva_push_claim($1)",[token]),[]);
+    await db.exec(pushRollback);
     await actor(admin);
     await db.exec(autoRollback);
   } finally { await db.close(); }
