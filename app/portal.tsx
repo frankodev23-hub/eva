@@ -1,6 +1,7 @@
 "use client";
 
 import { AccountMenu, PortalLanguage, usePortalText } from "./account-menu";
+import { readPendingInvitations, type InvitationResult } from "./pending-invitations";
 import { FollowupDialog } from "./followup";
 import { ThemeButton } from "./theme-button";
 import { Icon } from "./eva-icon";
@@ -43,7 +44,6 @@ type BusinessStats = {
   customers: number; employees: number; sales: number; drivers: number; sales_unassigned: number;
   inactive: number; pending: number; last_import: { name: string; date: string } | null;
 };
-type Pending = { company_id: string; company_name: string; expires_at: string };
 
 function Section({ title, children, className = "" }: { title: string; children: ReactNode; className?: string }) {
   const icons = { Empleados: "people", "Invitar empleado": "plus", Roles: "settings", "Tus invitaciones": "bell", "Acceso Business": "grid" } as const;
@@ -166,26 +166,16 @@ function Login({ mode }: { mode: PortalMode }) {
 function Workspace({ session, mode, branding, navigation, searchSlot, syncSlot }: {
   session: Session; mode: PortalMode; branding: HTMLSpanElement | null; navigation: HTMLDivElement | null; searchSlot: HTMLDivElement | null; syncSlot: HTMLDivElement | null;
 }) {
+  const t = usePortalText();
   const [loaded, setLoaded] = useState(false);
   const [hasMembership, setHasMembership] = useState(false);
   const [companies, setCompanies] = useState<Company[]>([]);
-  const [pending, setPending] = useState<Pending[] | null>(null);
-  const [invitationError, setInvitationError] = useState("");
+  const [invitationsResult, setInvitationsResult] = useState<InvitationResult>();
+  const [invitationsRevision, setInvitationsRevision] = useState(0);
   const [selected, setSelected] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const token = session.access_token;
-  const loadInvitations = useCallback(async (signal?: AbortSignal) => {
-    setInvitationError("");
-    try {
-      const deadline = AbortSignal.timeout(15_000);
-      const invitations = await action<Pending[]>(token, "my_company_invitations", {},
-        signal ? AbortSignal.any([signal, deadline]) : deadline);
-      if (!signal?.aborted) setPending(invitations);
-    } catch (reason) {
-      if (!signal?.aborted) setInvitationError(message(reason));
-    }
-  }, [token]);
   const load = useCallback(async (preferredCompany?: string) => {
     const signal = AbortSignal.timeout(15_000);
     const [result, memberships] = await Promise.all([
@@ -210,9 +200,17 @@ function Workspace({ session, mode, branding, navigation, searchSlot, syncSlot }
 
   useEffect(() => {
     const controller = new AbortController();
-    void loadInvitations(controller.signal);
+    setInvitationsResult(undefined);
+    void readPendingInvitations(
+      (signal) => supabase!.rpc("my_company_invitations").abortSignal(signal),
+      controller.signal,
+    ).then((result) => {
+      if (!controller.signal.aborted) setInvitationsResult(result);
+    }).catch(() => {
+      if (!controller.signal.aborted) setInvitationsResult({ status: "failed" });
+    });
     return () => controller.abort();
-  }, [loadInvitations]);
+  }, [invitationsRevision]);
 
   async function run(operation: () => Promise<unknown>) {
     setBusy(true);
@@ -220,7 +218,7 @@ function Workspace({ session, mode, branding, navigation, searchSlot, syncSlot }
     try {
       const company = await operation();
       await load(typeof company === "string" ? company : undefined);
-      void loadInvitations();
+      setInvitationsRevision((value) => value + 1);
     } catch (reason) {
       setError(message(reason));
     } finally {
@@ -233,10 +231,16 @@ function Workspace({ session, mode, branding, navigation, searchSlot, syncSlot }
     setError(""); void load().catch((reason) => setError(message(reason)));
   }}>Reintentar</button></div> : <p role="status">Cargando acceso…</p>;
 
-  const invitationNotice = invitationError ? <div role="alert">{invitationError} <button type="button"
-    onClick={() => void loadInvitations()}>Reintentar invitaciones</button></div> : null;
-  if (!hasMembership && !pending) return invitationNotice ?? <p role="status">Consultando invitaciones…</p>;
-  const invitations = pending ?? [];
+  const invitationStatus = invitationsResult?.status;
+  const invitationNotice = !hasMembership && invitationStatus && invitationStatus !== "ready" ? <div role="status">
+    {invitationStatus === "unauthorized"
+      ? t("Vuelve a iniciar sesión para consultar tus invitaciones.", "Sign in again to check your invitations.")
+      : t("No pudimos consultar tus invitaciones en este momento.", "We couldn't check your invitations right now.")}
+    {invitationStatus === "unavailable" && <button type="button" className="secondary"
+      onClick={() => setInvitationsRevision((value) => value + 1)}>{t("Reintentar invitaciones", "Try invitations again")}</button>}
+  </div> : null;
+  if (!hasMembership && !invitationsResult) return invitationNotice ?? <p role="status">{t("Consultando invitaciones…", "Checking invitations…")}</p>;
+  const invitations = invitationsResult?.status === "ready" ? invitationsResult.rows : [];
 
   if (mode === "registration") return <div className="login">
     <h1>Registrar empresa</h1>
@@ -245,7 +249,7 @@ function Workspace({ session, mode, branding, navigation, searchSlot, syncSlot }
     {hasMembership || invitations.length > 0 ? <p>
       {invitations.length > 0 ? <Link href="/business">Aceptar invitación en Business Login</Link>
         : <Link href="/business">Ir a mi panel</Link>}
-    </p> : <form className="stack" onSubmit={(event) => {
+    </p> : invitationStatus === "ready" && <form className="stack" onSubmit={(event) => {
       event.preventDefault();
       const name = String(new FormData(event.currentTarget).get("name"));
       void run(async () => {
@@ -269,16 +273,16 @@ function Workspace({ session, mode, branding, navigation, searchSlot, syncSlot }
     </>, branding)}
     {error && <p role="alert">{error}</p>}
     {invitationNotice}
-    {invitations.length > 0 && <Section title="Tus invitaciones">
+    {invitations.length > 0 && <Section title={t("Tus invitaciones", "Your invitations")}>
       {invitations.map((item) => <div className="row" key={item.company_id}>
         <span>{item.company_name}</span>
-        <Link href="/employee/setup">Activar cuenta</Link>
+        <Link href="/employee/setup">{t("Activar cuenta", "Activate account")}</Link>
       </div>)}
     </Section>}
     {!company && <Section title="Acceso Business">
       {!hasMembership && invitations.length === 0
-        ? <Link href="/business/register">Registrar mi primera empresa</Link>
-        : <p>Esta cuenta aún no tiene acceso activo a una empresa.</p>}
+        ? invitationStatus === "ready" && <Link href="/business/register">{t("Registrar mi primera empresa", "Register my first company")}</Link>
+        : <p>{t("Esta cuenta aún no tiene acceso activo a una empresa.", "This account does not have active access to a company yet.")}</p>}
     </Section>}
     {company && <Team key={company.id} company={company} session={session} navigation={navigation} syncSlot={syncSlot} searchSlot={searchSlot} />}
   </>;
@@ -422,7 +426,17 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   const receivablesOperator = { company, user: session.user.id, token: session.access_token };
   const drivers = members.filter((member) =>
     [member.role_id, ...member.additional_role_ids].some((roleId) => assignmentType(findRole(roleId)?.name) === "driver"));
-  const search = searchSlot && createPortal(<GlobalSearch key={id} company={company} />, searchSlot);
+  const adminSearch = access === "owner" || access === "admin";
+  const documentContext = adminSearch
+    ? panel === "billing" ? "billing" : panel === "receivables" ? "collections" : "sales"
+    : employeePanel === "billing" && billingRole ? "billing"
+      : employeePanel === "receivables" && collectionRole ? "collections"
+      : sellerWorkspace ? "sales" : collectionRole ? "collections" : billingRole ? "billing" : "general";
+  const search = searchSlot && createPortal(
+    <GlobalSearch key={id + ":" + documentContext} company={company} context={documentContext}
+      sellerOnly={sellerWorkspace && documentContext === "sales"} allowNetSuite={adminSearch || documentContext === "billing"} />,
+    searchSlot,
+  );
   const chatEntry = <><button type="button" className="eva-floating-chat" onClick={() => setChat(true)}><Icon name="message" />{t("Hablar con EVA", "Talk to EVA")}</button>
     {chat && <FollowupDialog chat company={id} token={session.access_token} user={session.user.id}
       canManage={access === "owner" || access === "admin"} onClose={() => setChat(false)} onChange={() => setSyncRevision((value) => value + 1)} />}</>;
@@ -471,7 +485,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
           onClick={() => setEmployeePanel("dispatch")}><Icon name="route" />{t("Despachos", "Dispatch")}</button>}
       </nav>;
       return <>
-        {personal && searchSlot ? createPortal(<GlobalSearch key={id} company={company} sellerOnly />, searchSlot) : search}
+        {search}
         {syncSlot && createPortal(<>{syncControl}{personal && <NotificationBell company={id} onOpen={() => setEmployeePanel("notifications")} />}</>, syncSlot)}
         {navigation && createPortal(sellerMenu, navigation)}
         <div className={personal ? "eva-field-workspace" : undefined}>
