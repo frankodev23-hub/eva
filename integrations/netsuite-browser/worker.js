@@ -1,3 +1,4 @@
+import { readInvoiceEvidence } from "./read-invoice-evidence.mjs";
 import {canControl} from "./ev-control-origin.mjs";
 import { installBackground } from "./ev-background.mjs";
 import { withAbort } from "./ev-session.mjs";
@@ -327,7 +328,8 @@ async function hasNetSuiteSession() {
 let evBusy = false;
 async function diagnoseEv(request, signal) {
   const started = Date.now();
-  const url = buildEvUrl(request.report, request.mode, request.from, request.to);
+  const lookup=request.type==="eva-read-discrepant-invoice";
+  const url=lookup?null:buildEvUrl(request.report,request.mode,request.from,request.to);
   if (evBusy) throw new Error("Ya hay una descarga EV en curso.");
   evBusy = true;
   try {
@@ -339,9 +341,15 @@ async function diagnoseEv(request, signal) {
     signal.throwIfAborted();
     signal.addEventListener("abort",cancel,{once:true});
     try {
-      const [execution] = await withAbort(signal,()=>chrome.scripting.executeScript({target:{tabId:tab.id},func:readEvCsv,args:[url,id]}));
+      if(lookup){
+        const [execution]=await withAbort(signal,()=>chrome.scripting.executeScript({
+          target:{tabId:tab.id},func:readInvoiceEvidence,args:[request.invoiceId,id]
+        }));
+        return execution?.result??{state:"unavailable"};
+      }
+      const [execution] = await withAbort(signal,()=>chrome.scripting.executeScript({target:{tabId:tab.id},func:readEvCsv,args:[url,id,request.certificationTotal===true&&["openInvoices","openInvoiceIds"].includes(request.report)]}));
       signal.throwIfAborted();
-      if (execution?.result?.error) throw new Error(`NetSuite /app/common/search/searchresults.csv (${request.report}): ${execution.result.error}`);
+      if (execution?.result?.error) throw new Error(`NetSuite /app/common/search/searchresults.csv (${request.report}): ${execution.result.error} ${JSON.stringify(execution.result.timings??{})}`);
       if (typeof execution?.result?.text !== "string") throw new Error("No se recibió CSV.");
       let validation;
       try {
@@ -350,7 +358,7 @@ async function diagnoseEv(request, signal) {
           : validateEvCsv(request.report, execution.result.text);
       }
       catch (error) { throw new Error(`CSV 1.9.49 (${request.report}): ${error.message}`); }
-      return {report:request.report, ...validation, ...(request.type === "eva-stage-ev-csv" ? {csv:execution.result.text} : {}), bytes:execution.result.bytes, charset:execution.result.charset, durationMs:Date.now()-started};
+      return {report:request.report, ...validation, ...(request.type === "eva-stage-ev-csv" ? {csv:execution.result.text} : {}), total:execution.result.total??null, rawSha256:execution.result.rawSha256??null, timings:execution.result.timings??null, bytes:execution.result.bytes, charset:execution.result.charset, durationMs:Date.now()-started};
     } finally {signal.removeEventListener("abort",cancel);}
   } finally {evBusy=false;}
 }

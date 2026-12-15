@@ -1,14 +1,16 @@
+import {recoverDocumentaryInvoices} from "./ev-documentary-recovery.mjs";
 import {stageDirect} from './ev-direct-stage.mjs';
 import {readJson,selectModeSource,historyRetryDelay,withAbort,refreshHttpError,refreshRetryDelay} from './ev-session.mjs';
 import {historyStep} from './ev-auto-history.mjs';
+import {cadOpenInvoicePolicy,invoiceControlBudgetMs,prepareDocumentaryReconciliation} from './ev-open-invoice-certification.mjs';
 import {openConsensus,retryNavigation} from './ev-open-consensus.mjs';
 import {parseUnapplied,parseOpenDocuments} from './ev-csv.mjs';
 import {nextBackgroundSource,nextDue,intervals,financialSources,backgroundSources} from './ev-scheduler.mjs';
 import {syncDeletedRecords} from './ev-deleted-records.mjs';
 export function installBackground(download, probeSession) {
  const key='evBackground', authKey='evBackgroundAuth', alarm='ev-sync-pilot';
- let activity=null, waitUntil=0;
- let running=false, changing=false, pauseRequested=false;
+ let activity=null, waitUntil=0, pendingCertification=null;
+ let running=false, changing=false, pauseRequested=false, scoreProbeDue=0, certificationProbeDue=0;
  let queue=Promise.resolve();
  const mutate=fn=>{const task=queue.then(async()=>save(fn(await read())));queue=task.catch(()=>{});return task;};
  const getLocal=name=>withAbort(AbortSignal.timeout(10000),()=>chrome.storage.local.get(name));
@@ -27,7 +29,7 @@ export function installBackground(download, probeSession) {
  const reportError=error=>console.warn('[EVA programador]',error.message);
  const wake=()=>void tick().catch(reportError);
  const callDownload=(request,signal)=>withAbort(signal,()=>download(request,signal));
- async function finishPause(){pauseRequested=true;await mutate(s=>({...s,enabled:false,pausePending:false,log:[...s.log.slice(-999),`${new Date().toISOString()} — Sincronización pausada al finalizar el turno`]}));await chrome.storage.local.remove(authKey);await chrome.storage.session.remove(authKey);}
+ async function finishPause(){pauseRequested=true;pendingCertification=null;await mutate(s=>({...s,enabled:false,pausePending:false,log:[...s.log.slice(-999),`${new Date().toISOString()} — Sincronización pausada al finalizar el turno`]}));await chrome.storage.local.remove(authKey);await chrome.storage.session.remove(authKey);}
 
  async function renew(a,force){
   if(!a?.refresh)throw Object.assign(Error('No hay una sesión EVA disponible para renovar'),{invalidRefresh:true});
@@ -67,16 +69,64 @@ export function installBackground(download, probeSession) {
   if(!ok){await noteFailure('Sesión NetSuite','No se pudo verificar la sesión en /app/center/card.nl',120000);return;}
  }
  if(s.problem)await mutate(v=>({...v,problem:null}));
- source=Date.now()>=(s.deletedRecordsDue??0)?'deletedRecords':selectModeSource(current,nextBackgroundSource(current,Date.now()));if(!source)return;
+ if(pendingCertification && Date.now()-pendingCertification.started>=12*60000)pendingCertification=null;
+ source=Date.now()>=(s.deletedRecordsDue??0)?'deletedRecords':selectModeSource(current,nextBackgroundSource(current,Date.now()));
+ const recovery=current.documentaryRecovery;
+ if(!source&&!pendingCertification&&a.company===cadOpenInvoicePolicy.companyId&&current.mode!=='intensive'
+   &&recovery?.ids?.length&&(recovery.failures??0)<3&&Date.now()<recovery.expiresAt&&Date.now()>=recovery.retryAt)source='openCertificationRecovery';
+ if(!source && a.company===cadOpenInvoicePolicy.companyId && current.mode!=='intensive' && (pendingCertification||Date.now()>=certificationProbeDue)){
+  source='openCertificationCapture';certificationProbeDue=Date.now()+300000;
+ }
+ if(!source && a.company===cadOpenInvoicePolicy.companyId && Date.now()>=scoreProbeDue){
+  source='openCertificationScore';scoreProbeDue=Date.now()+60000;
+ }
+ if(!source)return;
  activity={source,phase,started,phaseStarted:Date.now()};
  pulse=setInterval(()=>{void chrome.storage.session.get(authKey).catch(()=>{});},20000);
- holder=crypto.randomUUID();const base={target_company:a.company};
+ holder=source==='openCertificationCapture'&&pendingCertification?pendingCertification.holder:crypto.randomUUID();const base={target_company:a.company};
  await rpc(a,'ev_stage_authorize',base);
  leased=await rpc(a,'ev_background_lease',{...base,holder},15000);if(!leased){waitUntil=Date.now()+30000;await mutate(s=>({...s,log:s.log.at(-1)?.includes('turno ocupado')?s.log:[...s.log.slice(-999),`${new Date().toISOString()} — espera — turno ocupado; reintento automático`]}));return;}
  waitUntil=0;
  const renewLease=()=>{if(!renewing)renewing=rpc(a,'ev_background_lease',{...base,holder,renew_only:true},10000).then(ok=>{if(!ok)leaseLost=true;}).catch(()=>{leaseLost=true;}).finally(()=>{renewing=null;});return renewing;};
  let lastGuard=0;const guard=async()=>{if(Date.now()-lastGuard>=5000){await renewLease();lastGuard=Date.now();}if(leaseLost)throw Error('Turno perdido; publicación cancelada');};
+ if(source==='openCertificationScore'){
+  await rpc(a,'eva_documentary_score_cycle',{c:a.company,h:holder,take:35},10000);
+  completed=true;return;
+ }
  heartbeat=setInterval(()=>void renewLease(),15000);step('ventana');
+ if(source==='openCertificationRecovery'){
+  const controller=new AbortController();
+  const check=async()=>{
+   await guard();
+   const latest=await read(),now=Date.now();
+   if(pauseRequested||latest.pausePending||!latest.enabled||latest.mode==='intensive'
+       ||now>=(latest.deletedRecordsDue??0)||selectModeSource(latest,nextBackgroundSource(latest,now),now))
+     throw new Error('Turno operativo prioritario');
+  };
+  const timer=setInterval(()=>void check().catch(error=>controller.abort(error)),2000);
+  try{
+   const recoveryResult=await recoverDocumentaryInvoices({ids:recovery.ids,guard:check,
+    lookup:id=>callDownload({type:'eva-read-discrepant-invoice',invoiceId:id},AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])),
+    download:async date=>(await callDownload({type:'eva-stage-ev-csv',report:'invoices',mode:'modified',from:date,to:date},
+      AbortSignal.any([controller.signal,AbortSignal.timeout(90000)]))).csv,
+    publish:async(csv,date)=>{
+     clearInterval(timer);
+     const staged=await stageDirect({source:'invoices',window:{mode:'modified',from:date,to:date},csv,guard,
+      rpc:(name,body)=>rpc(a,name,{...base,...body})});
+     await guard();
+     await rpc(a,'ev_publish_pilot',{...base,target_source:'invoices',target_run:staged.run_id,holder});
+     return staged.run_id;
+    }});
+   const handled=new Set([...recoveryResult.resolved,...recoveryResult.pending]);
+   await mutate(v=>({...v,documentaryRecovery:{...recovery,ids:recovery.ids.filter(id=>!handled.has(id)),failures:0,retryAt:Date.now()+60000},
+     log:[...v.log.slice(-999),`${new Date().toISOString()} - recuperacion documental: ${recoveryResult.resolved.length} sincronizados, ${recoveryResult.pending.length} conservados; corrida ${recoveryResult.runId??'ninguna'}`]}));
+   completed=true;
+  }catch(error){
+   await mutate(v=>({...v,documentaryRecovery:{...recovery,failures:(recovery.failures??0)+1,retryAt:Date.now()+300000},
+    log:[...v.log.slice(-999),`${new Date().toISOString()} - recuperacion documental: ${error.message}`]}));
+  }finally{clearInterval(timer);}
+  return;
+ }
  if(source==='deletedRecords'){
   const result=await syncDeletedRecords({download:callDownload,resume:s.deletedRecordsResume,
    onProgress:bookmark=>mutate(v=>({...v,deletedRecordsResume:bookmark})),guard:async()=>{
@@ -119,15 +169,96 @@ export function installBackground(download, probeSession) {
   completed=true;await record(source,true,started,`salesDetails ${window.from}: ${result.documents} documentos cambiados [${detail()}]`);
   return;
  }
+ if(source==='openCertificationCapture'){
+  if(!pendingCertification){
+   const attempt=await rpc(a,'eva_open_cert_claim',{c:a.company,h:holder},2500);
+   if(!attempt){completed=true;return;}
+   pendingCertification={attempt,holder,started:Date.now(),captures:[]};
+  }
+  const {attempt,captures}=pendingCertification;
+  const stopped=async()=>{
+   const state=await read();
+   return pauseRequested||leaseLost||state.pausePending||!state.enabled||state.mode==='intensive';
+  };
+  const controller=new AbortController();
+  const monitor=setInterval(()=>{
+   void stopped().then(stop=>{if(stop)controller.abort(new Error('Captura interrumpida'));})
+    .catch(()=>controller.abort(new Error('Estado de sincronizaci?n no verificable')));
+  },2000);
+  const deferred=new Error('Turno operativo pendiente');
+  const beforeStage=async()=>{
+   await guard();
+   if(await stopped())controller.abort(new Error('Captura interrumpida'));
+   controller.signal.throwIfAborted();
+   const state=await read(),now=Date.now();
+   if(now>=(state.deletedRecordsDue??0)||selectModeSource(state,nextBackgroundSource(state,now),now))throw deferred;
+  };
+  const auditKey='evRejectedReconciliations';
+  let rejection;
+  const saveRejected=async record=>{
+   await protect();
+   const earlier=((await getLocal(auditKey))[auditKey]??[]).filter(entry=>entry.attempt!==attempt).slice(-11);
+   await chrome.storage.local.set({[auditKey]:[...earlier,record]});
+  };
+  try{
+   let index=0;
+   const prepared=await prepareDocumentaryReconciliation({guard:async()=>{},onStage:step,
+    onRejected:async evidence=>{
+     const record={attempt,rejectedAt:new Date().toISOString(),...evidence,lookups:[]};
+     rejection=record;
+     const saveRejection=()=>saveRejected(record);
+     await saveRejection();
+     for(const document of evidence.documents.slice(0,3)){
+      try{
+       await beforeStage();
+       const lookup=await callDownload({type:'eva-read-discrepant-invoice',invoiceId:document.id},
+        AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]));
+       record.lookups.push({id:document.id,at:new Date().toISOString(),...lookup});
+       await saveRejection();
+      }catch{break;}
+     }
+    },
+    download:async(report,id)=>{
+     await guard();
+     if(index<captures.length)return captures[index++];
+     await beforeStage();
+     const startedAt=new Date().toISOString();
+     const response=await callDownload({type:'eva-stage-ev-csv',report,mode:'all',certificationTotal:true},
+      AbortSignal.any([controller.signal,AbortSignal.timeout(id===2894?invoiceControlBudgetMs+5000:170000)]));
+     const capture={...response,startedAt,capturedAt:new Date().toISOString()};
+     captures[index++]=capture;
+     return capture;
+    }});
+   await beforeStage();
+   const publication=await rpc(a,'eva_open_cert_publish_documentary',
+    {c:a.company,h:holder,attempt,rows:prepared.rows,manifests:prepared.manifests},15000);
+   await mutate(v=>({...v,documentaryRecovery:{ids:publication.pending??[],failures:0,retryAt:Date.now()+60000,expiresAt:Date.now()+55*60000},log:[...v.log.slice(-999),`${new Date().toISOString()} - conciliacion 2883/2895 ${publication.run_id}: ${publication.reasons.join(', ')}`]}));
+   pendingCertification=null;
+   completed=true;
+  }catch(error){
+   if(error!==deferred){
+    const record=rejection??{attempt,rejectedAt:new Date().toISOString(),message:String(error.message).slice(0,300),
+     captures:captures.map(item=>({hash:item.rawSha256,total:item.total,startedAt:item.startedAt,capturedAt:item.capturedAt})),documents:[]};
+    try{
+     if(!rejection)await saveRejected(record);
+     if(!leaseLost)await rpc(a,'eva_documentary_reject',{c:a.company,h:holder,attempt,diagnostic:record},4500);
+    }catch(auditError){reportError(auditError);}
+    pendingCertification=null;
+    throw error;
+   }
+  }finally{clearInterval(monitor);}
+  return;
+ }
  if(['openInvoices','openCreditMemos'].includes(source)){
- const capture=()=>retryNavigation(async()=>(await callDownload({type:'eva-stage-ev-csv',report:source,mode:'all'},AbortSignal.timeout(110000))).csv,()=>pauseRequested);
- step('captura abierta 1/2');const firstCsv=await capture();step('procesamiento');const rows=parseOpenDocuments(source,firstCsv);if(pauseRequested)return;
- step('captura abierta 2/2');const secondCsv=await capture();step('procesamiento');
- const consensus=openConsensus(rows,parseOpenDocuments(source,secondCsv));
- if(!consensus.rows.length)throw Error('Sin documentos coincidentes; saldos conservados');
- if(pauseRequested||!(await read()).enabled)return;
- step('actualización de saldos');await guard();const p=await rpc(a,'ev_refresh_open_documents',{...base,holder,target_source:source,rows:consensus.rows});
- completed=true;await record(source,true,started,`${source}: ${p.rows} coincidentes; ${p.changed} actualizados; ${consensus.different} diferentes; ${consensus.firstOnly}/${consensus.secondOnly} solo primera/segunda captura; ${p.missing_retained} saldos previos fuera del consenso (provisional) [${detail()}]`);return;
+  const capture=()=>retryNavigation(()=>callDownload({type:'eva-stage-ev-csv',report:source,mode:'all'},AbortSignal.timeout(110000)),()=>pauseRequested);
+  step('captura abierta 1/2');const first=await capture();step('procesamiento');
+  const rows=parseOpenDocuments(source,first.csv);if(pauseRequested)return;
+  step('captura abierta 2/2');const second=await capture();step('procesamiento');
+  const consensus=openConsensus(rows,parseOpenDocuments(source,second.csv));
+  if(!consensus.rows.length)throw Error('Sin documentos coincidentes; saldos conservados');
+  if(pauseRequested||!(await read()).enabled)return;
+  step('actualización de saldos');await guard();const p=await rpc(a,'ev_refresh_open_documents',{...base,holder,target_source:source,rows:consensus.rows});
+  completed=true;await record(source,true,started,`${source}: ${p.rows} coincidentes; ${p.changed} actualizados; ${consensus.different} diferentes; ${consensus.firstOnly}/${consensus.secondOnly} solo primera/segunda captura; ${p.missing_retained} saldos previos fuera del consenso (provisional) [${detail()}]`);return;
  }
  if(source==='unappliedPayments'){
  step('descarga 2889 (1/2)');const first=await callDownload({type:'eva-stage-ev-csv',report:source,mode:'all'},AbortSignal.timeout(110000));
@@ -165,6 +296,8 @@ export function installBackground(download, probeSession) {
   if(source==='deletedRecords'){
    await mutate(v=>({...v,deletedRecordsDue:Date.now()+120000,
     log:[...v.log.slice(-999),`${new Date().toISOString()} — deletedRecords: ERROR — ${e.message}`]}));
+  }else if(source==='openCertificationCapture'||source==='openCertificationScore'){
+   await mutate(v=>({...v,log:[...v.log.slice(-999),`${new Date().toISOString()} — ${source}: ${e.message}`]}));
   }else if(source)await record(source,false,started,`${source}: ERROR — ${e.message} [${detail()}]`,e);
  }finally{
   try{

@@ -455,6 +455,8 @@ export const reports = {
 };
 reports.unappliedPayments = {id:2889, keys:["payment_id"], headers:["payment_id", "payment_number", "customer_name", "customer_id", "amount", "applied_amount", "unapplied_amount", "payment_date", "last_modified_at", "line_unique_key", "memo", "transaction_type"], snapshot:true};
 reports.openInvoices = {...reports.invoices, id:2883, snapshot:true};
+reports.openInvoiceIds = {id:2895,snapshot:true,headers:["internal_id","document_number","location","location_id","amount","amount_paid","amount_remaining","created_at","last_modified_at"]};
+reports.openInvoicesControl = {id:2894,snapshot:true,headers:["location","location_id","Count of invoice_count","Sum of amount","Sum of amount_paid","Sum of amount_remaining","Maximum of last_modified_at"]};
 reports.openCreditMemos = {...reports.creditMemos, id:2884, snapshot:true};
 
 
@@ -529,6 +531,10 @@ export function validateEvCsv(name,text) {
   if(new Set(headers).size!==headers.length)throw new Error('Encabezados duplicados.');
   const extra=headers.filter(h=>!spec.headers.includes(h));
   if(spec.headers.some(h=>!headers.includes(h)) || extra.some(h=>!((name==='salesDetails'&&h==='rate')||(name==='payments'&&['amount_remaining','amount_paid'].includes(h)))))throw new Error(`Estructura CSV inesperada (${name}). Faltan: ${spec.headers.filter(h=>!headers.includes(h)).join(', ')||'ninguno'}. Adicionales: ${extra.join(', ')||'ninguno'}.`);
+  if(name==="openInvoicesControl") {
+    if(rows.length<2||rows.some(row=>row.length!==headers.length))throw new Error("Control 2894 incompleto.");
+    return {rows:rows.length,columns:headers.length,complete:false};
+  }
   const seen=new Set(); let missingLocation=0;
   for(const row of rows){
     if(row.length!==headers.length)throw new Error('Fila CSV incompleta.');
