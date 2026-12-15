@@ -19,6 +19,8 @@ import { createPortal } from "react-dom";
 import { action, message, supabase } from "./client";
 import { CustomerCatalog } from "./customer-catalog";
 import { Billing } from "./billing";
+import { OnlineUsers, usePresenceReporting } from "./online-users";
+import { Activity } from "lucide-react";
 import { CompanyDocumentSettings } from "./company-document-settings";
 import { LocationSettings } from "./location-settings";
 import { DriverWorkspace, SellerDeliveries } from "./driver-workspace";
@@ -51,7 +53,7 @@ const operationalLabels = { billing: "Facturación", credits_returns: "Créditos
 type OperationalRole = keyof typeof operationalLabels;
 type Member = { operational_roles: OperationalRole[]; additional_role_ids: string[]; additional_locations: string[]; user_id: string; email: string; role_id: string; department_id: string | null; customer_location: string | null; sales_rep: string | null; active: boolean };
 type Invitation = { driver_label: string | null; operational_roles: OperationalRole[]; additional_role_ids: string[]; additional_locations: string[]; email: string; role_id: string; expires_at: string; customer_location: string | null; sales_rep: string | null };
-type BusinessPanel = "drivers" | "sellers" | "billing" | "credits" | "notifications" | "sales" | "sales-visits" | "receivables" | "dashboard" | "customers" | "team" | "route-catalog" | "config";
+type BusinessPanel = "drivers" | "sellers" | "billing" | "credits" | "notifications" | "sales" | "sales-visits" | "receivables" | "dashboard" | "customers" | "team" | "presence" | "route-catalog" | "config";
 function Section({ title, children, className = "" }: { title: string; children: ReactNode; className?: string }) {
   const icons = { Empleados: "people", "Invitar empleado": "plus", Roles: "settings", "Tus invitaciones": "bell", "Acceso Business": "grid" } as const;
   const icon = icons[title as keyof typeof icons];
@@ -296,6 +298,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const id = company.id;
+  usePresenceReporting(id,session.user.id,Boolean(accessData?.current?.active));
   const userId = session.user.id;
   const adminAccess = accessData?.roles.find(({ id }) => id === accessData.current?.role_id)?.access_level;
   const needsTeam = (adminAccess === "owner" || adminAccess === "admin") &&
@@ -615,6 +618,8 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       <button className="secondary" data-nav-group="operations" aria-current={panel === "billing" ? "page" : undefined} onClick={() => setPanel("billing")}><Icon name="invoice" />{t("Facturación", "Billing")}</button>
       {company.netsuite_account === "5616726" && <button className="secondary" data-nav-group="operations" aria-current={panel === "credits" ? "page" : undefined} onClick={() => setPanel("credits")}><Icon name="invoice" />{t("Créditos y Retornos", "Credits and returns")}</button>}
       <button className="secondary" aria-current={panel === "notifications" ? "page" : undefined} onClick={() => setPanel("notifications")}><Icon name="bell" />{t("Avisos", "Notifications")}</button>
+      {isAdmin && <button className="secondary" data-nav-group="administration" aria-current={panel === "presence" ? "page" : undefined}
+        onClick={() => setPanel("presence")}><Activity/>{t("Usuarios en línea","Online users")}</button>}
       <button className="secondary" data-nav-group="administration" aria-current={panel === "team" ? "page" : undefined} onClick={() => setPanel("team")}><Icon name="people" />{t("Equipo", "Team")}</button>
       <button className="secondary" data-nav-group="operations" aria-current={panel === "route-catalog" ? "page" : undefined} onClick={() => setPanel("route-catalog")}><Icon name="route" />{t("Catálogo de rutas", "Routes")}</button>
       <button className="secondary" data-nav-group="administration" aria-current={panel === "config" ? "page" : undefined}
@@ -678,6 +683,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       {settingsPane === "system" && <Section title={t("Sistema", "System")}><p>EVA 2.0.0</p></Section>}
     </>}
     {panel === "route-catalog" && <RouteCatalogAdmin key={company.id} companyId={company.id} />}
+    {isAdmin && panel === "presence" && <OnlineUsers key={id} companyId={id}/> }
     {panel === "team" && data && <>
     <header className="eva-page-heading"><h1>{t("Equipo", "Team")}</h1></header>
     {error && <p className="eva-feedback" role="alert">{error}</p>}
