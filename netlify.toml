@@ -4,3 +4,5 @@ publish = ".next"
 
 [build.environment]
 NODE_VERSION = "22"
+# These source files contain the tenant UUID, which is an identifier rather than a credential.
+SECRETS_SCAN_OMIT_PATHS = "diagnostics/eva-certification-server-preflight.sql,diagnostics/eva-documentary-automation-preflight.sql,diagnostics/eva-score-v2-activate-accepted-run.sql,integrations/netsuite-browser/ev-open-invoice-certification.mjs,supabase/migrations/20261216150000_eva_open_invoice_certification.sql,supabase/migrations/20261216176000_eva_score_v2_reconciled.sql,tests/eva-certification-server.test.mjs,tests/eva-documentary-absence-resolution.test.mjs,tests/eva-documentary-automation.test.mjs,tests/eva-documentary-reconciliation.test.mjs,tests/eva-score-v2-reconciled.test.mjs"
