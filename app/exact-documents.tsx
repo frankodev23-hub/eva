@@ -91,11 +91,13 @@ export function ExactDocumentDialog({ companyId, document, reference, context, o
   async function preparePreview() {
     setGenerating(true); setPrintError(false);
     try {
-      const {data,error}=await documentRequest(companyId,document.number,context,document);
-      const current=data as Detail | null;
+      const {data,error}=await supabase!.rpc("eva_document_print_with_profile",{
+        c:companyId,reference:document.number,context,document_id:document.id,kind:document.kind,
+      });
+      const current=data as (Detail & {currentCompanyProfile?: import("./company-document-settings").CompanyDocumentProfile}) | null;
       if(error || !current?.document || !Array.isArray(current.lines) || !current.lines.length) throw new Error("missing_document");
       const {generateDocumentPdf}=await import("./document-pdf");
-      setPreview(generateDocumentPdf({...current.document,...current.print,lines:current.lines,commercialTotal:current.commercialLineTotal}));
+      setPreview(generateDocumentPdf({...current.document,...current.print,lines:current.lines,commercialTotal:current.commercialLineTotal,currentCompanyProfile:current.currentCompanyProfile}));
     } catch {
       setPrintError(true);
     } finally {setGenerating(false);}

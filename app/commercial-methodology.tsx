@@ -8,7 +8,7 @@ import {Badge} from "./ui/shadcn/badge";
 import {Button} from "./ui/shadcn/button";
 import {Table,TableBody,TableCell,TableHead,TableHeader,TableRow} from "./ui/shadcn/table";
 
-const factors=[
+export const commercialFactors=[
   ["volume","Volumen","100 × compras / percentil 90 de la cohorte"],
   ["frequency","Frecuencia","100 × facturas / 24"],
   ["continuity","Continuidad","100 × meses con compras / meses evaluados"],
@@ -38,10 +38,10 @@ export function CommercialMethodology(){
     <Button type="button" size="sm" variant="outline" onClick={()=>setOpen(true)}><Info/>¿Cómo se calcula EVA Commercial?</Button>
     {open&&<SharedModal title="¿Cómo se calcula EVA Commercial?" mobileSheet onClose={()=>setOpen(false)} className="max-h-dvh overflow-y-auto p-4! sm:max-w-2xl sm:p-6! [&_[data-slot=sheet-title]]:pr-9">
       <div className="grid gap-3 text-sm">
-        <p className="m-0">EVA Commercial mide importancia comercial. La política descrita está en validación.</p>
+        <p className="m-0">EVA Commercial mide la importancia comercial con la política v1.</p>
         <p className="m-0">Ventana de 365 días. Crecimiento y tendencia comparan tramos de 90 días. Cada factor tiene un límite de 0 a 100. El resultado es la media ponderada de los factores disponibles.</p>
         <Table><TableHeader><TableRow><TableHead>Factor</TableHead><TableHead>Peso</TableHead><TableHead>Fórmula</TableHead></TableRow></TableHeader>
-          <TableBody>{factors.map(([id,name,rule])=><TableRow key={id}><TableCell>{name}</TableCell><TableCell>{commercialProposal.weights[id]}%</TableCell><TableCell className="whitespace-normal">{rule}</TableCell></TableRow>)}</TableBody>
+          <TableBody>{commercialFactors.map(([id,name,rule])=><TableRow key={id}><TableCell>{name}</TableCell><TableCell>{commercialProposal.weights[id]}%</TableCell><TableCell className="whitespace-normal">{rule}</TableCell></TableRow>)}</TableBody>
         </Table>
         <p className="m-0">Para altas recientes se propone una evaluación de cinco factores con 75% de peso disponible. Requiere al menos 90 días de observación, cinco facturas y tres meses con compras. Solo se utiliza la actividad observada desde el alta.</p>
         <p className="m-0 text-muted-foreground">La clasificación comercial y la evaluación de salud financiera se consultan por separado.</p>

@@ -52,7 +52,7 @@ test("financial read preserves its contract and commercial matrix reads persiste
       insert into private.eva_intelligence_snapshots(company_id,model,policy_version,customer_id,source_run_id,
         period_start,period_end,score,coverage,factors,reliability,provisional,basis)
         select company_id,'commercial',1,internal_id,'00000000-0000-4000-8000-000000000111',
-          '2025-12-01','2026-12-01',80,100,'{}','commercial_projection',false,'{}' from customers;
+          '2025-12-01','2026-12-01',80,100,'{"volume":57,"private_hint":123}','commercial_projection',false,'{}' from customers;
       insert into private.eva_score_current values
         ('${company}','1',1,now(),jsonb_build_object('verified',true,'fresh',true,'score',80,'open',10,'capture_at',now())),
         ('${company}','2',1,now(),jsonb_build_object('verified',true,'fresh',true,'score',85,'open',10,'capture_at',now()-interval '3 days'));
@@ -62,6 +62,8 @@ test("financial read preserves its contract and commercial matrix reads persiste
     await db.exec(await read("diagnostics/eva-intelligence-read-performance-preflight.sql"));
     await db.exec(await read("supabase/migrations/20261216163000_eva_intelligence_read_performance.sql"));
     await db.exec(await read("diagnostics/eva-intelligence-read-performance-verify.sql"));
+    await db.exec(await read("supabase/migrations/20261216165000_eva_commercial_factors_read.sql"));
+    await db.exec(await read("diagnostics/eva-commercial-factors-read-verify.sql"));
     await db.exec("set role authenticated;");
     assert.deepEqual(await score(),before);
     assert.equal((await score('1')).evaluated,1);
@@ -72,6 +74,14 @@ test("financial read preserves its contract and commercial matrix reads persiste
     assert.equal((await matrix(0,'otro')).matched,0);
     assert.equal((await matrix(0,'cliente 002')).rows[0].score,null);
     assert.equal((await matrix(0,'cliente 001')).rows[0].score,80);
+    const evaluation=await value("select evaluated_at::text from eva_commercial_read($1,array['1'])",[company]);
+    const factors=(customer,c=company,version=1)=>value(
+      "select eva_commercial_factors($1,$2,$3,$4)",[c,customer,evaluation,version]);
+    assert.deepEqual((await factors("1")).factors,{volume:57});
+    assert.equal(await factors("1",company,2),null);
+    assert.equal(await factors("110"),null);
+    assert.equal(await factors("120"),null);
+    await assert.rejects(factors("1",other),{code:"42501"});
     assert.equal((await matrix(0,'','Pendiente de evaluación financiera')).matched,106);
     assert.equal((await value("select eva_commercial_matrix($1,'active','',0,'Todos')",[company])).matched,106);
     for(const [role,matched] of [[3,120],[4,110],[5,110]]){
@@ -82,7 +92,9 @@ test("financial read preserves its contract and commercial matrix reads persiste
     await login(1);
     await assert.rejects(matrix(),{code:"42501"});
     await assert.rejects(score(),{code:"42501"});
+    await assert.rejects(factors("1"),{code:"42501"});
     await db.exec("reset role;");
+    await db.exec(await read("diagnostics/eva-commercial-factors-read-revert.sql"));
     await db.exec(await read("diagnostics/eva-intelligence-read-performance-revert.sql"));
     await login(2);
     assert.deepEqual(await score(),before);

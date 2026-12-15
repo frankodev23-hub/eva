@@ -22,7 +22,7 @@ export function CustomerCard({ title, seller, location, terms, cod, actions, tab
   const t = usePortalText();
   const labels = {
     summary: t("Resumen", "Summary"), invoices: t("Facturas", "Invoices"), credits: t("Créditos", "Credits"),
-    history: t("Historial", "History"), comments: t("Comentarios", "Comments"),health:t("Salud financiera","Financial health"),
+    history: t("Historial", "History"), comments: t("Comentarios", "Comments"),health:t("Evaluación del cliente","Customer assessment"),
   };
   return <SharedModal title={title} onClose={onClose} guard={guard} hideTitle mobileSheet
     closeLabel={t("Cerrar ficha", "Close customer card")} className={`${styles.shell} sm:max-w-4xl`}>
@@ -49,7 +49,7 @@ export function CustomerCard({ title, seller, location, terms, cod, actions, tab
     <Tabs value={tab} onValueChange={(value) => onTabChange(value as CustomerTab)} className={styles.tabs}>
       <TabsList aria-label={t("Secciones del cliente", "Customer sections")} className={styles.tabList}>
         {customerTabs.filter(key=>key!=="health"||showHealth).map((key) => <TabsTrigger key={key} value={key}>
-          {key==="health"&&<HeartPulse aria-hidden="true"/>}{labels[key]}
+          {key==="health"&&<HeartPulse aria-hidden="true"/>}<span>{labels[key]}</span>
         </TabsTrigger>)}
       </TabsList>
       <ScrollArea className={styles.scroll}>

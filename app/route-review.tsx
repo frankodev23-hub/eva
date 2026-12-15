@@ -65,12 +65,15 @@ export function ReceivablesRouteWorkspace({companyId,deliveries}:{companyId:stri
   </Tabs>;
 }
 
-function RouteReviewTable({companyId,outstanding=false}:{companyId:string;outstanding?:boolean}) {
+export function RouteReviewTable({companyId,outstanding=false}:{companyId:string;outstanding?:boolean}) {
   const [dates,setDates]=useState(()=>({from:businessDay(),to:businessDay()}));
   const [filters,setFilters]=useState<Record<string,string>>({});
   const [search,setSearch]=useState<Record<string,string>>({});
   const [page,setPage]=useState(0);
+  const [plannedPage,setPlannedPage]=useState(0);
+  const [planned,setPlanned]=useState<{key:string; rows:{day:string;sheet_id:string;sheet_name:string;route:string;documents:number}[];error?:string}>();
   const [revision,reload]=useState(0);
+  const plannedKey = JSON.stringify([companyId,dates.from,dates.to,plannedPage,revision]);
   const [status,setStatus]=useState<{rows:ReviewRow[];busy:boolean;error?:string;installed?:boolean}>({rows:[],busy:true});
   const [selection,setSelection]=useState<string[]>([]);
   const [sorting,setSorting]=useState<SortingState>([]);
@@ -92,6 +95,16 @@ function RouteReviewTable({companyId,outstanding=false}:{companyId:string;outsta
     });
     return ()=>controller.abort();
   },[companyId,dates,filters,outstanding,page,revision,invalid]);
+  useEffect(()=>{
+    if(!supabase||invalid||outstanding)return;
+    const controller=new AbortController();
+    void supabase.rpc("eva_unassigned_route_sheet_page",{
+      c:companyId,first_day:dates.from,last_day:dates.to,page:plannedPage,
+    }).abortSignal(controller.signal).then(({data,error})=>{
+      if(!controller.signal.aborted)setPlanned({key:plannedKey,rows:error?[]:data??[],error:error?.message});
+    });
+    return ()=>controller.abort();
+  },[companyId,dates,invalid,outstanding,plannedPage,plannedKey]);
   useEffect(()=>{
     if(active||writing)return;
     const refresh=()=>reload(value=>value+1);
@@ -180,13 +193,31 @@ function RouteReviewTable({companyId,outstanding=false}:{companyId:string;outsta
   }
   return <section aria-label={outstanding?"Pendientes de revisión":"Hojas de ruta"} className="grid min-w-0 gap-3">
     <div className="flex flex-wrap items-center gap-2">
-      <DatePicker label="Fecha de ruta" value={dates.from} onChange={value=>{if(value){setDates({from:value,to:value});setPage(0);}}}/>
-      <DateRangePicker from={dates.from} to={dates.to} clearable={false} onApply={(from,to)=>{setDates({from,to});setPage(0);}}/>
+      <DatePicker label="Fecha de ruta" value={dates.from} onChange={value=>{if(value){setDates({from:value,to:value});setPage(0);setPlannedPage(0);}}}/>
+      <DateRangePicker from={dates.from} to={dates.to} clearable={false} onApply={(from,to)=>{setDates({from,to});setPage(0);setPlannedPage(0);}}/>
       <Button variant="outline" onClick={()=>setSettings(true)}>Filtros y columnas</Button>
       <Button variant="outline" onClick={()=>reload(value=>value+1)}>Actualizar</Button>
       <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" disabled={!rows.length||status.busy||invalid}><Download/>Exportar página</Button></DropdownMenuTrigger>
         <DropdownMenuContent>{(["csv","xlsx","pdf"] as const).map(format=><DropdownMenuItem key={format} onSelect={()=>void exportPage(format)}>{format.toUpperCase()}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>
     </div>
+    {!outstanding && !invalid && planned?.key===plannedKey && (planned.error || planned.rows.length>0 || plannedPage>0) &&
+      <section className="grid min-w-0 gap-2 rounded-md border p-3">
+        <h3 className="m-0 text-sm font-semibold">Hojas sin conductor asignado</h3>
+        {planned.error ? <p role="alert" className="m-0 text-sm text-destructive">No se pudieron consultar las hojas pendientes de asignaci?n.</p>
+          : <ul className="m-0 grid list-none gap-1 p-0">
+            {planned.rows.slice(0,25).map(row=><li key={JSON.stringify([row.day,row.sheet_id])} className="flex flex-wrap items-center gap-2 border-b py-2 text-sm last:border-b-0">
+              <strong>{row.sheet_name || row.route || row.sheet_id}</strong>
+              <time dateTime={row.day}>{row.day}</time>
+              <span className="text-muted-foreground">{row.documents} {row.documents===1?"documento autorizado":"documentos autorizados"}</span>
+              <Badge variant="outline">Sin asignaci?n</Badge>
+            </li>)}
+          </ul>}
+        {(plannedPage>0||planned.rows.length>25)&&<div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="outline" disabled={!plannedPage} onClick={()=>setPlannedPage(plannedPage-1)}>Anterior</Button>
+          <Button type="button" size="sm" variant="outline" disabled={planned.rows.length<=25} onClick={()=>setPlannedPage(plannedPage+1)}>Siguiente</Button>
+        </div>}
+      </section>}
+
     {filters.sheet&&<Button variant="ghost" size="sm" className="w-fit" onClick={()=>{
       setFilters(previous=>({...previous,sheet:""}));setSearch(previous=>({...previous,sheet:""}));setPage(0);
     }}>Todas las hojas de la fecha</Button>}

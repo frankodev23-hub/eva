@@ -23,7 +23,7 @@ export function ReceivablesCharts({rows,today,onFilter}:{rows:PortfolioRow[];tod
     current:t("Corriente","Current"),overdue:t("Vencido","Overdue"),unknown:t("Sin vencimiento","No due date"),balance:t("Saldo abierto","Open balance"),
   };
   const config={
-    current:{label:labels.current,color:"var(--finance-current)"},
+    current:{label:labels.current,color:"var(--finance-current-chart)"},
     overdue:{label:labels.overdue,color:"var(--finance-overdue)"},
     unknown:{label:labels.unknown,color:"var(--chrome-muted)"},
     balance:{label:labels.balance,color:"var(--finance-open)"},
@@ -76,7 +76,7 @@ export function ReceivablesCharts({rows,today,onFilter}:{rows:PortfolioRow[];tod
   });
   const percent=(amount:number,total:number)=>total?new Intl.NumberFormat(t("es","en"),{style:"percent",maximumFractionDigits:1}).format(amount/total):"—";
   const donut=[
-    {key:"current",name:labels.current,balance:totals.currentTotal,fill:"var(--finance-current)"},
+    {key:"current",name:labels.current,balance:totals.currentTotal,fill:"var(--finance-current-chart)"},
     {key:"overdue",name:labels.overdue,balance:totals.overdueTotal,fill:"var(--finance-overdue)"},
     {key:"unknown",name:labels.unknown,balance:totals.unknownTotal,fill:"var(--chrome-muted)"},
   ];
@@ -119,12 +119,18 @@ export function ReceivablesCharts({rows,today,onFilter}:{rows:PortfolioRow[];tod
       <TabsContent value="balance" className="grid min-w-0 gap-3 md:grid-cols-2">
     <Card className="min-w-0 gap-2 py-3 shadow-none"><CardContent className="grid min-w-0 gap-2 px-3">
       <h3 className="m-0 text-sm font-semibold">{t("Composición de cartera","Portfolio composition")}</h3>
-      <ChartContainer config={config} className={chartHeight}><PieChart accessibilityLayer>
+      <ChartContainer config={config} className={chartHeight}><PieChart accessibilityLayer aria-label={formatMoney(totals.open)}>
         <ChartTooltip content={<ChartTooltipContent hideLabel formatter={(value)=><span className="tabular-nums">{formatMoney(Number(value))} · {percent(Number(value),totals.open)}</span>}/>}/>
         <Pie isAnimationActive={false} data={donut} dataKey="balance" nameKey="name" innerRadius="55%" outerRadius="84%"
           onClick={(_,index)=>{const item=donut[index];if(item)onFilter({field:"aging",key:item.key,label:item.name});}}>
           {donut.map(item=><Cell key={item.key} fill={item.fill} className="cursor-pointer"/>)}
-          <Label position="center" value={formatMoney(totals.open)} className="fill-foreground text-sm font-semibold tabular-nums"/>
+          <Label position="center" content={({ viewBox }) => {
+            if (!viewBox || !("cx" in viewBox) || viewBox.innerRadius == null) return null;
+            const value = formatMoney(totals.open);
+            const fontSize = Math.min(16, (viewBox.innerRadius * 1.7) / (value.length * 0.64));
+            return <text x={viewBox.cx} y={viewBox.cy} textAnchor="middle" dominantBaseline="central"
+              fontSize={fontSize} className="fill-foreground font-semibold tabular-nums"><title>{value}</title>{value}</text>;
+          }}/>
         </Pie>
         <ChartLegend content={<ChartLegendContent nameKey="key"/>}/>
       </PieChart></ChartContainer>

@@ -191,6 +191,20 @@ test("exact invoice and credit lookup preserves context, exclusions, route valid
     `);
     await db.exec(await read("supabase/migrations/20261215203000_eva_document_print_detail.sql"));
     await db.exec(await read("diagnostics/eva-document-print-detail-verify.sql"));
+    await db.exec("revoke execute on function public.eva_customer_product_history(uuid,text,text,date,date,integer) from public; grant execute on function public.eva_customer_product_history(uuid,text,text,date,date,integer) to authenticated,service_role");
+    await db.exec(await read("supabase/migrations/20261216172000_eva_customer_product_catalog_names.sql"));
+    await db.exec(await read("diagnostics/eva-customer-product-catalog-names-verify.sql"));
+    await run("update eva_compact.sales_details_line set item_name=99999 where doc=10");
+    const purchases = term => run("select code,description from eva_customer_product_history($1,'1',$2,null,null,0)",[company,term]);
+    for (const term of ["ITEM101","Catalog product"]) {
+      const matches=await purchases(term);
+      assert.ok(matches.some(({code,description})=>code==="ITEM101" && description==="Catalog product"));
+    }
+    await role("outsider");
+    assert.deepEqual(await purchases("ITEM101"),[]);
+    await role("owner");
+    await db.exec(await read("diagnostics/eva-customer-product-catalog-names-revert.sql"));
+    await run("update eva_compact.sales_details_line set item_name=1 where doc=10");
     const printable = async (number, context, id, kind) => (await run(
       "select eva_document_print_detail($1,$2,$3,$4,$5) data",[company,number,context,id,kind]))[0].data;
     const invoicePrint=await printable("INV10","sales","10","invoice");

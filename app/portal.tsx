@@ -19,6 +19,7 @@ import { createPortal } from "react-dom";
 import { action, message, supabase } from "./client";
 import { CustomerCatalog } from "./customer-catalog";
 import { Billing } from "./billing";
+import { CompanyDocumentSettings } from "./company-document-settings";
 import { LocationSettings } from "./location-settings";
 import { DriverWorkspace, SellerDeliveries } from "./driver-workspace";
 import { LogisticsCenter } from "./logistics-center";
@@ -647,7 +648,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
         {settingsSections.map(([value, label]) => <InternalTab key={value} active={settingsPane === value}
           onClick={() => setSettingsPane(value)}>{label}</InternalTab>)}
       </div>
-      {settingsPane === "general" && <Section title={t("Empresa", "Company")}><p>{company.name}</p></Section>}
+      {settingsPane === "general" && (isAdmin ? <CompanyDocumentSettings key={id} companyId={id}/> : <Section title={t("Empresa", "Company")}><p>{company.name}</p></Section>)}
       {settingsPane === "netsuite" && (hasNetSuiteSettings ? <div>
         <SyncPublicationIndicator companyId={id} />
         <div className="eva-settings-grid">

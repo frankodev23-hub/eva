@@ -5,12 +5,13 @@ import { supabase } from "./client";
 import { Icon } from "./eva-icon";
 import { Button } from "./ui/shadcn/button";
 import { Input } from "./ui/shadcn/input";
-import { ChevronDown, Search } from "lucide-react";
+import { ChevronDown, Download, Search } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/shadcn/table";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/shadcn/collapsible";
 import { Label } from "./ui/shadcn/label";
 import { DateRangePicker } from "./ui/date-picker";
 import { usePortalText } from "./account-menu";
+import { downloadChartFile } from "./sales-chart-export";
 import { importProductSalesCsv } from "./product-sales";
 
 export function ProductSalesImport({ companyId }: { companyId: string }) {
@@ -83,6 +84,8 @@ export function CustomerProductSales({ companyId, customerId }: { companyId: str
   const [rows, setRows] = useState<Purchase[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState(false);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -111,22 +114,63 @@ export function CustomerProductSales({ companyId, customerId }: { companyId: str
     const name = description?.trim();
     return name && (name !== code || !/^\d+$/.test(name)) ? name : t("Nombre no disponible","Name unavailable");
   };
+  async function exportPurchases() {
+    if (!supabase || exporting) return;
+    setExporting(true);
+    setExportError(false);
+    try {
+      const quote = (value: string | number | null | undefined) => {
+        if (value == null) return '""';
+        const text = String(value);
+        const safe = typeof value === "string" && /^[\s]*[=+@-]/.test(text) ? "'" + text : text;
+        return '"' + safe.replaceAll('"', '""') + '"';
+      };
+      const lines = [[t("C?digo", "Code"), t("Nombre del producto", "Product name"),
+        t("Cantidad", "Quantity"), t("Unidad", "Unit"), t("Precio unitario", "Unit price"),
+        t("Fecha", "Date"), t("Documento", "Document"), "Total"].map(quote).join(",")];
+      for (let index = 0; index <= 10_000; index++) {
+        const { data, error } = await supabase.rpc("eva_customer_product_history", {
+          c: companyId, k: customerId, term: filter.query, first_day: filter.from || null,
+          last_day: filter.to || null, page: index,
+        });
+        if (error || !Array.isArray(data)) throw new Error("Product history export failed");
+        const batch = data as Purchase[];
+        for (const row of batch.slice(0, size)) {
+          if (row.quantity !== 0) lines.push([row.code, nameOf(row), row.quantity, unitOf(row),
+            row.unit_price, row.sale_date, row.invoice, row.total].map(quote).join(","));
+        }
+        if (batch.length <= size) {
+          downloadChartFile(new Blob(["\uFEFF", lines.join("\r\n")], {type:"text/csv;charset=utf-8"}), "eva-productos.csv");
+          return;
+        }
+      }
+      throw new Error("Product history exceeds the exportable range");
+    } catch {
+      setExportError(true);
+    } finally {
+      setExporting(false);
+    }
+  }
   return <section className="@container min-w-0 space-y-2" data-eva-query-controls>
     <form data-slot="purchase-filters" className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); apply(filter.from,filter.to); }}>
       <div className="min-w-0 flex-1 basis-40">
-        <Label htmlFor="purchase-query" className="mb-1 text-xs">{t("Producto, factura o vendedor","Product, invoice or sales rep")}</Label>
+        <Label htmlFor="purchase-query" className="mb-1 text-xs">{t("C?digo, nombre, factura o vendedor","Code, name, invoice or sales rep")}</Label>
         <Input id="purchase-query" type="search" maxLength={160} value={query} onChange={(event)=>setQuery(event.target.value)} />
       </div>
       <DateRangePicker from={filter.from} to={filter.to} onApply={apply} />
       <Button type="submit" variant="outline" size="sm" className="border-border"><Search />{t("Filtrar","Filter")}</Button>
+      <Button type="button" variant="outline" size="sm" disabled={exporting || loading || Boolean(error) || !rows.length} onClick={() => void exportPurchases()}>
+        <Download />{exporting ? t("Exportando?","Exporting?") : t("Exportar CSV","Export CSV")}
+      </Button>
     </form>
+    {exportError && <p role="alert" className="text-sm text-destructive">{t("No se pudo exportar el historial completo.","Could not export the complete history.")}</p>}
     {loading ? <p role="status" className="text-sm">{t("Cargando compras…","Loading purchases…")}</p>
       : error ? <p role="alert" className="text-sm text-destructive">{t("No se pudo consultar el historial de productos.","Could not load product history.")}</p>
       : !rowsToShow.length ? <p className="text-sm text-muted-foreground">{t("Sin compras para estos filtros.","No purchases match these filters.")}</p>
       : <Table aria-label={t("Historial de productos comprados","Product purchase history")} className="table-fixed border-collapse text-xs" containerProps={{ className:"rounded-md border border-border" }}>
         <TableHeader><TableRow className="border-border">
           <TableHead scope="col" className="hidden @min-[660px]:table-cell">{t("Código","Code")}</TableHead>
-          <TableHead scope="col" className="w-[48%] @min-[660px]:w-1/4">{t("Producto","Product")}</TableHead>
+          <TableHead scope="col" className="w-[48%] @min-[660px]:w-1/4">{t("Nombre del producto","Product name")}</TableHead>
           <TableHead scope="col" className="whitespace-normal text-right">{t("Cantidad","Quantity")}</TableHead>
           <TableHead scope="col" className="hidden @min-[660px]:table-cell">{t("Unidad","Unit")}</TableHead>
           <TableHead scope="col" className="hidden whitespace-normal text-right @min-[660px]:table-cell">{t("Precio unitario","Unit price")}</TableHead>

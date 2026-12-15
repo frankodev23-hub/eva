@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Download, Eye, HeartPulse, Info } from "lucide-react";
+import { ChartNoAxesCombined, Download, Eye, HeartPulse, Info } from "lucide-react";
 import { Cell, Pie, PieChart } from "recharts";
 import { supabase } from "./client";
 import { CustomerStatusFilter, type CustomerStatus } from "./customer-status";
 import { CustomerRiskMatrix, type MatrixPoint } from "./customer-risk-matrix";
-import { CommercialBadge, CommercialMethodology } from "./commercial-methodology";
-import { readCommercialHistory, useCommercial } from "./commercial-reader";
+import { CommercialBadge, CommercialMethodology, commercialFactors } from "./commercial-methodology";
+import { commercialProposal } from "./customer-financial-intelligence";
+import { readCommercialFactors, readCommercialHistory, useCommercial } from "./commercial-reader";
 import { downloadChartFile, tableWorkbook } from "./sales-chart-export";
 import { SharedModal } from "./shared-modal";
 import { RecordPagination } from "./ui/record-pagination";
@@ -86,9 +87,22 @@ function QueryMessage({query}:{query:ReturnType<typeof useScore>}) {
   return null;
 }
 
-export function FinancialScoreDetail({companyId,customerId}:{companyId:string;customerId:string}) {
-  const query=useScore(companyId,customerId);
+function CommercialAssessment({companyId,customerId}:{companyId:string;customerId:string}) {
   const commercial=useCommercial(companyId,[customerId]);
+  const evaluation=commercial?.rows?.get(customerId);
+  const evaluatedAt=evaluation?.evaluated_at;
+  const version=evaluation?.policy_version;
+  const [details,setDetails]=useState<{key:string;data?:Awaited<ReturnType<typeof readCommercialFactors>>;error?:true}>();
+  const detailKey=JSON.stringify([companyId,customerId,evaluatedAt,version]);
+  const currentDetails=details?.key===detailKey?details:undefined;
+  useEffect(()=>{
+    if(!evaluatedAt||version==null)return;
+    const controller=new AbortController();
+    void readCommercialFactors(companyId,customerId,evaluatedAt,version,controller.signal)
+      .then(data=>{if(!controller.signal.aborted)setDetails({key:detailKey,data});})
+      .catch(()=>{if(!controller.signal.aborted)setDetails({key:detailKey,error:true});});
+    return ()=>controller.abort();
+  },[companyId,customerId,evaluatedAt,version,detailKey]);
   const [commercialHistory,setCommercialHistory]=useState<{
     key:string;rows?:Awaited<ReturnType<typeof readCommercialHistory>>;error?:true;
   }>();
@@ -101,30 +115,53 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
       setCommercialHistory({key:historyKey,rows});
     }catch{setCommercialHistory({key:historyKey,error:true});}
   }
+  return <Card className="min-w-0 gap-3 p-3 shadow-none">
+    <h3 className="flex items-center gap-2 font-semibold"><ChartNoAxesCombined className="size-4 shrink-0" aria-hidden="true"/>
+      EVA Commercial — Importancia comercial</h3>
+    <div className="flex flex-wrap items-center gap-2">
+      {!commercial?<span role="status">Consultando EVA Commercial…</span>:commercial.error?<span role="alert">No se pudo consultar EVA Commercial.</span>:
+        <CommercialBadge score={evaluation?.score??null}/>}<CommercialMethodology/>
+      {evaluation&&<Button type="button" size="sm" variant="outline"
+        disabled={!!visibleHistory&&!visibleHistory.rows&&!visibleHistory.error}
+        onClick={()=>void showCommercialHistory()}>Histórico comercial</Button>}
+    </div>
+    {evaluation&&<>
+      <p className="m-0 text-xs text-muted-foreground">Evaluado {date(evaluation.evaluated_at)} · v{evaluation.policy_version}
+        {" · Período "}{evaluation.period_start} a {evaluation.period_end} (excluido)</p>
+      {!currentDetails?<p role="status" className="text-sm">Consultando factores comerciales…</p>:
+        currentDetails.error?<p role="alert" className="text-sm">No se pudieron consultar los factores comerciales.</p>:
+        currentDetails.data?<Table><TableHeader><TableRow><TableHead>Factor comercial</TableHead><TableHead>Peso</TableHead><TableHead>Puntos</TableHead></TableRow></TableHeader>
+          <TableBody>{commercialFactors.map(([id,label])=><TableRow key={id}><TableCell>{label}</TableCell>
+            <TableCell>{currentDetails.data?.policy_version===1?commercialProposal.weights[id]+"%":"—"}</TableCell>
+            <TableCell>{currentDetails.data?.factors[id]?.toLocaleString("es",{maximumFractionDigits:2})??"—"}</TableCell></TableRow>)}</TableBody>
+        </Table>:<p className="text-sm text-muted-foreground">El detalle de los factores comerciales aún no está disponible.</p>}
+    </>}
+    {visibleHistory?.error&&<p role="alert" className="m-0 text-sm">No se pudo consultar el histórico comercial.</p>}
+    {!!visibleHistory?.rows?.length&&<Table><TableHeader><TableRow><TableHead>Período comercial</TableHead><TableHead>Puntaje</TableHead><TableHead>Política</TableHead></TableRow></TableHeader>
+      <TableBody>{visibleHistory.rows.map(row=><TableRow key={JSON.stringify([row.period_end,row.evaluated_at,row.policy_version])}>
+        <TableCell>{row.period_start} a {row.period_end} (excluido)</TableCell><TableCell>{row.score}</TableCell><TableCell>v{row.policy_version}</TableCell>
+      </TableRow>)}</TableBody></Table>}
+  </Card>;
+}
+
+export function FinancialScoreDetail({companyId,customerId}:{companyId:string;customerId:string}) {
+  const query=useScore(companyId,customerId);
   const data=query?.data;
   const row=data?.rows[0];
   const policy=row?.evaluated_policy??data?.policy;
   const metrics=row?.metrics;
   const observed=Boolean(metrics?.fresh&&metrics.verified);
   const factorWeights=policy?.settings.factors.reduce((sum,[id,,weight])=>sum+(observed&&metrics?.factors[id]!=null?weight:0),0)??0;
-  return <div className="grid min-w-0 gap-3">
-    <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-medium">EVA Commercial</span>
-      {!commercial?<span role="status">Consultando EVA Commercial…</span>:commercial.error?<span role="alert">No se pudo consultar EVA Commercial.</span>:
-        <CommercialBadge score={commercial?.rows?.get(customerId)?.score??null}/>}<CommercialMethodology/>
-      {commercial?.rows?.has(customerId)&&<Button type="button" size="sm" variant="outline"
-        disabled={!!visibleHistory&&!visibleHistory.rows&&!visibleHistory.error}
-        onClick={()=>void showCommercialHistory()}>Histórico comercial</Button>}
-    </div>
-    {visibleHistory?.error&&<p role="alert" className="m-0 text-sm">No se pudo consultar el histórico comercial.</p>}
-    {!!visibleHistory?.rows?.length&&<Table><TableHeader><TableRow><TableHead>Período comercial</TableHead><TableHead>Puntaje</TableHead><TableHead>Política</TableHead></TableRow></TableHeader>
-      <TableBody>{visibleHistory.rows.map(row=><TableRow key={JSON.stringify([row.period_end,row.evaluated_at,row.policy_version])}>
-        <TableCell>{row.period_start} a {row.period_end} (excluido)</TableCell><TableCell>{row.score}</TableCell><TableCell>v{row.policy_version}</TableCell>
-      </TableRow>)}</TableBody></Table>}
+  return <div className="grid min-w-0 gap-4">
+    <CommercialAssessment companyId={companyId} customerId={customerId}/>
+    <Card className="min-w-0 gap-3 p-3 shadow-none">
+    <h3 className="flex items-center gap-2 font-semibold"><HeartPulse className="size-4 shrink-0" aria-hidden="true"/>
+      EVA Score — Salud financiera</h3>
     <QueryMessage query={query}/>
-    {data&&!row&&<p className="m-0 text-sm">La evaluación financiera no está disponible para este cliente.</p>}
+    {data&&!row&&<p className="m-0 text-sm">Evaluación financiera pendiente</p>}
     {data&&row&&policy&&<>
     <div className="flex flex-wrap items-center gap-2"><ScoreBadge row={row}/>{row.points!=null&&<Badge variant="secondary">Evaluación provisional</Badge>}<ScorePolicyDialog policy={data.policy}/></div>
-    {row.points==null&&<p className="m-0 text-sm text-muted-foreground">La evaluación está pendiente de información financiera verificable.</p>}
+    {row.points==null&&<p className="m-0 text-sm text-muted-foreground">Evaluación financiera pendiente</p>}
     <div className="grid grid-cols-2 gap-2">{[["EVA Score",row.points==null?"Sin evaluación":value(row.points)],["EVA Confidence",value(metrics?.confidence,"%")]].map(([label,number])=>
       <Card key={label} className="gap-1 p-2 shadow-none"><span className="break-words text-xs text-muted-foreground">{label}</span><strong className="tabular-nums">{number}</strong></Card>)}</div>
     {metrics&&<Progress value={metrics.confidence} aria-label="Cobertura verificada"/>}
@@ -140,6 +177,7 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
       {[...data.history].reverse().map(item=><li key={item.business_day+"-"+item.policy_version}>{item.business_day} · v{item.policy_version} · {value(item.score)}</li>)}
     </ul></details>}
     </>}
+    </Card>
   </div>;
 }
 
@@ -156,12 +194,17 @@ async function readMatrix(companyId:string,state:CustomerStatus,search:string,pa
 function CommercialMatrixPanel({companyId,state,search,onOpen}:{companyId:string;state:CustomerStatus;search:string;onOpen:(id:string)=>void}){
   const [filter,setFilter]=useState("Todos");
   const [page,setPage]=useState(0);
+  const [commercialTotal,setCommercialTotal]=useState<number>();
   const [result,setResult]=useState<{key:string;data?:MatrixPage;error?:boolean}>();
   const key=JSON.stringify([companyId,state,search,page,filter]);
   useEffect(()=>{
     const controller=new AbortController();
     void readMatrix(companyId,state,search,page,filter,controller.signal)
-      .then(data=>{if(!controller.signal.aborted)setResult({key,data});})
+      .then(data=>{
+        if(controller.signal.aborted)return;
+        setResult({key,data});
+        if(filter==="Todos")setCommercialTotal(data.matched);
+      })
       .catch(()=>{if(!controller.signal.aborted)setResult({key,error:true});});
     return ()=>controller.abort();
   },[companyId,state,search,page,filter,key]);
@@ -179,6 +222,11 @@ function CommercialMatrixPanel({companyId,state,search,onOpen}:{companyId:string
     return [...rows.values()];
   }
   return <div className="grid gap-2 min-w-0">
+    <Card className="gap-1 p-3 shadow-none">
+      <h3 className="m-0 flex items-center gap-2 text-sm font-semibold"><ChartNoAxesCombined className="size-4" aria-hidden="true"/>EVA Commercial — Importancia comercial</h3>
+      <span className="text-xs text-muted-foreground">Clientes con evaluación comercial en el filtro</span>
+      <strong className="tabular-nums">{commercialTotal??"—"}</strong>
+    </Card>
     {!current&&<p role="status">Consultando matriz comercial…</p>}
     {current?.error&&<p role="alert">No se pudo consultar la matriz comercial.</p>}
     {data&&<CustomerRiskMatrix points={data.rows} onOpen={onOpen} loadAll={loadAll} filter={filter}
@@ -231,7 +279,7 @@ export function FinancialScoreDashboard({companyId,onOpenCustomer}:{companyId:st
   }
   return <section aria-label="Salud de clientes" className="grid min-w-0 gap-3">
     <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="m-0 flex items-center gap-2 text-base font-semibold"><HeartPulse className="size-4"/>Salud de clientes</h2>
-      {data&&<ScorePolicyDialog policy={data.policy}/>}</div>
+    </div>
     <form className="flex flex-wrap items-end gap-2" onSubmit={event=>{event.preventDefault();setPage(0);setSearch(input.trim());}}>
       <CustomerStatusFilter value={state} onChange={next=>{setState(next);setPage(0);}}/>
       <Input aria-label="Buscar cliente, vendedor, ruta o locación" className="w-full sm:w-64" value={input} onChange={event=>setInput(event.target.value)} maxLength={120} placeholder="Cliente, vendedor, ruta o locación"/>
@@ -239,6 +287,10 @@ export function FinancialScoreDashboard({companyId,onOpenCustomer}:{companyId:st
     </form>
     {exportError&&<p role="alert">No se pudo completar la exportación.</p>}
     <CommercialMatrixPanel key={JSON.stringify([companyId,state,search])} companyId={companyId} state={state} search={search} onOpen={onOpenCustomer}/>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="m-0 flex items-center gap-2 text-sm font-semibold"><HeartPulse className="size-4" aria-hidden="true"/>EVA Score — Salud financiera</h3>
+      {data&&<ScorePolicyDialog policy={data.policy}/>}
+    </div>
     <QueryMessage query={query}/>
     {data&&<>
       {data.evaluated<data.matched&&<p className="m-0 text-sm text-muted-foreground">Los clientes con información insuficiente tienen la evaluación pendiente de información financiera verificable.</p>}
@@ -275,7 +327,7 @@ export function FinancialScoreDashboard({companyId,onOpenCustomer}:{companyId:st
         <RecordPagination page={page} hasNext={(page+1)*25<data.matched} onChange={setPage}/>
       </Card>
     </>}
-    {selected&&<SharedModal title={"Salud financiera · "+selected.name} mobileSheet onClose={()=>setSelected(undefined)} className="max-h-dvh overflow-y-auto sm:max-w-3xl">
+    {selected&&<SharedModal title={"Evaluación del cliente · "+selected.name} mobileSheet onClose={()=>setSelected(undefined)} className="max-h-dvh overflow-y-auto sm:max-w-3xl">
       <FinancialScoreDetail companyId={companyId} customerId={selected.internal_id}/>
     </SharedModal>}
   </section>;

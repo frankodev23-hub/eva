@@ -17,6 +17,8 @@ export type PrintableDocument = {
   amount?: number | null; subtotal?: number | null; tax?: number | null; discount?: number | null;
   commercialTotal?: number | null;
   conditions?: string[]; lines: PrintableLine[];
+  companyIdentityIsCurrent?: boolean;
+  currentCompanyProfile?: {fields:Record<string,string>;logo:string|null};
 };
 
 const margin = 36;
@@ -37,8 +39,16 @@ function heading(pdf: jsPDF, doc: PrintableDocument, credit: boolean) {
   if (credit) pdf.text("Credit Memo",365,52);
   else pdf.text("Invoice",576,58,{align:"right"});
   pdf.setFont("helvetica","normal").setFontSize(10);
-  pdf.text(doc.company || "",doc.logo ? 116 : margin,46);
-  if (doc.companyAddress) pdf.text(pdf.splitTextToSize(doc.companyAddress,235),doc.logo ? 116 : margin,60);
+  const identityX = doc.logo ? 116 : margin;
+  if (doc.companyIdentityIsCurrent) {
+    pdf.setFontSize(7).text("Current company information",identityX,33);
+    pdf.setFontSize(9).text(doc.company || "",identityX,46,{maxWidth:230});
+    if(doc.companyAddress) pdf.setFontSize(7).text(pdf.splitTextToSize(doc.companyAddress,230).slice(0,7),identityX,59);
+  } else {
+    pdf.text(doc.company || "",identityX,46);
+    if (doc.companyAddress) pdf.text(pdf.splitTextToSize(doc.companyAddress,235),identityX,60);
+  }
+  pdf.setFontSize(10);
   if (!credit) {
     pdf.text("#"+doc.number,576,89,{align:"right"});
     if (doc.date) pdf.text(doc.date,576,109,{align:"right"});
@@ -113,6 +123,16 @@ function creditMemo(pdf: jsPDF, doc: PrintableDocument) {
 }
 
 export function generateDocumentPdf(doc: PrintableDocument) {
+  const profile=doc.currentCompanyProfile;
+  if(profile && !doc.companyAddress && !doc.logo) {
+    const fields=profile.fields;
+    const name=fields.tradeName || fields.legalName;
+    if(name || profile.logo) doc={...doc,company:name || doc.company,companyIdentityIsCurrent:true,
+      companyAddress:[fields.address,fields.address2,[fields.city,fields.region,fields.postalCode,fields.country].filter(Boolean).join(" "),
+        [fields.phone,fields.phone2,fields.email,fields.website].filter(Boolean).join(" | "),
+        fields.taxId ? "Tax ID: "+fields.taxId : ""].filter(Boolean).join("\n"),
+      logo:profile.logo?"data:image/png;base64,"+profile.logo:null};
+  }
   const pdf=new jsPDF({unit:"pt",format:"letter",compress:true});
   pdf.setProperties({title:doc.number,subject:"EVA document reconstruction"});
   if(doc.kind==="credit") creditMemo(pdf,doc); else invoice(pdf,doc);
@@ -126,6 +146,12 @@ export function generateDocumentPdf(doc: PrintableDocument) {
     pdf.setFont("helvetica","normal").setFontSize(8).setTextColor(65);
     pdf.text(`${page} of ${pages}`,572,742,{align:"right"});
     pdf.text("EVA reconstruction · Missing fields shown as —",572,756,{align:"right"});
+    const profile=doc.currentCompanyProfile;
+    const fields=profile?.fields;
+    if(fields?.footer) {
+      pdf.setFontSize(7);
+      pdf.text(pdf.splitTextToSize("Current company footer: " + fields.footer,width),margin,777);
+    }
     if(doc.lines.some(catalogDescription))pdf.text("Descriptions may reflect the current item catalog",572,767,{align:"right"});
   }
   return pdf.output("blob");

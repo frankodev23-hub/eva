@@ -24,7 +24,7 @@
 .actions { margin-top: .6rem; }
 .actions a[data-variant="outline"] { color: var(--chrome-foreground); text-decoration: none; border-color: var(--chrome-border); }
 .tabs { flex: 1; min-height: 0; gap: 0; }
-.tabList { align-self: start; max-width: calc(100% - 1rem); margin: .6rem .5rem; flex: none; }
+.tabList[data-slot="tabs-list"] { align-self: start; max-width: calc(100% - 1rem); margin: .6rem .5rem; flex: none; height: auto; }
 .tabList button[data-slot="tabs-trigger"] { min-height: 0; padding-inline: .42rem; font-size: .75rem; background: transparent; color: var(--chrome-muted); }
 .tabList button[data-state="active"] { background: var(--chrome-background); color: var(--chrome-foreground); }
 .scroll { flex: 1; min-height: 0; }
@@ -91,6 +91,7 @@
   .indicators { gap: .28rem; }
   .indicators .metric { padding: .4rem; }
   .metric dt { align-items: flex-start; font-size: .65rem; }
-  .tabList[data-slot="tabs-list"] { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); width: calc(100% - 1rem); }
-  .tabList button[data-slot="tabs-trigger"] { min-width: 0; padding-inline: .12rem; font-size: .68rem; }
+  .tabList[data-slot="tabs-list"] { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); width: calc(100% - 1rem); }
+  .tabList button[data-slot="tabs-trigger"] { min-width: 0; min-height: 2rem; height: auto; padding: .25rem .2rem; font-size: .72rem; line-height: 1.15; white-space: normal; }
+  .tabList button[data-slot="tabs-trigger"] span { min-width: 0; overflow-wrap: anywhere; }
 }

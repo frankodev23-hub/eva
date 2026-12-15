@@ -367,13 +367,13 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
             <Collapsible className="min-w-0">
               <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 sm:items-center">
                 <Button type="button" variant="link" className="h-auto min-h-7! min-w-0 justify-start whitespace-normal break-words border-0 bg-transparent p-0 text-left text-foreground" onClick={open}>{customerName(customer)}</Button>
-                {commercial?.rows?.has(customer.internal_id)&&<CommercialBadge score={commercial.rows.get(customer.internal_id)?.score??null}/>}
-                {terms !== "—" ? <Badge variant="outline" className="mt-0.5 max-w-28 whitespace-normal sm:max-w-40" data-tone={/^COD(?:\s*-?\s*HOT)?$/i.test(terms)?"success":"neutral"}>{terms}</Badge> : <span />}
+                {commercial?.rows?.has(customer.internal_id)&&<span className="hidden sm:inline"><CommercialBadge score={commercial.rows.get(customer.internal_id)?.score??null}/></span>}
+                {terms !== "—" ? <Badge variant="outline" className="mt-0.5 hidden max-w-28 sm:inline-flex whitespace-normal sm:max-w-40" data-tone={/^COD(?:\s*-?\s*HOT)?$/i.test(terms)?"success":"neutral"}>{terms}</Badge> : <span />}
               </div>
               <div className="flex min-w-0 flex-wrap items-center gap-x-2">
                 <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 text-xs text-muted-foreground">
                   <span className="min-w-0 break-words">{route !== "—" ? route : ""}</span>
-                  <div className="text-right leading-tight">
+                  <div className="hidden text-right leading-tight sm:block">
                     <span className={overdue!=null && overdue>0?"font-medium text-red-800 tabular-nums dark:text-red-200":"font-medium text-foreground tabular-nums"}>
                       {shown==null?"—":sellerMoney.format(shown)}
                     </span>
@@ -385,7 +385,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
                   <ActionTooltip label={t("Hablar con EVA","Talk to EVA")}><Button type="button" variant="ghost" size="icon" className="size-10 border-0 bg-transparent text-foreground" aria-label={t("Hablar con EVA","Talk to EVA")+" · "+customerName(customer)} onClick={()=>setFollowup({
                     internal_id:customer.internal_id,name:customerName(customer),phone:fieldValue(customer,"Phone")==="—" ? null : fieldValue(customer,"Phone"),
                   })}><MessageSquare /></Button></ActionTooltip>
-                  <CollapsibleTrigger asChild><Button type="button" variant="ghost" size="icon" className="group size-10 border-0 bg-transparent text-foreground" aria-label={t("Datos y seguimiento de","Details and follow-up for")+" "+customerName(customer)}>
+                  <CollapsibleTrigger asChild><Button type="button" variant="ghost" size="icon" className="group hidden size-10 border-0 bg-transparent text-foreground sm:inline-flex" aria-label={t("Datos y seguimiento de","Details and follow-up for")+" "+customerName(customer)}>
                     <ChevronDown className="group-data-[state=open]:rotate-180" />
                   </Button></CollapsibleTrigger>
                 </div>
@@ -404,16 +404,16 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
       <TableHeader><TableRow>
         {([["name",t("Cliente","Customer")],["route",t("Ruta","Route")],["location",t("Locación","Location")],
           ["phone",t("Teléfono","Phone")],["terms",t("Términos","Terms")],["salesrep",t("Vendedor","Sales rep")]] as const).map(([key,label])=>
-          <TableHead key={key} aria-sort={customerTableSort.key===key?customerTableSort.direction==="asc"?"ascending":"descending":"none"}>
+          <TableHead key={key} className={key==="name"||key==="route"?undefined:"hidden sm:table-cell"} aria-sort={customerTableSort.key===key?customerTableSort.direction==="asc"?"ascending":"descending":"none"}>
             <Button type="button" variant="ghost" size="sm" className="px-1" onClick={()=>toggleCustomerSort(key)}>{label}<ArrowDownUp/></Button>
           </TableHead>)}
         <TableHead>{t("Acciones","Actions")}</TableHead>
       </TableRow></TableHeader>
       <TableBody>{sortedCustomers.map(customer=><TableRow key={customer.internal_id}>
         <TableCell className="min-w-36 whitespace-normal"><Button type="button" variant="link" className="h-auto whitespace-normal px-0 text-left" onClick={()=>setDetail(customer)}>{customerName(customer)}</Button>
-          {commercial?.rows?.has(customer.internal_id)&&<CommercialBadge score={commercial.rows.get(customer.internal_id)?.score??null}/>}
+          {commercial?.rows?.has(customer.internal_id)&&<span className="hidden sm:inline"><CommercialBadge score={commercial.rows.get(customer.internal_id)?.score??null}/></span>}
         </TableCell>
-        {(["CAD Territory","Customer Location","Phone","Terms","Sales Rep"] as const).map(field=><TableCell key={field}>
+        {(["CAD Territory","Customer Location","Phone","Terms","Sales Rep"] as const).map(field=><TableCell key={field} className={field==="CAD Territory"?"whitespace-normal":"hidden sm:table-cell"}>
           {field==="Terms" && fieldValue(customer,field)!=="?" ? <Badge variant="outline">{fieldValue(customer,field)}</Badge> : fieldValue(customer,field)}
         </TableCell>)}
         <TableCell><div className="flex items-center gap-1">
@@ -432,9 +432,9 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
             {customerName(customer)}
           </button></ActionTooltip></td>
           <td data-label="Ruta">{fieldValue(customer, "CAD Territory")}</td>
-          <td data-label="Locación">{fieldValue(customer, "Customer Location")}</td>
-          <td data-label="Teléfono">{fieldValue(customer, "Phone")}</td>
-          <td data-label="Términos">{fieldValue(customer, "Terms")}</td>
+          <td data-label="Locación" className="max-sm:hidden!">{fieldValue(customer, "Customer Location")}</td>
+          <td data-label="Teléfono" className="max-sm:hidden!">{fieldValue(customer, "Phone")}</td>
+          <td data-label="Términos" className="max-sm:hidden!">{fieldValue(customer, "Terms")}</td>
           <td data-label="Acciones"><ActionTooltip label="Ver ficha"><button className="link icon-button" aria-label="Ver ficha" onClick={() => setDetail(customer)}><Icon name={"view"} /></button></ActionTooltip> {netSuiteLink(customer)}</td>
           <td data-label="Seguimiento"><ActionTooltip label="Hablar con EVA"><button className="secondary" onClick={() => setFollowup({
             internal_id: customer.internal_id, name: customerName(customer),
