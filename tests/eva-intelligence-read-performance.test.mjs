@@ -66,6 +66,11 @@ test("financial read preserves its contract and commercial matrix reads persiste
     await db.exec(await read("diagnostics/eva-commercial-factors-read-verify.sql"));
     await db.exec("set role authenticated;");
     assert.deepEqual(await score(),before);
+    await db.exec("reset role");
+    await db.exec(await read("supabase/migrations/20261216177000_eva_score_v2_read.sql"));
+    await db.exec("set role authenticated");
+    assert.deepEqual(await score(),before);
+
     assert.equal((await score('1')).evaluated,1);
     assert.equal((await matrix()).matched,107);
     assert.equal((await matrix()).rows.length,100);
@@ -94,6 +99,7 @@ test("financial read preserves its contract and commercial matrix reads persiste
     await assert.rejects(score(),{code:"42501"});
     await assert.rejects(factors("1"),{code:"42501"});
     await db.exec("reset role;");
+    await db.exec(await read("diagnostics/eva-score-v2-read-revert.sql"));
     await db.exec(await read("diagnostics/eva-commercial-factors-read-revert.sql"));
     await db.exec(await read("diagnostics/eva-intelligence-read-performance-revert.sql"));
     await login(2);

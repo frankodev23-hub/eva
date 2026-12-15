@@ -288,6 +288,34 @@ function CommercialMatrixPanel({companyId,state,search,onOpen}:{companyId:string
   </div>;
 }
 
+type ScoreAlert = {customer_id:string;customer_name:string;event_type:string;created_at:string};
+
+function ScoreAlerts({companyId,onOpenCustomer}:{companyId:string;onOpenCustomer:(id:string)=>void}) {
+  const [result,setResult]=useState<{rows?:ScoreAlert[];error?:boolean}>();
+  useEffect(()=>{
+    if(!supabase)return;
+    const request=new AbortController();
+    void supabase.rpc("eva_score_v2_inbox",{c:companyId}).abortSignal(request.signal).then(({data,error})=>{
+      if(!request.signal.aborted)setResult({rows:error?undefined:data,error:Boolean(error)});
+    });
+    return ()=>request.abort();
+  },[companyId]);
+  if(!result)return null;
+  if(result.error)return <p role="alert" className="m-0 text-sm text-destructive">No se pudieron consultar los avisos de puntaje.</p>;
+  if(!result.rows?.length)return null;
+  return <details className="rounded-md border px-3 py-2">
+    <summary className="cursor-pointer text-sm font-medium">Avisos de cambios de puntaje ({result.rows.length})</summary>
+    <ul className="m-0 grid list-none gap-1 p-0">
+      {result.rows.map(alert=><li key={alert.customer_id+alert.event_type+alert.created_at} className="flex flex-wrap items-center gap-2">
+        <Button variant="link" className="px-0" onClick={()=>onOpenCustomer(alert.customer_id)}>{alert.customer_name}</Button>
+        <Badge variant="outline" data-tone={alert.event_type==="deterioro"?"danger":"success"}>{alert.event_type}</Badge>
+        <time className="text-xs text-muted-foreground" dateTime={alert.created_at}>{date(alert.created_at)}</time>
+      </li>)}
+    </ul>
+  </details>;
+}
+
+
 export function FinancialScoreDashboard({companyId,onOpenCustomer}:{companyId:string;onOpenCustomer:(id:string)=>void}) {
   const [state,setState]=useState<CustomerStatus>("active");
   const [input,setInput]=useState("");
@@ -354,6 +382,7 @@ export function FinancialScoreDashboard({companyId,onOpenCustomer}:{companyId:st
       {data&&<ScorePolicyDialog policy={data.policy}/>}
     </div>
     <QueryMessage query={query}/>
+    {data?.policy.version===2&&<ScoreAlerts key={companyId} companyId={companyId} onOpenCustomer={onOpenCustomer}/>}
     {observations?.error&&<p role="status" className="text-sm text-muted-foreground">Exposicion observada no disponible.</p>}
     {data&&<>
       {data.evaluated<data.matched&&<p className="m-0 text-sm text-muted-foreground">Los clientes con información insuficiente tienen la evaluación pendiente de información financiera verificable.</p>}
