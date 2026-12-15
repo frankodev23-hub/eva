@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ChartNoAxesCombined, Download, Eye, HeartPulse, Info } from "lucide-react";
 import { Cell, Pie, PieChart } from "recharts";
 import { supabase } from "./client";
+import { financialExposure, type FinancialObservation } from "./financial-exposure";
 import { CustomerStatusFilter, type CustomerStatus } from "./customer-status";
 import { CustomerRiskMatrix, type MatrixPoint } from "./customer-risk-matrix";
 import { CommercialBadge, CommercialMethodology, commercialFactors } from "./commercial-methodology";
@@ -25,7 +26,7 @@ type Band = [number, string, string];
 type Factor = [string, string, number, string];
 type Policy = {version:number;effective_at:string;settings:{months:number;recent_days:number;minimum_documents:number;minimum_coverage:number;factors:Factor[];bands:Band[]}};
 type Metrics = {score:number|null;commercial:number|null;confidence:number;open:number|null;overdue:number|null;age:number|null;documents:number;
-  verified:boolean;fresh:boolean;commercial_policy_approved?:boolean;period_start:string;period_end:string;capture_at:string;missing_due:number;factors:Record<string,number|null>};
+  verified:boolean;fresh:boolean;reliability?:"provisional"|"reconciled"|"certified";commercial_policy_approved?:boolean;period_start:string;period_end:string;capture_at:string;missing_due:number;factors:Record<string,number|null>};
 type Row = {internal_id:string;name:string;location:string|null;seller:string|null;route:string|null;terms:string|null;points:number|null;
   evaluated_at:string|null;evaluated_policy:Policy|null;metrics:Metrics|null};
 type Result = {policy:Policy;rows:Row[];total:number;matched:number;evaluated:number;average:number|null;
@@ -38,6 +39,46 @@ const value=(v:number|null|undefined,suffix="")=>v==null?"—":String(v)+suffix;
 const currency=(v:number|null|undefined)=>v==null?"—":money.format(v);
 const bandOf=(score:number|null|undefined,policy:Policy|null|undefined)=>score==null?undefined:policy?.settings.bands.find(([min])=>score>=min);
 const date=(v:string|null|undefined)=>v?new Intl.DateTimeFormat("es-US",{timeZone:"America/New_York",dateStyle:"medium"}).format(new Date(v)):"—";
+
+async function readObservations(companyId:string,customers:string[],signal?:AbortSignal) {
+  if(!supabase||!customers.length)return {};
+  const request=supabase.rpc("eva_financial_observations",{c:companyId,customers});
+  const {data,error}=await (signal?request.abortSignal(signal):request);
+  if(error)throw error;
+  return data as Record<string,FinancialObservation>;
+}
+
+function useObservations(companyId:string,customerIds:string[]) {
+  const ids=JSON.stringify(customerIds);
+  const key=JSON.stringify([companyId,ids]);
+  const [result,setResult]=useState<{key:string;rows?:Record<string,FinancialObservation>;error?:boolean}>();
+  useEffect(()=>{
+    const controller=new AbortController();
+    void readObservations(companyId,JSON.parse(ids) as string[],controller.signal)
+      .then(rows=>{if(!controller.signal.aborted)setResult({key,rows});})
+      .catch(()=>{if(!controller.signal.aborted)setResult({key,error:true});});
+    return ()=>controller.abort();
+  },[companyId,ids,key]);
+  return result?.key===key?result:undefined;
+}
+
+function FinancialExposure({metrics,limited}:{metrics:FinancialObservation|null|undefined;limited:boolean}) {
+  const exposure=financialExposure(metrics);
+  if(!exposure)return null;
+  const entries=[
+    [metrics?.observed_only?"Saldo abierto observado":"Saldo abierto",currency(exposure.open)],["Saldo corriente",currency(exposure.current)],
+    ["Saldo vencido",currency(exposure.overdue)],["Porcentaje vencido",value(exposure.overduePercent,"%")],
+    ["Antigüedad ponderada",value(exposure.age," días")],["Facturas evaluables",value(exposure.documents)],
+    ["Fecha de referencia",exposure.reference??"—"],["Confiabilidad de la fuente",exposure.source],
+  ];
+  return <section aria-label="Exposición financiera" className="space-y-2">
+    <div className="flex flex-wrap items-center gap-2"><h4 className="text-sm font-medium">Exposición financiera</h4>
+      {limited&&<Badge variant="outline">Evidencia limitada</Badge>}</div>
+    <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">{entries.map(([label,amount])=>
+      <div key={label} className="rounded-md border p-2"><dt className="text-xs text-muted-foreground">{label}</dt>
+        <dd className="break-words text-sm font-medium tabular-nums">{amount}</dd></div>)}</dl>
+  </section>;
+}
 
 function useScore(companyId:string,customer:string|null,state:CustomerStatus="active",page=0,search=""): {data?:Result;error?:string}|undefined {
   const [query,setQuery]=useState<{key:string;data?:Result;error?:string}>();
@@ -56,7 +97,7 @@ function useScore(companyId:string,customer:string|null,state:CustomerStatus="ac
 
 function ScoreBadge({row}:{row:Row}) {
   const band=bandOf(row.points,row.evaluated_policy);
-  return <Badge variant="outline" data-tone={tones[band?.[2]??""]??"neutral"}>{band?String(row.points)+" · "+band[1]+" · Provisional":"Información insuficiente"}</Badge>;
+  return <Badge variant="outline" data-tone={tones[band?.[2]??""]??"neutral"}>{band?String(row.points)+" · "+band[1]+(row.metrics?.reliability==="certified"?" · Certificado":row.metrics?.reliability==="reconciled"?" · Conciliado, provisional":" · Provisional"):"Información insuficiente"}</Badge>;
 }
 
 export function ScorePolicyDialog({policy}:{policy:Policy}) {
@@ -69,7 +110,7 @@ export function ScorePolicyDialog({policy}:{policy:Policy}) {
     {open&&<SharedModal title="¿Cómo se calcula?" mobileSheet onClose={()=>setOpen(false)} className="max-h-dvh overflow-y-auto sm:max-w-2xl">
       <div className="grid gap-3 text-sm">
         <p className="m-0">EVA Score resume la salud financiera para apoyar decisiones humanas. EVA Commercial mide la importancia comercial por separado. EVA Confidence expresa cobertura verificada según la política.</p>
-        <p className="m-0 text-muted-foreground">Política v{policy.version} · Vigencia {date(policy.effective_at)} · Ventana de {settings.months} meses · Referencia reciente de {settings.recent_days} días.</p>
+        <p className="m-0 text-muted-foreground">Política v{policy.version} · Vigencia {(policy.effective_at==="infinity"?"Por empresa":date(policy.effective_at))} · Ventana de {settings.months} meses · Referencia reciente de {settings.recent_days} días.</p>
         <p className="m-0">Se requieren al menos {settings.minimum_documents} facturas evaluables y {settings.minimum_coverage}% de cobertura verificada. EVA pondera los factores disponibles y divide la suma por la suma de sus pesos efectivos.</p>
         <Table><TableHeader><TableRow><TableHead>Factor</TableHead><TableHead>Peso</TableHead><TableHead>Regla</TableHead></TableRow></TableHeader>
           <TableBody>{settings.factors.map(([id,label,weight,rule])=><TableRow key={id}><TableCell>{label}</TableCell><TableCell>{weight}%</TableCell><TableCell className="min-w-40 whitespace-normal">{rule}</TableCell></TableRow>)}</TableBody></Table>
@@ -150,6 +191,7 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
   const row=data?.rows[0];
   const policy=row?.evaluated_policy??data?.policy;
   const metrics=row?.metrics;
+  const observation=useObservations(companyId,[customerId]);
   const observed=Boolean(metrics?.fresh&&metrics.verified);
   const factorWeights=policy?.settings.factors.reduce((sum,[id,,weight])=>sum+(observed&&metrics?.factors[id]!=null?weight:0),0)??0;
   return <div className="grid min-w-0 gap-4">
@@ -160,10 +202,12 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
     <QueryMessage query={query}/>
     {data&&!row&&<p className="m-0 text-sm">Evaluación financiera pendiente</p>}
     {data&&row&&policy&&<>
-    <div className="flex flex-wrap items-center gap-2"><ScoreBadge row={row}/>{row.points!=null&&<Badge variant="secondary">Evaluación provisional</Badge>}<ScorePolicyDialog policy={data.policy}/></div>
+    <div className="flex flex-wrap items-center gap-2"><ScoreBadge row={row}/><ScorePolicyDialog policy={policy}/></div>
     {row.points==null&&<p className="m-0 text-sm text-muted-foreground">Evaluación financiera pendiente</p>}
     <div className="grid grid-cols-2 gap-2">{[["EVA Score",row.points==null?"Sin evaluación":value(row.points)],["EVA Confidence",value(metrics?.confidence,"%")]].map(([label,number])=>
       <Card key={label} className="gap-1 p-2 shadow-none"><span className="break-words text-xs text-muted-foreground">{label}</span><strong className="tabular-nums">{number}</strong></Card>)}</div>
+    <FinancialExposure metrics={observation?.rows?.[customerId]??metrics} limited={row.points==null}/>
+    {observation?.error&&!financialExposure(metrics)&&<p role="status" className="text-sm text-muted-foreground">Exposicion observada no disponible.</p>}
     {metrics&&<Progress value={metrics.confidence} aria-label="Cobertura verificada"/>}
     <p className="m-0 text-xs text-muted-foreground">Política aplicada v{policy.version} · Evaluación {date(row.evaluated_at)}{metrics&&" · "+metrics.period_start+" – "+metrics.period_end}</p>
     <Table><TableHeader><TableRow><TableHead>Factor</TableHead><TableHead>Peso</TableHead><TableHead>Puntos</TableHead><TableHead>Peso efectivo</TableHead></TableRow></TableHeader>
@@ -210,6 +254,14 @@ function CommercialMatrixPanel({companyId,state,search,onOpen}:{companyId:string
   },[companyId,state,search,page,filter,key]);
   const current=result?.key===key?result:undefined;
   const data=current?.data;
+  const observations=useObservations(companyId,data?.rows.map(point=>point.id)??[]);
+  async function loadExposure(ids:string[]){
+    const rows:Record<string,FinancialObservation>={};
+    for(let offset=0;offset<ids.length;offset+=100){
+      Object.assign(rows,await readObservations(companyId,ids.slice(offset,offset+100)));
+    }
+    return rows;
+  }
   async function loadAll(){
     if(!data)throw new Error("La matriz no está disponible.");
     const rows=new Map<string,MatrixPoint>();
@@ -230,6 +282,7 @@ function CommercialMatrixPanel({companyId,state,search,onOpen}:{companyId:string
     {!current&&<p role="status">Consultando matriz comercial…</p>}
     {current?.error&&<p role="alert">No se pudo consultar la matriz comercial.</p>}
     {data&&<CustomerRiskMatrix points={data.rows} onOpen={onOpen} loadAll={loadAll} filter={filter}
+      observations={observations?.rows} loadExposure={loadExposure}
       setFilter={value=>{setPage(0);setFilter(value);}}/>}
     {data&&<RecordPagination page={page} hasNext={(page+1)*100<data.matched} onChange={setPage}/>}
   </div>;
@@ -245,6 +298,7 @@ export function FinancialScoreDashboard({companyId,onOpenCustomer}:{companyId:st
   const [exportError,setExportError]=useState(false);
   const query=useScore(companyId,null,state,page,search);
   const data=query?.data;
+  const observations=useObservations(companyId,data?.rows.map(row=>row.internal_id)??[]);
   const slices=data?.bands?.map(item=>{
     const band=data.policy.settings.bands.find(([minimum])=>minimum===item.band);
     return {...item,name:band?.[1]??"Información insuficiente",color:colors[band?.[2]??"unknown"]};
@@ -267,11 +321,19 @@ export function FinancialScoreDashboard({companyId,onOpenCustomer}:{companyId:st
     if(!supabase||!data||exporting)return;
     setExporting(true);setExportError(false);
     try {
-      const rows=[["Cliente","EVA Score","Clasificación","EVA Confidence (%)","Saldo abierto","Saldo vencido","Vendedor","Ruta","Locación","Política"]];
+      const rows=[["Cliente","EVA Score","Clasificación","EVA Confidence (%)","Saldo abierto","Saldo corriente","Saldo vencido","Porcentaje vencido","Antigüedad ponderada","Facturas evaluables","Fecha de referencia","Confiabilidad de la fuente","Vendedor","Ruta","Locación","Política"]];
       const typed:(string|number|null)[][]=[...rows];
-      for(const row of await readAllFilteredRows()){
+      const filtered=await readAllFilteredRows();
+      for(let offset=0;offset<filtered.length;offset+=100){
+       const batch=filtered.slice(offset,offset+100);
+       const observed=await readObservations(companyId,batch.map(row=>row.internal_id));
+       for(const row of batch){
+        const exposure=financialExposure(observed[row.internal_id]??row.metrics);
         typed.push([row.name,row.points,bandOf(row.points,row.evaluated_policy)?.[1]??"Información insuficiente",
-          row.metrics?.confidence??null,row.metrics?.open??null,row.metrics?.overdue??null,row.seller,row.route,row.location,row.evaluated_policy?.version??null]);
+          row.metrics?.confidence??null,exposure?.open??null,exposure?.current??null,exposure?.overdue??null,
+          exposure?.overduePercent??null,exposure?.age??null,exposure?.documents??null,exposure?.reference??null,
+          exposure?.source??null,row.seller,row.route,row.location,row.evaluated_policy?.version??null]);
+      }
       }
       const workbook=await tableWorkbook([{title:"Salud financiera",rows:typed}]);
       downloadChartFile(new Blob([workbook],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),"eva-salud-financiera.xlsx");
@@ -292,6 +354,7 @@ export function FinancialScoreDashboard({companyId,onOpenCustomer}:{companyId:st
       {data&&<ScorePolicyDialog policy={data.policy}/>}
     </div>
     <QueryMessage query={query}/>
+    {observations?.error&&<p role="status" className="text-sm text-muted-foreground">Exposicion observada no disponible.</p>}
     {data&&<>
       {data.evaluated<data.matched&&<p className="m-0 text-sm text-muted-foreground">Los clientes con información insuficiente tienen la evaluación pendiente de información financiera verificable.</p>}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
@@ -313,17 +376,19 @@ export function FinancialScoreDashboard({companyId,onOpenCustomer}:{companyId:st
         <>
         <ul className="m-0 list-none divide-y divide-border p-0 md:hidden">{data.rows.map(row=><li key={row.internal_id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-2">
           <div className="min-w-0 space-y-1"><p className="m-0 break-words text-sm font-medium">{row.name}</p>
-            <ScoreBadge row={row}/><p className="m-0 break-words text-xs text-muted-foreground">{row.route||row.location||"—"} · {currency(row.metrics?.open)}</p></div>
+            <ScoreBadge row={row}/><p className="m-0 break-words text-xs text-muted-foreground">{row.route||row.location||"—"} · {currency(financialExposure(observations?.rows?.[row.internal_id]??row.metrics)?.open)}</p></div>
           <Button variant="ghost" size="icon" aria-label={"Abrir evaluación de "+row.name} onClick={()=>setSelected(row)}><Eye/></Button>
         </li>)}</ul>
-        <div className="hidden min-w-0 [contain:inline-size] md:block"><Table><TableHeader><TableRow>{["Cliente","EVA Score","Confidence","Saldo abierto","Saldo vencido","Atraso","Términos","Vendedor / Ruta","Locación","Evaluado","Acciones"].map(label=><TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
-          <TableBody>{data.rows.map(row=><TableRow key={row.internal_id}><TableCell>{row.name}</TableCell><TableCell><ScoreBadge row={row}/></TableCell>
+        <div className="hidden min-w-0 [contain:inline-size] md:block"><Table><TableHeader><TableRow>{["Cliente","EVA Score","Confidence","Saldo abierto","Saldo corriente","Saldo vencido","% vencido","Atraso","Facturas","Referencia","Fuente","Términos","Vendedor / Ruta","Locación","Evaluado","Acciones"].map(label=><TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
+          <TableBody>{data.rows.map(row=>{const exposure=financialExposure(observations?.rows?.[row.internal_id]??row.metrics);return <TableRow key={row.internal_id}><TableCell>{row.name}</TableCell><TableCell><ScoreBadge row={row}/></TableCell>
             <TableCell>{value(row.metrics?.confidence,"%")}</TableCell>
-            <TableCell className="text-right tabular-nums">{currency(row.metrics?.open)}</TableCell><TableCell className="text-right tabular-nums">{currency(row.metrics?.overdue)}</TableCell>
-            <TableCell>{value(row.metrics?.age," días")}</TableCell><TableCell>{row.terms||"—"}</TableCell>
+            <TableCell className="text-right tabular-nums">{currency(exposure?.open)}</TableCell><TableCell className="text-right tabular-nums">{currency(exposure?.current)}</TableCell>
+            <TableCell className="text-right tabular-nums">{currency(exposure?.overdue)}</TableCell><TableCell>{value(exposure?.overduePercent,"%")}</TableCell>
+            <TableCell>{value(exposure?.age," días")}</TableCell><TableCell>{value(exposure?.documents)}</TableCell>
+            <TableCell>{exposure?.reference??value(null)}</TableCell><TableCell>{exposure?.source??value(null)}</TableCell><TableCell>{row.terms||"—"}</TableCell>
             <TableCell>{row.seller?.trim().split(/\s+/)[0]||"—"}<small className="block text-muted-foreground">{row.route}</small></TableCell><TableCell>{row.location||"—"}</TableCell>
             <TableCell>{date(row.evaluated_at)}</TableCell><TableCell><Button variant="ghost" size="icon" aria-label={"Abrir evaluación de "+row.name} onClick={()=>setSelected(row)}><Eye/></Button></TableCell>
-          </TableRow>)}</TableBody></Table></div></>}
+          </TableRow>;})}</TableBody></Table></div></>}
         <RecordPagination page={page} hasNext={(page+1)*25<data.matched} onChange={setPage}/>
       </Card>
     </>}

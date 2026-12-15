@@ -4,6 +4,7 @@ import {useState} from "react";
 import {Download,Eye} from "lucide-react";
 import {CartesianGrid,Cell,Scatter,ScatterChart,XAxis,YAxis} from "recharts";
 import {filterMatrixPoints,matrixExportRows,unknownFinancialRisk,type MatrixPoint} from "./customer-financial-intelligence";
+import {financialExposure,type FinancialObservation} from "./financial-exposure";
 import {CommercialBadge,CommercialMethodology} from "./commercial-methodology";
 import {downloadChartFile,tableWorkbook} from "./sales-chart-export";
 import {Button} from "./ui/shadcn/button";
@@ -14,9 +15,13 @@ import {Tabs,TabsList,TabsTrigger} from "./ui/shadcn/tabs";
 
 export type {MatrixPoint} from "./customer-financial-intelligence";
 const colors={"Estratégico saludable":"var(--chart-2)","Estratégico en riesgo":"var(--chart-5)","Seguimiento":"var(--chart-1)"};
+const money=new Intl.NumberFormat("es-US",{style:"currency",currency:"USD"});
 const axes={score:{label:"EVA Score"},commercial:{label:"EVA Commercial"}};
 
-export function CustomerRiskMatrix({points,onOpen,loadAll,filter,setFilter}:{points:MatrixPoint[];onOpen:(id:string)=>void;loadAll:()=>Promise<MatrixPoint[]>;filter:string;setFilter:(value:string)=>void}){
+export function CustomerRiskMatrix({points,onOpen,loadAll,filter,setFilter,observations,loadExposure}:{
+  points:MatrixPoint[];onOpen:(id:string)=>void;loadAll:()=>Promise<MatrixPoint[]>;filter:string;setFilter:(value:string)=>void;
+  observations?:Record<string,FinancialObservation>;loadExposure?:(ids:string[])=>Promise<Record<string,FinancialObservation>>;
+}){
   const [exporting,setExporting]=useState(false);
   const [error,setError]=useState(false);
   const visible=filterMatrixPoints(points,filter);
@@ -25,7 +30,22 @@ export function CustomerRiskMatrix({points,onOpen,loadAll,filter,setFilter}:{poi
   async function exportMatrix(){
     setExporting(true);setError(false);
     try{
-      const workbook=await tableWorkbook([{title:"Matriz de importancia y riesgo",rows:matrixExportRows(await loadAll(),filter)}]);
+      const all=await loadAll();
+      const sheets=[{title:"Matriz de importancia y riesgo",rows:matrixExportRows(all,filter)}];
+      if(loadExposure){
+        const rows:(string|number|null)[][]=[["Cliente","Saldo abierto observado","Saldo corriente","Saldo vencido","% vencido","Antiguedad","Facturas evaluables","Referencia","Fuente"]];
+        try{
+          const observed=await loadExposure(all.map(point=>point.id));
+          for(const point of all){
+            const item=financialExposure(observed[point.id]);
+            if(item)rows.push([point.name,item.open,item.current,item.overdue,item.overduePercent,item.age,item.documents,item.reference,item.source]);
+          }
+        }catch{
+          rows.push(["No se pudo consultar la exposicion observada."]);
+        }
+        sheets.push({title:"Exposicion observada",rows});
+      }
+      const workbook=await tableWorkbook(sheets);
       downloadChartFile(new Blob([workbook],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),"eva-matriz.xlsx");
     }catch{setError(true);}finally{setExporting(false);}
   }
@@ -53,11 +73,12 @@ export function CustomerRiskMatrix({points,onOpen,loadAll,filter,setFilter}:{poi
         </ScatterChart>
       </ChartContainer>:<p role="status">No hay puntajes financieros para graficar en esta página.</p>}
       <Table><TableHeader><TableRow><TableHead>Cliente</TableHead><TableHead>EVA Commercial</TableHead><TableHead className="hidden sm:table-cell">EVA Score</TableHead><TableHead className="hidden sm:table-cell">Segmento</TableHead><TableHead><span className="sr-only">Ficha</span></TableHead></TableRow></TableHeader>
-        <TableBody>{visible.map(point=><TableRow key={point.id}><TableCell className="whitespace-normal">{point.name}
+        <TableBody>{visible.map(point=>{const exposure=financialExposure(observations?.[point.id]);return <TableRow key={point.id}><TableCell className="whitespace-normal">{point.name}
+          {exposure&&<span className="block text-xs text-muted-foreground">{money.format(exposure.open)} observado ? {exposure.source}</span>}
           <span className="block text-xs text-muted-foreground sm:hidden">{point.score==null?point.segment:`EVA Score ${point.score} · ${point.segment}`}</span>
         </TableCell><TableCell><CommercialBadge score={point.commercial}/></TableCell><TableCell className="hidden sm:table-cell">{point.score??"Información insuficiente"}</TableCell><TableCell className="hidden sm:table-cell">{point.segment}</TableCell>
           <TableCell><Button variant="ghost" size="icon" onClick={()=>onOpen(point.id)} aria-label={"Abrir ficha de "+point.name}><Eye/></Button></TableCell>
-        </TableRow>)}</TableBody>
+        </TableRow>;})}</TableBody>
       </Table>
     </CardContent>
   </Card>;
