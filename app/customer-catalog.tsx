@@ -1,17 +1,19 @@
 "use client";
 
 
+import { CustomerStatusFilter, matchesCustomerStatus, type CustomerStatus } from "./customer-status";
 import { CustomerProductSales } from "./customer-product-sales";
 import { CustomerCommercialActivity } from "./customer-commercial-activity";
 
 import { usePortalText } from "./account-menu";
 import { DashboardMetrics, Loading } from "./dashboard-ui";
-import { ArrowDownUp, ChevronDown, ExternalLink, MessageSquare, Pencil, Search, SlidersHorizontal, Store } from "lucide-react";
+import { ArrowDownUp, ChevronDown, Eye, ExternalLink, MessageSquare, Pencil, Search, SlidersHorizontal, Store } from "lucide-react";
 import styles from "./customer-catalog.module.css";
 import { CustomerDocumentPage } from "./customer-document-page";
 import { CustomerFinances, type DriverFinanceStop } from "./customer-finances";
 import { CustomerRow } from "./executive-components";
 import { CustomerCard, CustomerTabPanel, FinanceIndicators, type CustomerTab } from "./customer-card";
+import { FinancialScoreDetail } from "./financial-score";
 import { ActionTooltip } from "./ui/action-tooltip";
 import { RecordPagination } from "./ui/record-pagination";
 import { Field, FieldLabel } from "./ui/shadcn/field";
@@ -102,20 +104,36 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
     return () => controller.abort();
   }, [id, portfolioIds]);
 
+  const [customerStatus,setCustomerStatus]=useState<CustomerStatus>("active");
+  const filterStatus = mode==="business" || mode==="sales";
   const loadCustomers = useCallback(async (signal: AbortSignal) => {
-    const generic = () => supabase!.rpc("filtered_customer_catalog", {
-      target_company: id, query_text: search, page_number: page, shared_catalog: shared,
+    const generic = (pageNumber:number) => supabase!.rpc("filtered_customer_catalog", {
+      target_company: id, query_text: search, page_number: pageNumber, shared_catalog: shared,
       filter_location: filters.location, filter_route: filters.route, filter_seller: filters.seller, filter_terms: filters.terms,
     }).abortSignal(signal);
-    const result = await (mode === "sales" ? supabase!.rpc("seller_customer_catalog", {
-      target_company: id, query_text: search, page_number: page, filter_route: filters.route,
-      filter_terms: filters.terms, overdue_days: overdueDays,
-    }).abortSignal(signal) : generic());
-    if (signal.aborted) return;
-    if (result.error) throw new Error(result.error.message);
-    setCustomers(result.data);
+    const request = (pageNumber:number) => mode==="sales" ? supabase!.rpc("seller_customer_catalog", {
+      target_company:id,query_text:search,page_number:pageNumber,filter_route:filters.route,
+      filter_terms:filters.terms,overdue_days:overdueDays,
+    }).abortSignal(signal) : generic(pageNumber);
+    const filtered = filterStatus && customerStatus!=="all";
+    const offset = filtered ? page*PAGE_SIZE : 0;
+    const matched: Customer[]=[];
+    for (let index=filtered?0:page; !signal.aborted && index<=10000; index++) {
+      const result=await request(index);
+      if(signal.aborted)return;
+      if(result.error)throw new Error(result.error.message);
+      const rows=(result.data??[]) as Customer[];
+      if (!filtered) { matched.push(...rows); break; }
+      // The extra row is a look-ahead and also begins the next source page.
+      for(const row of rows.slice(0,PAGE_SIZE)) {
+        if(matchesCustomerStatus(row.fields["CAD Territory"],customerStatus)) matched.push(row);
+      }
+      if(rows.length<=PAGE_SIZE||matched.length>offset+PAGE_SIZE)break;
+    }
+    if(signal.aborted)return;
+    setCustomers(matched.slice(offset,offset+PAGE_SIZE+1));
     setLoaded(true);
-  }, [id, search, page, shared, filters, mode, overdueDays]);
+  }, [id, search, page, shared, filters, mode, overdueDays,filterStatus,customerStatus]);
 
   const loadHistory = useCallback(async () => {
     const result = await supabase!.from("customer_imports")
@@ -205,7 +223,22 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
     </a>;
   }
 
-  const CatalogPanel = mode==="sales" ? Card : "section";
+  const [businessFiltersOpen,setBusinessFiltersOpen]=useState(false);
+  const businessFilterControls=mode==="business" && <div className="flex flex-wrap items-end gap-2">
+    {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).map(key=>{
+      const label={location:t("Locación","Location"),route:t("Ruta","Route"),seller:t("Vendedor","Sales rep"),terms:t("Términos de pago","Payment terms")}[key];
+      return <div key={key} className="grid min-w-32 gap-1 text-xs"><span>{label}</span>
+        <Select value={filters[key] || "*"} disabled={!options} onValueChange={value=>{setFilters(previous=>({...previous,[key]:value==="*"?"":value}));setPage(0);}}>
+          <SelectTrigger aria-label={label}><SelectValue/></SelectTrigger>
+          <SelectContent><SelectItem value="*">{t("Sin filtro","Any")}</SelectItem>
+            {[...new Set([...(options?.[key]??[]),filters[key]].filter(Boolean))].map(value=><SelectItem value={value} key={value}>{value}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>;
+    })}
+    <Button type="button" variant="ghost" size="sm" onClick={()=>{setSearch("");setQuery("");setFilters(emptyFilters);setPage(0);}}>{t("Limpiar filtros","Clear filters")}</Button>
+  </div>;
+  const CatalogPanel = mode==="sales" || mode==="business" ? Card : "section";
   return <>
   <div className={mode === "business" ? "business-catalog" : view === "both" ? "customer-dashboard" : "customer-dashboard customer-dashboard-single"}>
   {view !== "agenda" && <div className="customer-dashboard-main">
@@ -215,7 +248,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
     { label: "Rutas", icon: "route", value: metrics?.routes.toLocaleString("es") ?? "—" },
     { label: "Sin vendedor", icon: "sales", value: metrics?.withoutSeller.toLocaleString("es") ?? "—" },
   ]} />}
-  <CatalogPanel className={mode==="sales" ? "min-w-0 gap-3 border-border p-3 shadow-none" : "card"} aria-labelledby="customer-heading">
+  <CatalogPanel data-shadcn-workspace={mode==="business" ? "" : undefined} className={mode==="sales" || mode==="business" ? "min-w-0 gap-3 border-border p-3 shadow-none" : "card"} aria-labelledby="customer-heading">
     <div className={mode==="sales" ? "flex flex-wrap items-center justify-between gap-2" : "row followup-heading"}>
       <h2 id="customer-heading" className={mode==="sales" ? "m-0 text-base font-semibold" : undefined}>{mode === "business" ? t("Catálogo de clientes", "Customer catalog") : shared ? t("Clientes de la empresa", "Company customers") : mode === "sales" ? t("Mis clientes", "My customers") : t("Clientes de mi ubicación", "Customers in my location")}</h2>
       {mode==="sales" && metrics && <div className="flex flex-wrap gap-1">
@@ -225,6 +258,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
     </div>
     {error && <p role="alert">{error}</p>}
     {status && <p role="status">{status}</p>}
+    {filterStatus&&<CustomerStatusFilter value={customerStatus} onChange={status=>{setCustomerStatus(status);setPage(0);setDetail(undefined);}}/>}
     {mode === "sales" ? <div className="flex min-w-0 flex-wrap items-end gap-2">
       <form data-slot="seller-customer-search" className="flex min-w-0 flex-1 items-center gap-1.5" onSubmit={(event)=>{
         event.preventDefault();setDetail(undefined);setSearch(query.trim());setPage(0);
@@ -252,6 +286,23 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
           setFiltersOpen(false);
         }} />
     </div> : <>
+    {mode==="business" ? <>
+      <div className="flex flex-wrap items-end gap-2">
+        <form className="flex min-w-0 flex-1 items-center gap-2" onSubmit={event=>{event.preventDefault();setDetail(undefined);setSearch(query.trim());setPage(0);}}>
+          <Input type="search" aria-label={t("Buscar cliente","Search customers")} value={query} maxLength={120}
+            onChange={event=>setQuery(event.target.value)} placeholder={t("Nombre, ruta o teléfono","Name, route or phone")} />
+          <ActionTooltip label={t("Buscar","Search")}><Button type="submit" variant="ghost" size="icon" disabled={busy} aria-label={t("Buscar","Search")}><Search/></Button></ActionTooltip>
+        </form>
+        <Sheet open={businessFiltersOpen} onOpenChange={setBusinessFiltersOpen}>
+          <Button type="button" variant="outline" className="md:hidden" onClick={()=>setBusinessFiltersOpen(true)}><SlidersHorizontal/>{t("Filtros","Filters")}</Button>
+          <SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto">
+            <SheetHeader><SheetTitle>{t("Filtros de clientes","Customer filters")}</SheetTitle></SheetHeader>
+            <div className="px-4 pb-4">{businessFilterControls}</div>
+          </SheetContent>
+        </Sheet>
+      </div>
+      <div className="hidden md:block">{businessFilterControls}</div>
+    </> : <>
     <form className="row catalog-block catalog-toolbar eva-catalog-search" onSubmit={(event) => {
       event.preventDefault(); setDetail(undefined); setSearch(query.trim()); setPage(0);
     }}>
@@ -282,6 +333,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
         setQuery(""); setSearch(""); setFilters(emptyFilters); setOverdueDays(0); setPage(0);
       }}><Icon name="close" /> Limpiar filtros</button>}
     </div>
+    </>}
     </>}
     {paging && <Loading>Cargando clientes…</Loading>}
     {!paging && listError && <div className="flex flex-wrap items-center gap-2 text-sm" role="alert">
@@ -343,9 +395,31 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
           </TableCell>
         </TableRow>;
       })}</TableBody>
+    </Table> : mode==="business" ? <Table aria-label={t("Catálogo de clientes","Customer catalog")} containerProps={{"aria-busy":paging}}>
+      <TableHeader><TableRow>
+        {([["name",t("Cliente","Customer")],["route",t("Ruta","Route")],["location",t("Locación","Location")],
+          ["phone",t("Teléfono","Phone")],["terms",t("Términos","Terms")],["salesrep",t("Vendedor","Sales rep")]] as const).map(([key,label])=>
+          <TableHead key={key} aria-sort={customerTableSort.key===key?customerTableSort.direction==="asc"?"ascending":"descending":"none"}>
+            <Button type="button" variant="ghost" size="sm" className="px-1" onClick={()=>toggleCustomerSort(key)}>{label}<ArrowDownUp/></Button>
+          </TableHead>)}
+        <TableHead>{t("Acciones","Actions")}</TableHead>
+      </TableRow></TableHeader>
+      <TableBody>{sortedCustomers.map(customer=><TableRow key={customer.internal_id}>
+        <TableCell className="min-w-36 whitespace-normal"><Button type="button" variant="link" className="h-auto whitespace-normal px-0 text-left" onClick={()=>setDetail(customer)}>{customerName(customer)}</Button></TableCell>
+        {(["CAD Territory","Customer Location","Phone","Terms","Sales Rep"] as const).map(field=><TableCell key={field}>
+          {field==="Terms" && fieldValue(customer,field)!=="?" ? <Badge variant="outline">{fieldValue(customer,field)}</Badge> : fieldValue(customer,field)}
+        </TableCell>)}
+        <TableCell><div className="flex items-center gap-1">
+          <ActionTooltip label={t("Ver ficha","Open customer")}><Button type="button" variant="ghost" size="icon" onClick={()=>setDetail(customer)} aria-label={t("Ver ficha","Open customer")+" ? "+customerName(customer)}><Eye/></Button></ActionTooltip>
+          {savedAccount && <ActionTooltip label={t("Abrir en NetSuite","Open in NetSuite")}><Button asChild variant="ghost" size="icon">
+            <a target="_blank" rel="noopener noreferrer" href={`https://${savedAccount}.app.netsuite.com/app/common/entity/custjob.nl?id=${encodeURIComponent(customer.internal_id)}&whence=`}
+              aria-label={t("Abrir en NetSuite","Open in NetSuite")}><ExternalLink/></a>
+          </Button></ActionTooltip>}
+        </div></TableCell>
+      </TableRow>)}</TableBody>
     </Table> : <div className="table-scroll" aria-busy={paging}>
       <table className="eva-mobile-records">
-        <thead><tr>{customerSortHeader("Cliente", "name")}{customerSortHeader("Ruta", "route")}{customerSortHeader("Locación", "location")}{customerSortHeader("Teléfono", "phone")}{customerSortHeader("Términos", "terms")}{mode === "business" && customerSortHeader("Sales Rep", "salesrep")}<th>Acciones</th>{mode !== "business" && <th>Seguimiento</th>}</tr></thead>
+        <thead><tr>{customerSortHeader("Cliente", "name")}{customerSortHeader("Ruta", "route")}{customerSortHeader("Locación", "location")}{customerSortHeader("Teléfono", "phone")}{customerSortHeader("Términos", "terms")}<th>Acciones</th><th>Seguimiento</th></tr></thead>
         <tbody key={customers.map(({ internal_id }) => internal_id).join(",")} className="eva-page-enter">{sortedCustomers.map((customer) => <CustomerRow key={customer.internal_id}>
           <td data-label="Cliente"><ActionTooltip label="Abrir ficha en EVA"><button type="button" className="link eva-record-select" onClick={() => { setHighlightedCustomer(customer.internal_id); setDetail(customer); }}>
             {customerName(customer)}
@@ -354,12 +428,11 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
           <td data-label="Locación">{fieldValue(customer, "Customer Location")}</td>
           <td data-label="Teléfono">{fieldValue(customer, "Phone")}</td>
           <td data-label="Términos">{fieldValue(customer, "Terms")}</td>
-          {mode === "business" && <td data-label="Sales Rep">{fieldValue(customer, "Sales Rep")}</td>}
           <td data-label="Acciones"><ActionTooltip label="Ver ficha"><button className="link icon-button" aria-label="Ver ficha" onClick={() => setDetail(customer)}><Icon name={"view"} /></button></ActionTooltip> {netSuiteLink(customer)}</td>
-          {mode !== "business" && <td data-label="Seguimiento"><ActionTooltip label="Hablar con EVA"><button className="secondary" onClick={() => setFollowup({
+          <td data-label="Seguimiento"><ActionTooltip label="Hablar con EVA"><button className="secondary" onClick={() => setFollowup({
             internal_id: customer.internal_id, name: customerName(customer),
             phone: fieldValue(customer, "Phone") === "—" ? null : fieldValue(customer, "Phone"),
-          })} aria-label="Hablar con EVA"><Icon name="message" /></button></ActionTooltip></td>}
+          })} aria-label="Hablar con EVA"><Icon name="message" /></button></ActionTooltip></td>
         </CustomerRow>)}</tbody>
       </table>
     </div>}
@@ -375,7 +448,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
     </aside>}
     </div>
     {loaded && !paging && !listError && customers.length === 0 && <p className="muted" role="status">{t("No hay clientes para esta búsqueda.","No customers match this search.")}</p>}
-    {!listError && (page > 0 || customers.length > PAGE_SIZE) && (mode==="sales" ? <RecordPagination page={page} hasNext={customers.length>PAGE_SIZE} busy={busy || paging} onChange={setPage} /> : <div className="row">
+    {!listError && (page > 0 || customers.length > PAGE_SIZE) && (mode==="sales" || mode==="business" ? <RecordPagination page={page} hasNext={customers.length>PAGE_SIZE} busy={busy || paging} onChange={setPage} /> : <div className="row">
       <button className="secondary" disabled={page === 0 || busy || paging} onClick={() => setPage(page - 1)}><Icon name="left" />Anterior</button>
       <span>Página {page + 1}</span>
       <button className="secondary" disabled={customers.length <= PAGE_SIZE || busy || paging} onClick={() => setPage(page + 1)}><Icon name="right" />Siguiente</button>
@@ -402,7 +475,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
   </div>}
   {view !== "clients" && mode !== "business" && <aside className="customer-dashboard-sidebar">
     {profile}
-    <FollowupCalendar seller={mode==="sales"} company={id} user={user} canManage={false} revision={revision} agendaDate={agendaDate} onOpen={setFollowup}
+    <FollowupCalendar seller={mode==="sales" || (mode==="shared" && view==="agenda")} company={id} user={user} canManage={false} revision={revision} agendaDate={agendaDate} onOpen={setFollowup}
       onCreate={(date) => { setNewEventDate(date); setFollowup("global"); }} />
   </aside>}
   </div>
@@ -563,7 +636,7 @@ export function CustomerDialog({ customer, companyId, account, onClose, readOnly
   const numericBalance = /^-?\$?\s*(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(balance)
     ? Number(balance.replace(/[$,\s]/g, "")) : NaN;
   const terms = fieldValue(customer, "Terms");
-  const dueOnDelivery = /^(COD(?:HOT)?|CASHONDELIVERY)$/.test(terms.toUpperCase().replace(/[^A-Z0-9]/g, ""));
+  const dueOnDelivery = /^COD$/.test(terms.toUpperCase().replace(/[^A-Z0-9]/g, ""));
   const comments = fieldValue(customer, "Comments");
   const href = internalOnly ? undefined : customerRecordLink(account, customer.internal_id);
   const address = fieldValue(customer, "Shipping Address");
@@ -586,7 +659,8 @@ export function CustomerDialog({ customer, companyId, account, onClose, readOnly
     {!readOnly && <CustomerEvaDetails companyId={companyId} customerId={customer.internal_id}/>}
   </>;
   const emptyDocs = <p className={cardStyles.note}>{t("No hay documentos disponibles en esta ficha.", "No documents are available in this card.")}</p>;
-  return <CustomerCard title={name} onClose={onClose} tab={tab} onTabChange={setTab} guard
+  const showHealth=!driverStop;
+  return <CustomerCard title={name} onClose={onClose} tab={tab} onTabChange={setTab} guard showHealth={showHealth}
     seller={fieldValue(customer, "Sales Rep")} location={fieldValue(customer, "Customer Location")} terms={terms} cod={dueOnDelivery}
     actions={href && <ActionTooltip label={t("Abrir registro en NetSuite", "Open record in NetSuite")}>
       <Button asChild variant="outline" size="sm">
@@ -612,6 +686,9 @@ export function CustomerDialog({ customer, companyId, account, onClose, readOnly
     <CustomerTabPanel tab="comments" active={tab} keep>
       <CustomerComments key={customer.internal_id} companyId={companyId} customerId={customer.internal_id} original={comments} readOnly={readOnly}/>
     </CustomerTabPanel>
+    {showHealth&&<CustomerTabPanel tab="health" active={tab}>
+      <FinancialScoreDetail companyId={companyId} customerId={customer.internal_id}/>
+    </CustomerTabPanel>}
   </CustomerCard>;
 }
 

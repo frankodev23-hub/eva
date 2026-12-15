@@ -2,13 +2,24 @@
 
 import { DatePicker, DateTimePicker } from "./ui/date-picker";
 import { usePortalText } from "./account-menu";
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { message, supabase } from "./client";
 import { submitEvent } from "./retry-event";
 import { CustomerDialog, type Customer } from "./customer-catalog";
 import { Loading } from "./dashboard-ui";
 import { Icon } from "./eva-icon";
 import { WorkbenchChart } from "./workbench-chart";
+import { Badge } from "./ui/shadcn/badge";
+import { Button } from "./ui/shadcn/button";
+import { Card, CardContent } from "./ui/shadcn/card";
+import { Checkbox } from "./ui/shadcn/checkbox";
+import { Progress } from "./ui/shadcn/progress";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/shadcn/select";
+import { CalendarDays, Ellipsis, Plus, Trash2 } from "lucide-react";
+import { SharedModal } from "./shared-modal";
+import { toast } from "sonner";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "./ui/shadcn/alert-dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/shadcn/dropdown-menu";
 import { InternalTab } from "./internal-tab";
 import { CompactDateNavigation, CompactMetrics } from "./workspace-controls";
 import type { CatalogEntry } from "./route-catalog";
@@ -32,8 +43,8 @@ function monday(day: string) {
   return offsetDate(day, -((new Date(day + "T00:00:00Z").getUTCDay() + 6) % 7));
 }
 
-export function SalesVisitBoard({ companyId, canEdit, showSummary = false, personal = false, account = null, performance, onManageEmployee }: {
-  companyId: string; canEdit: boolean; showSummary?: boolean; personal?: boolean; account?: string | null; performance?: ReactNode; onManageEmployee?: (userId: string) => void;
+export function SalesVisitBoard({ companyId, canEdit, showSummary = false, personal = false, account = null, performance, onManageEmployee, receivables = false, allowedLocations, catalogLocations }: {
+  companyId: string; canEdit: boolean; showSummary?: boolean; personal?: boolean; account?: string | null; performance?: ReactNode; onManageEmployee?: (userId: string) => void; receivables?: boolean; allowedLocations?: string[]; catalogLocations?: string[];
 }) {
   const t = usePortalText();
   const [anchor, setAnchor] = useState(dateInNY);
@@ -49,6 +60,31 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
   const [visits, setVisits] = useState<Visit[]>([]);
   const [pickerDay, setPickerDay] = useState<string>();
   const [editing, setEditing] = useState<Visit>();
+  const [removing, setRemoving] = useState<Visit>();
+  const [deleting, setDeleting] = useState(false);
+  const deleteLock = useRef(false);
+
+  async function removeVisit() {
+    if (!removing || deleteLock.current) return;
+    deleteLock.current = true;
+    setDeleting(true);
+    try {
+      const { error } = await supabase!.rpc("eva_remove_planned_sales_visit", {c:companyId,d:removing.visit_date,v:removing.id});
+      if (error) throw error;
+      setVisits(rows=>rows.filter(row=>row.id!==removing.id));
+      setRemoving(undefined);
+      setRevision(value=>value+1);
+      toast.success(t("Cliente retirado del rutero.","Customer removed from the schedule."));
+    } catch (reason) {
+      const code = typeof reason === "object" && reason && "code" in reason ? reason.code : undefined;
+      toast.error(code==="PGRST202" ? t("La base de datos aún no tiene instalado el procedimiento para retirar visitas del rutero.","The database does not yet have the route-plan removal procedure installed.")
+        : code==="23514" ? t("La visita ya tiene actividad o pertenece a una fecha anterior.","This visit has activity or belongs to a past date.")
+        : t("No se pudo retirar el cliente. La planificación sigue igual.","Could not remove the customer. The schedule is unchanged."));
+    } finally {
+      deleteLock.current=false;
+      setDeleting(false);
+    }
+  }
   const [seller, setSeller] = useState("");
   const [view, setView] = useState("activity");
   const [layout, setLayout] = useState<"calendar" | "table" | "map">("calendar");
@@ -58,11 +94,11 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
   const [options, setOptions] = useState<{ location: string[]; route: string[]; seller: string[] }>();
   const [catalogError, setCatalogError] = useState(false);
   useEffect(() => {
-    if (!showSummary || personal) return;
+    if ((!showSummary && !receivables) || personal) return;
     const controller = new AbortController();
     void Promise.all([
-      supabase!.rpc("eva_admin_rep_catalog", { c: companyId }).abortSignal(controller.signal),
-      supabase!.rpc("eva_logistics_picker", { c: companyId }).abortSignal(controller.signal),
+      !allowedLocations ? supabase!.rpc("eva_admin_rep_catalog", { c: companyId }).abortSignal(controller.signal) : Promise.resolve({data:[]}),
+      showSummary && !receivables && !allowedLocations ? supabase!.rpc("eva_logistics_picker", { c: companyId }).abortSignal(controller.signal) : Promise.resolve({data:[]}),
       supabase!.rpc("customer_catalog_filter_options", { target_company: companyId, shared_catalog: false }).abortSignal(controller.signal),
     ]).then(([reps, routes, filters]) => {
       if (controller.signal.aborted) return;
@@ -73,7 +109,7 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
       setCatalogError(Boolean(filters.error));
     });
     return () => controller.abort();
-  }, [companyId, personal, showSummary]);
+  }, [companyId, personal, showSummary, receivables, Boolean(allowedLocations)]);
   const [location, setLocation] = useState("");
   const [route, setRoute] = useState("");
   const [outcome, setOutcome] = useState("");
@@ -88,6 +124,7 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setError("");
     setVisits([]);
     async function load() {
       const pageSize = 500;
@@ -151,16 +188,79 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
   const selectedRep = catalog.find((rep) => rep.seller === seller);
   const sellers = [...new Set([...catalog.filter((rep) => !location || !rep.locations.length || rep.locations.includes(location))
     .map((rep) => rep.seller), ...(options?.seller ?? []).filter((name) => !location || !catalog.some((rep) => rep.seller === name))])].sort();
-  const locationOptions = options?.location.filter((item) => !selectedRep?.locations.length || selectedRep.locations.includes(item)) ?? [];
+  const locationOptions = (allowedLocations ?? options?.location ?? []).filter((item) => !selectedRep?.locations.length || selectedRep.locations.includes(item));
   const routeOptions = [...new Set(routeCatalog.filter((item) => !territory || item.territory === territory)
     .filter((item) => !selectedRep?.territories.length || !item.territory || selectedRep.territories.includes(item.territory))
     .map((item) => item.label))].sort();
   const territoryOptions = [...new Set((options?.route ?? []).filter((item) => !selectedRep?.territories.length || selectedRep.territories.includes(item)))];
-  const matching = visits.filter((visit) => (!seller || visit.seller === seller) &&
-    (!location || visit.location === location) && (!territory || visit.route === territory || routeCatalog.some((item) => item.label === visit.route && item.territory === territory)) && (!route || visit.route === route) && (!outcome || visit.outcome === outcome));
+  const visitLocations = allowedLocations ?? catalogLocations ?? options?.location ?? [...new Set(visits.map(row=>row.location).filter(Boolean))].sort();
+  const visitLocation = visitLocations.length===1 ? visitLocations[0] : visitLocations.includes(location) ? location : "";
+  const authorizedVisits = receivables||allowedLocations ? visits.filter(row=>(!allowedLocations || allowedLocations.includes(row.location)) && (!visitLocation || row.location===visitLocation)) : visits;
+  const visitSellers = [...new Set([
+    ...catalog.filter(rep=>!visitLocation||rep.locations.includes(visitLocation)).map(rep=>rep.seller),
+    ...(options?.seller??[]).filter(name=>!visitLocation||!catalog.some(rep=>rep.seller===name)),
+  ])].sort((a,b)=>a.localeCompare(b,"es"));
+  const matching = authorizedVisits.filter((visit) => (!seller || visit.seller === seller) &&
+    (receivables || !location || visit.location === location) && (!territory || visit.route === territory || routeCatalog.some((item) => item.label === visit.route && item.territory === territory)) && (!route || visit.route === route) && (!outcome || visit.outcome === outcome));
   const visible = matching.filter((visit) => (!(onlyFollowups || (performance && view === "issues")) || visit.needs_followup));
   const rangeLabel = [start, ...(start === end ? [] : [end])].map((day) => dateFormat.format(new Date(day + "T00:00Z"))).join(" – ");
   const days = Array.from({ length: (Date.parse(end) - Date.parse(start)) / 86_400_000 + 1 }, (_, index) => offsetDate(start, index));
+
+  function visitDialogs() { return <>
+    {pickerDay && canEdit && <VisitCustomerPicker companyId={companyId} start={start} end={end} initialDay={pickerDay}
+      visits={visits} onClose={() => setPickerDay(undefined)} onSaved={() => setRevision((value) => value + 1)} />}
+    {editing && canEdit && <RouteDialog title="Registrar resultado" busy={busy} onClose={() => setEditing(undefined)}>
+      {error && <p role="alert">{error}</p>}
+      <VisitEditor key={editing.id} visit={editing} busy={busy} cancel={() => setEditing(undefined)} save={save} />
+    </RouteDialog>}
+  </>; }
+
+  if (receivables) return <section className="grid min-w-0 gap-3" aria-label={t("Rutas y visitas","Routes and visits")}>
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <h2 className="m-0 mr-auto text-base font-semibold">{t("Rutas y visitas","Routes and visits")}</h2>
+      <CompactDateNavigation day={anchor} onStep={shift} onChange={value=>{setAnchor(value);setPickerDay(undefined);setEditing(undefined);}}>
+        <VisitSelect label={t("Vista","View")} value={period} includeAll={false} options={[["day",t("Día","Day")],["week",t("Semana","Week")],["month",t("Mes","Month")]]}
+          onChange={value=>{setPeriod(value as typeof period);setPickerDay(undefined);setEditing(undefined);}}/>
+      </CompactDateNavigation>
+      <Button type="button" variant="outline" onClick={()=>{setAnchor(dateInNY());setPickerDay(undefined);setEditing(undefined);}}>{t("Hoy","Today")}</Button>
+    </div>
+    <div className="flex flex-wrap items-center gap-2">
+      <VisitSelect label={t("Locación","Location")} value={visitLocation} options={visitLocations.map(value=>[value,value])} disabled={visitLocations.length<=1}
+        onChange={value=>{setLocation(value);setSeller("");setRoute("");}}/>
+      <VisitSelect label={t("Vendedor","Sales rep")} value={seller} options={visitSellers.map(value=>[value,value])}
+        onChange={value=>{setSeller(value);setRoute("");}}/>
+      <VisitSelect label={t("Ruta","Route")} value={route} options={[...new Set(authorizedVisits.filter(row=>!seller||row.seller===seller).map(row=>row.route).filter(Boolean))].sort().map(value=>[value,value])} onChange={setRoute}/>
+      <label className="flex items-center gap-2 text-sm"><Checkbox checked={onlyFollowups} onCheckedChange={checked=>setOnlyFollowups(checked===true)}/>{t("Por atender","Needs follow-up")}</label>
+    </div>
+    {catalogError && <p role="alert">{t("No se pudo consultar el catálogo de vendedores.","Could not load the sales rep catalog.")}</p>}
+    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    {loading ? <Loading>{t("Cargando visitas…","Loading visits…")}</Loading> : !error && days.map(day=>{
+      const entries=visible.filter(visit=>visit.visit_date===day);
+      if(!entries.length && period!=="day" && !canEdit) return null;
+      const done=entries.filter(visit=>visit.outcome==="visited").length;
+      return <Card key={day} className="gap-2 py-3 shadow-none"><CardContent className="grid gap-2 px-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="m-0 mr-auto flex items-center gap-2 text-sm font-semibold"><CalendarDays className="size-4"/>{dateFormat.format(new Date(day+"T00:00Z"))}</h3>
+          {entries.length>0 && <Badge variant="secondary">{done} / {entries.length}</Badge>}
+          {canEdit && <Button type="button" variant="outline" size="sm" onClick={()=>{setPickerDay(day);setEditing(undefined);}}><Plus/>{t("Agregar cliente","Add customer")}</Button>}
+        </div>
+        {entries.length>0 && <Progress value={100*done/entries.length} aria-label={t("Visitas realizadas","Completed visits")}/>}
+        {!entries.length && <p className="m-0 text-xs text-muted-foreground">{t("Sin visitas programadas.","No visits scheduled.")}</p>}
+        {entries.map(visit=><div key={visit.id} className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border pt-2">
+          <div className="min-w-0 flex-1"><p className="m-0 break-words text-sm font-medium">{visit.customer_name}</p>
+            <p className="m-0 break-words text-xs text-muted-foreground">{[visit.seller,visit.route,visit.location].filter(Boolean).join(" · ")}</p>
+            {visit.notes && <p className="m-0 whitespace-pre-line break-words text-xs text-muted-foreground">{visit.notes}</p>}
+            {visit.amount!=null && <p className="m-0 text-xs tabular-nums">{new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(visit.amount)} · {payments[visit.payment as keyof typeof payments] ?? visit.payment}</p>}
+          </div>
+          <Badge variant="outline">{outcomes[visit.outcome as keyof typeof outcomes] ?? visit.outcome}</Badge>
+          {visit.needs_followup && <Badge variant="secondary">{t("Seguimiento","Follow-up")}</Badge>}
+          {canEdit && <Button type="button" variant="ghost" size="sm" onClick={()=>{setEditing(visit);setPickerDay(undefined);}}>{t("Editar","Edit")}</Button>}
+        </div>)}
+      </CardContent></Card>;
+    })}
+    {!loading && !error && !visible.length && !canEdit && period!=="day" && <p role="status">{t("Sin visitas para estos filtros.","No visits match these filters.")}</p>}
+    {visitDialogs()}
+  </section>;
 
   return <section className={styles.board} aria-label="Rutas y visitas">
     {!!performance && <nav className="eva-button-group" aria-label={t("Centro de vendedores", "Sales rep center")}>
@@ -263,6 +363,12 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
               <button type="button" className="secondary" onClick={() => void openCustomer(visit.customer_id)}>
                 <Icon name="view" /> Ficha
               </button>
+              {canEdit && visit.visit_date>=dateInNY() && visit.outcome==="planned" && visit.payment==="pending" && visit.amount==null && !visit.needs_followup && !visit.notes?.trim() && <DropdownMenu>
+                <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon" aria-label={t("Acciones de visita","Visit actions")}><Ellipsis/></Button></DropdownMenuTrigger>
+                <DropdownMenuContent align="end"><DropdownMenuItem variant="destructive" onSelect={()=>setRemoving(visit)}>
+                  <Trash2/>{t("Eliminar del rutero","Remove from schedule")}
+                </DropdownMenuItem></DropdownMenuContent>
+              </DropdownMenu>}
             </div>}
             <strong>{visit.customer_name}</strong><small>{visit.route}{!personal && ` · ${visit.seller}`}</small>
             <small>{outcomes[visit.outcome as keyof typeof outcomes]} · {payments[visit.payment as keyof typeof payments]}
@@ -276,29 +382,40 @@ export function SalesVisitBoard({ companyId, canEdit, showSummary = false, perso
     </div>}
     </>}
     {customer && <CustomerDialog customer={customer} companyId={companyId} account={account} showHistory={personal} internalOnly={personal} onClose={() => setCustomer(undefined)} />}
-    {pickerDay && canEdit && <VisitCustomerPicker companyId={companyId} start={start} end={end} initialDay={pickerDay}
-      visits={visits} onClose={() => setPickerDay(undefined)} onSaved={() => setRevision((value) => value + 1)} />}
-    {editing && canEdit && <RouteDialog title="Registrar resultado" busy={busy} onClose={() => setEditing(undefined)}>
-      {error && <p role="alert">{error}</p>}
-      <VisitEditor key={editing.id} visit={editing} busy={busy} cancel={() => setEditing(undefined)} save={save} />
-    </RouteDialog>}
+    {visitDialogs()}
+    <AlertDialog open={Boolean(removing)} onOpenChange={open=>{if(!open&&!deleting)setRemoving(undefined);}}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t("Eliminar del rutero","Remove from schedule")}</AlertDialogTitle>
+          <AlertDialogDescription>{removing?.customer_name} · {removing?.visit_date}. {t("Se retirará únicamente esta visita planificada.","Only this planned visit will be removed.")}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={deleting}>{t("Cancelar","Cancel")}</AlertDialogCancel>
+          <Button type="button" variant="destructive" disabled={deleting} onClick={()=>void removeVisit()}>{deleting?t("Eliminando…","Removing…"):t("Eliminar del rutero","Remove from schedule")}</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </section>;
+}
+
+function VisitSelect({label,value,options,onChange,disabled,includeAll=true}: {
+  label:string;value:string;options:string[][];onChange:(value:string)=>void;disabled?:boolean;includeAll?:boolean;
+}) {
+  const t=usePortalText();
+  return <Select value={value || "*"} onValueChange={next=>onChange(next==="*"?"":next)} disabled={disabled}>
+    <SelectTrigger aria-label={label} className="max-w-full"><SelectValue placeholder={label}/></SelectTrigger>
+    <SelectContent>{includeAll && <SelectItem value="*">{label} · {t("Todos","All")}</SelectItem>}
+      {options.map(([key,text])=><SelectItem key={key} value={key}>{text}</SelectItem>)}
+    </SelectContent>
+  </Select>;
 }
 
 function RouteDialog({ title, children, busy = false, onClose }: {
   title: string; children: ReactNode; busy?: boolean; onClose: () => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const id = useId();
-  useEffect(() => { if (!ref.current?.open) ref.current?.showModal(); }, []);
-  return <dialog ref={ref} className={`customer-dialog ${styles.routeDialog}`} aria-labelledby={id}
-    onClose={onClose} onCancel={(event) => { if (busy) event.preventDefault(); }}>
-    <header className={styles.dialogHeader}>
-      <h2 id={id}>{title}</h2>
-      <button type="button" className="secondary" aria-label="Cerrar" disabled={busy} onClick={onClose}><Icon name="close" /></button>
-    </header>
+  return <SharedModal title={title} busy={busy} mobileSheet onClose={onClose}>
     {children}
-  </dialog>;
+  </SharedModal>;
 }
 
 function VisitCustomerPicker({ companyId, initialDay, start, end, visits, onSaved, onClose }: {

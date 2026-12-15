@@ -650,7 +650,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
           </div>
           {!!placement.sheets.length && <div className="eva-billing-document-sheets">
             {placement.sheets.map((sheet) => <small key={JSON.stringify([sheet.id, sheet.date])}>
-              {t("Agregado a", "Added to")} {sheet.name}{sheet.date !== book.date ? ` · ${displayRouteDate(sheet.date)}` : ""}
+              {t("Agregado a", "Added to")} {sheet.name}
             </small>)}
           </div>}
         </li>;

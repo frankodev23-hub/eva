@@ -1,0 +1,196 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Download, Eye, HeartPulse, Info } from "lucide-react";
+import { Cell, Pie, PieChart } from "recharts";
+import { supabase } from "./client";
+import { CustomerStatusFilter, type CustomerStatus } from "./customer-status";
+import { downloadChartFile, tableWorkbook } from "./sales-chart-export";
+import { SharedModal } from "./shared-modal";
+import { RecordPagination } from "./ui/record-pagination";
+import { Badge } from "./ui/shadcn/badge";
+import { Button } from "./ui/shadcn/button";
+import { Card, CardContent } from "./ui/shadcn/card";
+import { ChartContainer, ChartTooltip, ChartTooltipContent } from "./ui/shadcn/chart";
+import { Input } from "./ui/shadcn/input";
+import { Progress } from "./ui/shadcn/progress";
+import { Skeleton } from "./ui/shadcn/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/shadcn/table";
+
+type Band = [number, string, string];
+type Factor = [string, string, number, string];
+type Policy = {version:number;effective_at:string;settings:{months:number;recent_days:number;minimum_documents:number;minimum_coverage:number;factors:Factor[];bands:Band[]}};
+type Metrics = {score:number|null;commercial:number|null;confidence:number;open:number|null;overdue:number|null;age:number|null;documents:number;
+  verified:boolean;fresh:boolean;period_start:string;period_end:string;capture_at:string;missing_due:number;factors:Record<string,number|null>};
+type Row = {internal_id:string;name:string;location:string|null;seller:string|null;route:string|null;terms:string|null;points:number|null;
+  evaluated_at:string|null;evaluated_policy:Policy|null;metrics:Metrics|null};
+type Result = {policy:Policy;rows:Row[];total:number;matched:number;evaluated:number;average:number|null;
+  bands:{band:number;count:number;exposure:number|null}[];history?:{business_day:string;policy_version:number;score:number|null}[]};
+
+const money=new Intl.NumberFormat("es-US",{style:"currency",currency:"USD"});
+const tones:Record<string,string>={excellent:"success",healthy:"success",stable:"info",watch:"warning",high:"warning",critical:"danger"};
+const colors:Record<string,string>={excellent:"#047857",healthy:"#16a34a",stable:"#2563eb",watch:"#ca8a04",high:"#ea580c",critical:"#dc2626",unknown:"#64748b"};
+const value=(v:number|null|undefined,suffix="")=>v==null?"—":String(v)+suffix;
+const currency=(v:number|null|undefined)=>v==null?"—":money.format(v);
+const bandOf=(score:number|null|undefined,policy:Policy|null|undefined)=>score==null?undefined:policy?.settings.bands.find(([min])=>score>=min);
+const date=(v:string|null|undefined)=>v?new Intl.DateTimeFormat("es-US",{timeZone:"America/New_York",dateStyle:"medium"}).format(new Date(v)):"—";
+
+function useScore(companyId:string,customer:string|null,state:CustomerStatus="active",page=0,search=""): {data?:Result;error?:string}|undefined {
+  const [query,setQuery]=useState<{key:string;data?:Result;error?:string}>();
+  const key=JSON.stringify([companyId,customer,state,page,search]);
+  useEffect(()=>{
+    if(!supabase)return;
+    const controller=new AbortController();
+    void supabase.rpc("eva_score_read",{c:companyId,customer,state,page,search}).abortSignal(controller.signal)
+      .then(({data,error})=>{
+        if(!controller.signal.aborted)setQuery({key,data:error?undefined:data,error:error?(error.code||"query_failed"):undefined});
+      });
+    return ()=>controller.abort();
+  },[key,companyId,customer,state,page,search]);
+  return !supabase?{error:"offline"}:query?.key===key?query:undefined;
+}
+
+function ScoreBadge({row}:{row:Row}) {
+  const band=bandOf(row.points,row.evaluated_policy);
+  return <Badge variant="outline" data-tone={tones[band?.[2]??""]??"neutral"}>{band?String(row.points)+" · "+band[1]+" · Provisional":"Información insuficiente"}</Badge>;
+}
+
+export function ScorePolicyDialog({policy}:{policy:Policy}) {
+  const [open,setOpen]=useState(false);
+  const {settings}=policy;
+  const ratioWeight=settings.factors.find(([id])=>id==="overdue")?.[2]??0;
+  const ageWeight=settings.factors.find(([id])=>id==="age")?.[2]??0;
+  const exampleWeight=ratioWeight+ageWeight;
+  return <><Button variant="outline" size="sm" onClick={()=>setOpen(true)}><Info/>¿Cómo se calcula?</Button>
+    {open&&<SharedModal title="¿Cómo se calcula?" mobileSheet onClose={()=>setOpen(false)} className="max-h-dvh overflow-y-auto sm:max-w-2xl">
+      <div className="grid gap-3 text-sm">
+        <p className="m-0">EVA Score resume la salud financiera para apoyar decisiones humanas. EVA Commercial mide la importancia comercial por separado. EVA Confidence expresa cobertura verificada según la política.</p>
+        <p className="m-0 text-muted-foreground">Política v{policy.version} · Vigencia {date(policy.effective_at)} · Ventana de {settings.months} meses · Referencia reciente de {settings.recent_days} días.</p>
+        <p className="m-0">Se requieren al menos {settings.minimum_documents} facturas evaluables y {settings.minimum_coverage}% de cobertura verificada. EVA pondera los factores disponibles y divide la suma por la suma de sus pesos efectivos.</p>
+        <Table><TableHeader><TableRow><TableHead>Factor</TableHead><TableHead>Peso</TableHead><TableHead>Regla</TableHead></TableRow></TableHeader>
+          <TableBody>{settings.factors.map(([id,label,weight,rule])=><TableRow key={id}><TableCell>{label}</TableCell><TableCell>{weight}%</TableCell><TableCell className="min-w-40 whitespace-normal">{rule}</TableCell></TableRow>)}</TableBody></Table>
+        <div className="flex flex-wrap gap-2">{settings.bands.map(([floor,label,tone],index)=><Badge key={tone} variant="outline" data-tone={tones[tone]}>{floor}–{index?settings.bands[index-1][0]-1:100} {label}</Badge>)}</div>
+        {exampleWeight>0&&<p className="m-0">Con 80 puntos en proporción de deuda vencida y 60 en antigüedad, el cálculo ilustrativo es
+          {" "}(80 × {ratioWeight} + 60 × {ageWeight}) ÷ {exampleWeight} = {Math.round((80*ratioWeight+60*ageWeight)/exampleWeight)}.
+          Se publica una evaluación provisional si alcanza los mínimos de la política.</p>}
+      </div>
+    </SharedModal>}</>;
+}
+
+function QueryMessage({query}:{query:ReturnType<typeof useScore>}) {
+  if(!query)return <Skeleton aria-label="Cargando evaluación" className="h-24 w-full"/>;
+  if(query.error)return <p role="alert" className="m-0 text-sm">{query.error==="PGRST202"?"Salud financiera requiere la migración local de EVA Score.":"No se pudo consultar la evaluación con esta sesión."}</p>;
+  return null;
+}
+
+export function FinancialScoreDetail({companyId,customerId}:{companyId:string;customerId:string}) {
+  const query=useScore(companyId,customerId);
+  const data=query?.data;
+  const row=data?.rows[0];
+  if(!data)return <QueryMessage query={query}/>;
+  if(!row)return <p className="m-0 text-sm">La evaluación no está disponible para este cliente.</p>;
+  const policy=row.evaluated_policy??data.policy;
+  const metrics=row.metrics;
+  const observed=Boolean(metrics?.fresh&&metrics.verified);
+  const factorWeights=policy.settings.factors.reduce((sum,[id,,weight])=>sum+(observed&&metrics?.factors[id]!=null?weight:0),0);
+  return <div className="grid min-w-0 gap-3">
+    <div className="flex flex-wrap items-center gap-2"><ScoreBadge row={row}/>{row.points!=null&&<Badge variant="secondary">Evaluación provisional</Badge>}<ScorePolicyDialog policy={data.policy}/></div>
+    {row.points==null&&<p className="m-0 text-sm text-muted-foreground">La evaluación está pendiente de información financiera verificable.</p>}
+    <div className="grid grid-cols-2 gap-2">{[["EVA Score",row.points==null?"Sin evaluación":value(row.points)],["EVA Confidence",value(metrics?.confidence,"%")]].map(([label,number])=>
+      <Card key={label} className="gap-1 p-2 shadow-none"><span className="break-words text-xs text-muted-foreground">{label}</span><strong className="tabular-nums">{number}</strong></Card>)}</div>
+    {metrics&&<Progress value={metrics.confidence} aria-label="Cobertura verificada"/>}
+    <p className="m-0 text-xs text-muted-foreground">Política aplicada v{policy.version} · Evaluación {date(row.evaluated_at)}{metrics&&" · "+metrics.period_start+" – "+metrics.period_end}</p>
+    <Table><TableHeader><TableRow><TableHead>Factor</TableHead><TableHead>Peso</TableHead><TableHead>Puntos</TableHead><TableHead>Peso efectivo</TableHead></TableRow></TableHeader>
+      <TableBody>{policy.settings.factors.map(([id,label,weight])=>{const points=observed?metrics?.factors[id]:null;
+        return <TableRow key={id}><TableCell className="whitespace-normal">{label}</TableCell><TableCell>{weight}%</TableCell><TableCell>{value(points)}</TableCell>
+          <TableCell>{points!=null&&factorWeights>0&&row.points!=null?((100*weight/factorWeights).toFixed(1)+"%"):"—"}</TableCell></TableRow>;
+      })}</TableBody></Table>
+    <p className="m-0 text-sm">{metrics?.verified===false?"La captura requiere reconciliación o contiene documentos sin vencimiento verificable. ":""}{
+      metrics?.fresh===false?"Se requiere una captura reciente. ":""}{metrics?.overdue!=null&&metrics.overdue>0?"Revisar las facturas vencidas y confirmar las aplicaciones disponibles.":"Consultar las fuentes pendientes antes de utilizar la evaluación."}</p>
+    {!!data.history?.length&&<details><summary className="cursor-pointer text-sm font-medium">Evaluaciones registradas</summary><ul className="text-sm">
+      {[...data.history].reverse().map(item=><li key={item.business_day+"-"+item.policy_version}>{item.business_day} · v{item.policy_version} · {value(item.score)}</li>)}
+    </ul></details>}
+  </div>;
+}
+
+export function FinancialScoreDashboard({companyId}:{companyId:string}) {
+  const [state,setState]=useState<CustomerStatus>("active");
+  const [input,setInput]=useState("");
+  const [search,setSearch]=useState("");
+  const [page,setPage]=useState(0);
+  const [selected,setSelected]=useState<Row>();
+  const [exporting,setExporting]=useState(false);
+  const [exportError,setExportError]=useState(false);
+  const query=useScore(companyId,null,state,page,search);
+  const data=query?.data;
+  const slices=data?.bands.map(item=>{
+    const band=data.policy.settings.bands.find(([minimum])=>minimum===item.band);
+    return {...item,name:band?.[1]??"Información insuficiente",color:colors[band?.[2]??"unknown"]};
+  })??[];
+  async function exportResults(){
+    if(!supabase||!data||exporting)return;
+    const requested={c:companyId,customer:null,state,search};
+    setExporting(true);setExportError(false);
+    try {
+      const rows=[["Cliente","EVA Score","Clasificación","EVA Confidence (%)","Saldo abierto","Saldo vencido","Vendedor","Ruta","Locación","Política"]];
+      const typed:(string|number|null)[][]=[...rows];
+      for(let index=0;index<Math.ceil(data.matched/25);index++){
+        const response=await supabase.rpc("eva_score_read",{...requested,page:index});
+        if(response.error)throw response.error;
+        for(const row of (response.data as Result).rows)typed.push([row.name,row.points,bandOf(row.points,row.evaluated_policy)?.[1]??"Información insuficiente",
+          row.metrics?.confidence??null,row.metrics?.open??null,row.metrics?.overdue??null,row.seller,row.route,row.location,row.evaluated_policy?.version??null]);
+      }
+      const workbook=await tableWorkbook([{title:"Salud financiera",rows:typed}]);
+      downloadChartFile(new Blob([workbook],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),"eva-salud-financiera.xlsx");
+    }catch{setExportError(true);}finally{setExporting(false);}
+  }
+  return <section aria-label="Salud de clientes" className="grid min-w-0 gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="m-0 flex items-center gap-2 text-base font-semibold"><HeartPulse className="size-4"/>Salud de clientes</h2>
+      {data&&<ScorePolicyDialog policy={data.policy}/>}</div>
+    <form className="flex flex-wrap items-end gap-2" onSubmit={event=>{event.preventDefault();setPage(0);setSearch(input.trim());}}>
+      <CustomerStatusFilter value={state} onChange={next=>{setState(next);setPage(0);}}/>
+      <Input aria-label="Buscar cliente, vendedor, ruta o locación" className="w-full sm:w-64" value={input} onChange={event=>setInput(event.target.value)} maxLength={120} placeholder="Cliente, vendedor, ruta o locación"/>
+      <Button variant="outline">Buscar</Button><Button type="button" variant="outline" disabled={!data?.matched||exporting} onClick={()=>void exportResults()}><Download/>{exporting?"Exportando…":"Exportar XLSX"}</Button>
+    </form>
+    {exportError&&<p role="alert">No se pudo completar la exportación.</p>}
+    <QueryMessage query={query}/>
+    {data&&<>
+      {data.evaluated<data.matched&&<p className="m-0 text-sm text-muted-foreground">Los clientes con información insuficiente tienen la evaluación pendiente de información financiera verificable.</p>}
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        {[["Promedio EVA Score",value(data.average)],["Evaluados",data.evaluated],["En el filtro",data.matched],["Clientes autorizados",data.total]].map(([label,number])=>
+          <Card key={label} className="gap-1 p-3 shadow-none"><span className="text-xs text-muted-foreground">{label}</span><strong className="tabular-nums">{number}</strong></Card>)}
+      </div>
+      {!!slices.length&&<Card className="min-w-0 gap-2 py-3 shadow-none"><CardContent className="grid min-w-0 gap-2 md:grid-cols-2">
+        <ChartContainer className="mx-auto h-48 w-full min-w-0 max-w-sm aspect-auto" config={{ count:{label:"Clientes"} }}>
+          <PieChart><ChartTooltip content={<ChartTooltipContent/>}/><Pie data={slices} dataKey="count" nameKey="name" innerRadius="59%" outerRadius="81%">
+            {slices.map(item=><Cell key={item.band} fill={item.color}/>)}
+          </Pie></PieChart>
+        </ChartContainer>
+        <Table><TableHeader><TableRow><TableHead>Clasificación</TableHead><TableHead className="text-right">Clientes</TableHead><TableHead className="text-right">Saldo observado</TableHead></TableRow></TableHeader>
+          <TableBody>{slices.map(item=><TableRow key={item.band}><TableCell>{item.name}</TableCell><TableCell className="text-right tabular-nums">{item.count}</TableCell>
+            <TableCell className="text-right tabular-nums">{currency(item.exposure)}</TableCell></TableRow>)}</TableBody></Table>
+      </CardContent></Card>}
+      <Card className="min-w-0 gap-2 p-2 shadow-none">
+        {!data.rows.length?<p role="status" className="m-0 px-2 py-3 text-sm">No hay clientes para estos filtros.</p>:
+        <>
+        <ul className="m-0 list-none divide-y divide-border p-0 md:hidden">{data.rows.map(row=><li key={row.internal_id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-2">
+          <div className="min-w-0 space-y-1"><p className="m-0 break-words text-sm font-medium">{row.name}</p>
+            <ScoreBadge row={row}/><p className="m-0 break-words text-xs text-muted-foreground">{row.route||row.location||"—"} · {currency(row.metrics?.open)}</p></div>
+          <Button variant="ghost" size="icon" aria-label={"Abrir evaluación de "+row.name} onClick={()=>setSelected(row)}><Eye/></Button>
+        </li>)}</ul>
+        <div className="hidden min-w-0 [contain:inline-size] md:block"><Table><TableHeader><TableRow>{["Cliente","EVA Score","Confidence","Saldo abierto","Saldo vencido","Atraso","Términos","Vendedor / Ruta","Locación","Evaluado","Acciones"].map(label=><TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
+          <TableBody>{data.rows.map(row=><TableRow key={row.internal_id}><TableCell>{row.name}</TableCell><TableCell><ScoreBadge row={row}/></TableCell>
+            <TableCell>{value(row.metrics?.confidence,"%")}</TableCell>
+            <TableCell className="text-right tabular-nums">{currency(row.metrics?.open)}</TableCell><TableCell className="text-right tabular-nums">{currency(row.metrics?.overdue)}</TableCell>
+            <TableCell>{value(row.metrics?.age," días")}</TableCell><TableCell>{row.terms||"—"}</TableCell>
+            <TableCell>{row.seller?.trim().split(/\s+/)[0]||"—"}<small className="block text-muted-foreground">{row.route}</small></TableCell><TableCell>{row.location||"—"}</TableCell>
+            <TableCell>{date(row.evaluated_at)}</TableCell><TableCell><Button variant="ghost" size="icon" aria-label={"Abrir evaluación de "+row.name} onClick={()=>setSelected(row)}><Eye/></Button></TableCell>
+          </TableRow>)}</TableBody></Table></div></>}
+        <RecordPagination page={page} hasNext={(page+1)*25<data.matched} onChange={setPage}/>
+      </Card>
+    </>}
+    {selected&&<SharedModal title={"Salud financiera · "+selected.name} mobileSheet onClose={()=>setSelected(undefined)} className="max-h-dvh overflow-y-auto sm:max-w-3xl">
+      <FinancialScoreDetail companyId={companyId} customerId={selected.internal_id}/>
+    </SharedModal>}
+  </section>;
+}

@@ -15,7 +15,7 @@ import { InstallApp } from "./install-app";
 import { disableDevicePush, PushSettings } from "./push-settings";
 import { Icon } from "./eva-icon";
 import { supabase } from "./client";
-import { accountPreferences, defaultPreferences, palettes, preferenceKey, validHex, type Preferences } from "./account-preferences";
+import { accountPreferences, defaultPreferences, paletteTokens, palettes, preferenceKey, validHex, type Preferences } from "./account-preferences";
 
 export const PortalLanguage = createContext<"es" | "en">("es");
 export function usePortalText() {
@@ -69,8 +69,7 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
     setPrefs(saved);
     apply(saved);
     return () => {
-      document.documentElement.style.removeProperty("--eva-custom-palette");
-      document.documentElement.style.removeProperty("--eva-custom-on-action");
+      for(const key of ["--eva-site-primary","--eva-site-foreground"]) document.documentElement.style.removeProperty(key);
       delete document.documentElement.dataset.palette;
       document.documentElement.dataset.theme = "light";
       document.documentElement.lang = "es";
@@ -115,23 +114,24 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
   function apply(next: Preferences) {
     const root = document.documentElement;
     root.dataset.theme = next.theme;
-    const custom = /^#[0-9a-f]{6}$/i.test(next.palette);
-    root.dataset.palette = custom ? "custom" : next.palette;
-    if (custom) {
-      const channels = [1, 3, 5].map((index) => parseInt(next.palette.slice(index, index + 2), 16) / 255);
-      const linear = channels.map((channel) => channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4);
-      const luminance = linear[0] * .2126 + linear[1] * .7152 + linear[2] * .0722;
-      root.style.setProperty("--eva-custom-palette", next.palette);
-      root.style.setProperty("--eva-custom-on-action", luminance > .179 ? "#000" : "#fff");
-    } else {
-      root.style.removeProperty("--eva-custom-palette");
-      root.style.removeProperty("--eva-custom-on-action");
-    }
+    const tokens=paletteTokens(next.palette,next.theme==="dark" || next.theme==="auto"&&window.matchMedia("(prefers-color-scheme: dark)").matches);
+    root.dataset.palette=validHex(next.palette)?"custom":next.palette;
+    root.style.setProperty("--eva-site-primary",tokens.primary);
+    root.style.setProperty("--eva-site-foreground",tokens.foreground);
     root.lang = next.language;
     setLanguage(next.language);
     window.dispatchEvent(new Event("eva-theme-change"));
   }
+  useEffect(()=>{
+    const media=window.matchMedia("(prefers-color-scheme: dark)");
+    const update=()=>apply(draft??prefs);
+    update();
+    media.addEventListener("change",update);
+    return ()=>media.removeEventListener("change",update);
+  },[draft,prefs]);
+
   function closePreferences() {
+    apply(prefs);
     setDraft(undefined);
   }
 
@@ -152,7 +152,7 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
       setPrefs(next);
       apply(next);
       try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* The account still retains the selection. */ }
-      closePreferences();
+      setDraft(undefined);
     } catch {
       setPreferencesError(t("No se pudieron guardar las preferencias. Inténtalo de nuevo.", "Preferences could not be saved. Try again."));
     } finally { setSavingPreferences(false); }
@@ -161,6 +161,7 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
   const t = usePortalText();
   const name = profile.full_name?.trim() || email.split("@")[0] || "EVA";
   const paletteOptions = [
+    { value: "neutral", label: t("Negro neutro","Neutral black"), color: palettes.neutral },
     { value: "executive", label: t("Verde esmeralda", "Emerald green"), color: palettes.executive },
     { value: "violet", label: t("Violeta", "Violet"), color: palettes.violet },
     { value: "pink", label: t("Rosado", "Pink"), color: palettes.pink },

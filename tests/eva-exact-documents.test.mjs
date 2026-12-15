@@ -86,7 +86,7 @@ test("exact invoice and credit lookup preserves context, exclusions, route valid
     assert.deepEqual(await find("INV12","billing"),[]);
     assert.deepEqual(await find("CM21","billing"),[]);
     for (const [id, number, cents] of [["231804","CM231804",-570],["22","cm-22",-990]]) {
-      const sheet = JSON.stringify([{rows:[{kind:"CREDIT",invoiceId:id,document:number}]}]);
+      const sheet = JSON.stringify([{id:"historic",rows:[{kind:"CREDIT",invoiceId:id,document:number}]}]);
       assert.equal((await run("select private.eva_dispatch_scope($1,$2) allowed",[company,sheet]))[0].allowed,true);
       await run("insert into billing_route_folders values($1,$2)",[company,sheet]);
       const rows = JSON.stringify([{invoice_id:id,kind:"CREDIT",document:number.replace(/^cm[- ]?/i,""),customer:"Cliente A",amount_cents:cents}]);
@@ -117,6 +117,102 @@ test("exact invoice and credit lookup preserves context, exclusions, route valid
     await role("owner");
     assert.equal((await detail("sales")).lines[0].estimatedCost,6);
     assert.deepEqual((await detail("billing")).lines,[]);
+
+    await db.exec(`
+      alter table eva_compact.sales_details_header add transaction_date int, add document_number int, add sales_rep int,
+        add status int, add currency int;
+      insert into eva_compact.dictionary values
+        ('${company}',11,'2025-01-09'),('${company}',12,'INV18'),('${company}',13,'CM19'),
+        ('${company}',14,'Paid In Full'),('${company}',15,'Fully Applied'),('${company}',16,'USD');
+      insert into eva_compact.sales_details_header(company_id,doc,customer_id,transaction_date,document_number,status,currency) values
+        ('${company}',18,1,11,12,14,16),('${company}',19,1,11,13,15,16);
+      alter table eva_compact.sales_details_line add item_id bigint;
+      create table public.eva_product_sales(company_id uuid,customer_id text,row_key text,sale_date date,invoice text,
+        code text,description text,quantity numeric,unit_price numeric,total numeric,seller text);
+      create function private.field_workspace(uuid) returns text language sql stable as
+        $$select case current_setting('eva.test_role',true) when 'owner' then 'management' when 'combined' then 'seller' end$$;
+      create function private.customer_quick_financial_access(uuid,text) returns boolean language sql stable as
+        $$select $1='${company}' and $2='1' and private.field_workspace($1) in ('seller','management')$$;
+      create function eva_sync.product_document_excluded(uuid,text,date,text) returns boolean language sql as $$select false$$;
+      create function public.load_customer_financial_summary(uuid,text) returns table(kind text,documents jsonb)
+        language sql as $$select 'credits'::text,'[{"id":"231804","number":"CM231804","cents":-570}]'::jsonb$$;
+      create function eva_sync.filter_document_array(uuid,text,jsonb) returns jsonb language sql as $$select $3$$;
+      create function public.eva_driver_stop_card(c uuid,d date,s text,r text) returns jsonb language sql as $$
+        select case when entry.kind='invoices' then eva_sync.filter_document_array(c,'invoice',entry.documents) else entry.documents end
+        from public.customers customer cross join lateral public.load_customer_financial_summary(c,customer.internal_id) entry
+        where customer.internal_id=r limit 1
+      $$;
+      create function eva_compact.eva_report_rows(uuid,date,date) returns table(day date,invoice jsonb)
+      language sql as $$select '2026-07-23'::date,'{"id":"10","amount":1000}'::jsonb where '2026-07-23' between $2 and $3$$;
+      insert into public.eva_product_sales values
+        ('${company}','1','zero','2026-07-24','INV20','1','Zero',0,5,0,'Rep A'),
+        ('${company}','1','free','2026-07-24','INV20','2','Free',1,0,0,'Rep A'),
+        ('${company}','1','return','2026-07-25','CM20','2','Free',-1,0,0,'Rep A');
+      insert into eva_transaction_archive values ('${company}','credit','23',
+        '{"number":"CM23","date":"2024-01-03","status":"Fully Applied","amount":1500,"balance":0,"customerId":"1"}','2024-01-03');
+    `);
+    const history = await read("supabase/migrations/20261215190000_eva_seller_history_and_reporting.sql");
+    await db.exec(history.slice(history.indexOf("create function private.eva_customer_history_date"),
+      history.indexOf("create function public.eva_sales_trend")));
+    await db.exec(await read("supabase/migrations/20261215200000_eva_customer_operations.sql"));
+    await db.exec(await read("diagnostics/eva-customer-operations-verify.sql"));
+    const credits = (scope, customer = "1") => run(
+      "select * from eva_customer_document_page($1,$2,'credit',null,null,0,$3)", [company,customer,scope]);
+    const invoices = (scope) => run(
+      "select * from eva_customer_document_page($1,'1','invoice',null,null,0,$2)", [company,scope]);
+    assert.deepEqual((await invoices("all")).map((row)=>row.id).sort(),["10","13","18"]);
+    assert.deepEqual((await invoices("paid")).map((row)=>row.id),["13","18"]);
+    assert.deepEqual((await invoices("open")).map((row)=>row.id),["10"]);
+    assert.deepEqual((await credits("all")).map((row)=>row.id).sort(),["19","22","23","231804"]);
+    assert.deepEqual((await run("select id from eva_customer_document_history($1,'1','credit',null,null,0)",[company]))
+      .map((row)=>row.id).sort(),["19","22","23","231804"]);
+    const commercialCredit=(await credits("unavailable")).find((row)=>row.id==="19").document;
+    assert.equal(commercialCredit.status,"Fully Applied");
+    assert.equal(commercialCredit.balance,undefined);
+    assert.equal((await credits("unavailable")).find((row)=>row.id==="23").document.status,"Fully Applied");
+    assert.equal((await run("select eva_customer_open_credit_status($1,'1') credits",[company]))[0].credits[0].cents,-570);
+    assert.deepEqual(await credits("all","3"),[]);
+    assert.deepEqual((await run("select row_key from eva_customer_product_history($1,'1','',null,null,0)",[company]))
+      .map((row)=>row.row_key),["return","free"]);
+    assert.equal(Number((await run("select cents from eva_customer_commercial_months($1,'1','2026-01-01','2026-12-31')",[company]))[0].cents),1000);
+    await db.exec(`
+      create table public.companies(id uuid primary key,name text);
+      insert into public.companies values('${company}','Fixture Company');
+      alter table eva_compact.sales_details_header add terms int,add po_check int,add created_from int,add location int;
+      update eva_compact.sales_details_header set document_number=17,transaction_date=11,currency=16 where doc=10;
+      insert into eva_compact.dictionary values ('${company}',17,'INV10');
+      create table eva_sync.items(company_id uuid,item_id text,payload jsonb);
+      create table eva_sync.payments(company_id uuid,internal_id text,payload jsonb);
+      insert into eva_sync.items values ('${company}','101','{"item_name":"ITEM101","display_name":"Catalog product"}');
+      update eva_compact.sales_details_line set item_id=101 where doc=10;
+      insert into eva_compact.sales_details_line(company_id,doc,line,item_name,units,quantity,unit_price,amount,item_id)
+        values ('${company}',19,1,1,2,0,0,0,101);
+      insert into eva_sync.payments values ('${company}','99','{"customer_id":"1","payment_method":"Check","po_check":"CHECK-99"}');
+    `);
+    await db.exec(await read("supabase/migrations/20261215203000_eva_document_print_detail.sql"));
+    await db.exec(await read("diagnostics/eva-document-print-detail-verify.sql"));
+    const printable = async (number, context, id, kind) => (await run(
+      "select eva_document_print_detail($1,$2,$3,$4,$5) data",[company,number,context,id,kind]))[0].data;
+    const invoicePrint=await printable("INV10","sales","10","invoice");
+    assert.equal(invoicePrint.lines[0].catalogName,"Catalog product");
+    assert.equal(invoicePrint.applications[0].method,"Check");
+    assert.equal(invoicePrint.applications[0].reference,"CHECK-99");
+    assert.equal(invoicePrint.applications[0].amount,430);
+    const creditPrint=await printable("CM19","sales","19","credit");
+    assert.equal(creditPrint.lines[0].quantity,0);
+    assert.equal(creditPrint.document.amount,undefined);
+    assert.deepEqual(creditPrint.applications,[]);
+    assert.equal(await printable("INV10","sales","10","credit"),null);
+    await role("outsider");
+    assert.equal(await printable("CM19","sales","19","credit"),null);
+    await db.exec(await read("diagnostics/eva-document-print-detail-revert.sql"));
+    await role("billing");
+    assert.equal((await find("CM22","billing"))[0].document.routeEligible,false);
+    const historicSheet = JSON.stringify([{id:"existing",rows:[{kind:"CREDIT",invoiceId:"22",document:"cm-22"}]}]);
+    await assert.rejects(run("insert into billing_route_folders values($1,$2)",[company,historicSheet]), {code:"42501"});
+    await run("update billing_route_folders set sheets=sheets where company_id=$1",[company]);
+    await db.exec(await read("diagnostics/eva-customer-operations-revert.sql"));
+    assert.equal((await find("CM22","billing"))[0].document.routeEligible,true);
     await db.exec((await read("diagnostics/eva-exact-document-rollback.sql")).replace(/^\\set.*\r?\n/, ""));
     assert.equal((await run("select to_regprocedure('public.eva_find_documents(uuid,text,text)') proc"))[0].proc,null);
   } finally { await db.close(); }

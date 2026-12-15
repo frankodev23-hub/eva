@@ -17,6 +17,12 @@
 @source "./logistics-center.tsx";
 @source "./commercial-rep-directory.tsx";
 @source "./driver-workspace.tsx";
+@source "./route-review.tsx";
+@source "./delivery-status.tsx";
+@source "./receivables-dashboard.tsx";
+@source "./receivables-filters.tsx";
+@source "./receivables-charts.tsx";
+@source "./dashboard-period.tsx";
 @source "./customer-card.tsx";
 @source "./customer-finances.tsx";
 @source "./customer-document-page.tsx";
@@ -27,6 +33,15 @@
 @source "./ui/action-tooltip.tsx";
 @source "./sales-dashboard.tsx";
 @source "./commercial-trend.tsx";
+@source "./general-sales-charts.tsx";
+@source "./sales-chart-card.tsx";
+@source "./sales-chart-layout.tsx";
+@source "./sales-data-table.tsx";
+@source "./sales-customer-link.tsx";
+@source "./sales-period-comparison.tsx";
+@source "./ui/shadcn/breadcrumb.tsx";
+@source "./sales-report-controls.tsx";
+@source "./customer-status.tsx";
 @source "./customer-product-sales.tsx";
 @source "./financial-status-badge.tsx";
 @source "./ui/date-picker.tsx";
@@ -34,10 +49,77 @@
 @source "./followup.tsx";
 @source "./ui/record-pagination.tsx";
 
+/* The legacy portal does not load Tailwind Preflight. Supply its control baseline for these workspaces. */
+@layer base {
+  :where([data-shadcn-workspace]) :where(button[data-slot]),
+  :where(button[data-delivery-status]) {
+    appearance: none;
+    background: transparent;
+    border: 0 solid var(--chrome-border);
+    color: inherit;
+  }
+  :where([data-shadcn-workspace]) :where([data-slot="card"]) {
+    border-color: var(--chrome-border);
+  }
+}
+[data-slot="button"][data-delivery-status] {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+[data-slot="button"][data-delivery-status]:hover { background: var(--chrome-secondary); }
+[data-slot="button"][data-delivery-status]:focus-visible {
+  outline: 2px solid var(--chrome-ring);
+  outline-offset: 2px;
+}
+
+:root {
+  --finance-open: #2563eb;
+  --finance-current: #059669;
+  --finance-overdue: #dc2626;
+  --finance-customer: #7c3aed;
+  --finance-invoice: #4f46e5;
+  --finance-credit: #db2777;
+  --finance-promise: #d97706;
+  --finance-payment: #0d9488;
+  --finance-orange: #ea580c;
+}
+[data-finance="open"] { --finance-tone: var(--finance-open); }
+[data-finance="current"] { --finance-tone: var(--finance-current); }
+[data-finance="overdue"] { --finance-tone: var(--finance-overdue); }
+[data-finance="customer"] { --finance-tone: var(--finance-customer); }
+[data-finance="invoice"] { --finance-tone: var(--finance-invoice); }
+[data-finance="credit"] { --finance-tone: var(--finance-credit); }
+[data-finance="promise"] { --finance-tone: var(--finance-promise); }
+[data-finance="payment"] { --finance-tone: var(--finance-payment); }
+[data-finance] [data-finance-icon] {
+  color: color-mix(in srgb, var(--finance-tone) 72%, var(--chrome-foreground));
+  background: color-mix(in srgb, var(--finance-tone) 13%, var(--chrome-background));
+}
+
+[data-notice-type="delivered"] { --notice-color: #16a34a; }
+[data-notice-type="partial"] { --notice-color: #2563eb; }
+[data-notice-type="payment"] { --notice-color: #059669; }
+[data-notice-type="promise"] { --notice-color: #d97706; }
+[data-notice-type="issue"] { --notice-color: #dc2626; }
+[data-notice-type="comment"] { --notice-color: #7c3aed; }
+[data-notice-type="reminder"] { --notice-color: #4f46e5; }
+[data-notice-type="credit"] { --notice-color: #db2777; }
+[data-notice-type="attachment"] { --notice-color: #0d9488; }
+[data-notice-type="general"] { --notice-color: var(--chrome-muted); }
+[data-notice-type] {
+  color: color-mix(in srgb,var(--notice-color) 48%,var(--chrome-foreground));
+  background: color-mix(in srgb,var(--notice-color) 10%,var(--chrome-background));
+}
+
 .eva-personal-sales table[data-slot="table"] { min-width: 0; border-collapse: collapse; }
 .eva-seller-deliveries button[data-variant="ghost"] { appearance: none; border: 0; background: transparent; color: var(--chrome-foreground); }
 .eva-seller-deliveries button[data-variant="ghost"]:hover { background: var(--chrome-secondary); }
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@custom-variant dark {
+  &:where([data-theme="dark"],[data-theme="dark"] *) { @slot; }
+  @media (prefers-color-scheme: dark) { &:where([data-theme="auto"],[data-theme="auto"] *) { @slot; } }
+}
 
 @theme inline {
   --color-background: var(--chrome-background);
@@ -54,6 +136,8 @@
   --color-sidebar-foreground: var(--chrome-foreground);
   --color-sidebar-accent: var(--chrome-secondary);
   --color-sidebar-accent-foreground: var(--chrome-foreground);
+  --color-sidebar-primary: var(--chrome-primary);
+  --color-sidebar-primary-foreground: var(--chrome-primary-foreground);
   --color-sidebar-border: var(--chrome-border);
   --color-sidebar-ring: var(--chrome-ring);
   --color-popover: var(--chrome-background);
@@ -102,6 +186,45 @@
   --chrome-info-text: #93c5fd;
   --chart-1: #93c5fd;
 }
+
+@media (prefers-color-scheme: dark) {
+:root[data-theme="auto"] {
+  --chrome-background: #171717;
+  --chrome-foreground: #fafafa;
+  --chrome-primary: #fafafa;
+  --chrome-primary-foreground: #171717;
+  --chrome-secondary: #262626;
+  --chrome-border: #383838;
+  --chrome-muted: #a3a3a3;
+  --chrome-ring: #737373;
+  --chrome-destructive: #fda4af;
+  --chrome-destructive-foreground: #171717;
+  --chrome-success-text: #86efac;
+  --chrome-warning-text: #fde68a;
+  --chrome-danger-text: #fda4af;
+  --chrome-info-text: #93c5fd;
+  --chart-1: #93c5fd;
+}
+}
+
+
+:root[data-palette] {
+  --chrome-primary: var(--eva-site-primary, #171717);
+  --chrome-primary-foreground: var(--eva-site-foreground, #fff);
+  --chrome-ring: var(--chrome-primary);
+  --chart-1: var(--chrome-primary);
+  --palette: var(--chrome-primary);
+  --action: var(--chrome-primary);
+  --on-action: var(--chrome-primary-foreground);
+  --accent: var(--chrome-primary);
+  --focus: var(--chrome-ring);
+}
+:root[data-palette] [data-slot="tabs-trigger"][data-state="active"] {
+  color: var(--chrome-primary-foreground);
+  background: var(--chrome-primary);
+}
+:root[data-palette] :where(button[data-variant="link"], a[data-variant="link"]) { color: var(--chrome-primary); }
+:root[data-palette] :focus-visible { outline-color: var(--chrome-ring); }
 
 [data-slot="badge"][data-tone="success"] { color: var(--chrome-success-text); }
 [data-slot="badge"][data-tone="warning"] { color: var(--chrome-warning-text); }

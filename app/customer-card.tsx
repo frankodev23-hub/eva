@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import { HeartPulse } from "lucide-react";
 import { usePortalText } from "./account-menu";
 import { Icon } from "./eva-icon";
 import { SharedModal } from "./shared-modal";
@@ -11,17 +12,17 @@ import { Separator } from "./ui/shadcn/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/shadcn/tabs";
 import styles from "./customer-card.module.css";
 
-export const customerTabs = ["summary", "invoices", "credits", "history", "comments"] as const;
+export const customerTabs = ["summary", "invoices", "credits", "history", "comments", "health"] as const;
 export type CustomerTab = typeof customerTabs[number];
 
-export function CustomerCard({ title, seller, location, terms, cod, actions, tab, onTabChange, onClose, children, guard }: {
+export function CustomerCard({ title, seller, location, terms, cod, actions, tab, onTabChange, onClose, children, guard, showHealth=false }: {
   title: string; seller?: string | null; location?: string | null; terms?: string | null; cod?: boolean; actions?: ReactNode;
-  tab: CustomerTab; onTabChange: (tab: CustomerTab) => void; onClose: () => void; children: ReactNode; guard?: boolean;
+  tab: CustomerTab; onTabChange: (tab: CustomerTab) => void; onClose: () => void; children: ReactNode; guard?: boolean; showHealth?:boolean;
 }) {
   const t = usePortalText();
   const labels = {
     summary: t("Resumen", "Summary"), invoices: t("Facturas", "Invoices"), credits: t("Créditos", "Credits"),
-    history: t("Historial", "History"), comments: t("Comentarios", "Comments"),
+    history: t("Historial", "History"), comments: t("Comentarios", "Comments"),health:t("Salud financiera","Financial health"),
   };
   return <SharedModal title={title} onClose={onClose} guard={guard} hideTitle mobileSheet
     closeLabel={t("Cerrar ficha", "Close customer card")} className={`${styles.shell} sm:max-w-4xl`}>
@@ -38,8 +39,8 @@ export function CustomerCard({ title, seller, location, terms, cod, actions, tab
           </div>
         </div>
         {(cod || terms && terms !== "—") && <Badge variant="outline" data-tone={cod?"success":"neutral"}
-          className="max-w-[min(34vw,12rem)] shrink-0 whitespace-normal break-words text-right leading-tight">
-          {cod ? t("Cobrar al momento de la entrega", "Collect on delivery") : terms}
+          className="ml-auto shrink-0 whitespace-nowrap text-right leading-tight">
+          {cod ? "C.O.D." : terms}
         </Badge>}
       </div>
       {actions && <div className={styles.actions}>{actions}</div>}
@@ -47,7 +48,9 @@ export function CustomerCard({ title, seller, location, terms, cod, actions, tab
     <Separator/>
     <Tabs value={tab} onValueChange={(value) => onTabChange(value as CustomerTab)} className={styles.tabs}>
       <TabsList aria-label={t("Secciones del cliente", "Customer sections")} className={styles.tabList}>
-        {customerTabs.map((key) => <TabsTrigger key={key} value={key}>{labels[key]}</TabsTrigger>)}
+        {customerTabs.filter(key=>key!=="health"||showHealth).map((key) => <TabsTrigger key={key} value={key}>
+          {key==="health"&&<HeartPulse aria-hidden="true"/>}{labels[key]}
+        </TabsTrigger>)}
       </TabsList>
       <ScrollArea className={styles.scroll}>
         {children}

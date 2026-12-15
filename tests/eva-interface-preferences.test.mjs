@@ -29,6 +29,25 @@ test("billing placement follows the active sheet and preserves insertion order",
   assert.equal(place(first).status, "available");
 });
 
+test("billing hides historical placement for invoices and credits without changing sheet rows", () => {
+  const documents = [
+    { key: "invoice:1", kind: "INVOICE", invoiceId: "1", document: "INV370730", customer: "Cliente" },
+    { key: "invoice:2", kind: "INVOICE", invoiceId: "2", document: "INV370731", customer: "Cliente" },
+    { key: "credit:3", kind: "CREDIT", invoiceId: "3", document: "CM3", customer: "Cliente" },
+  ];
+  const first = { id: "first", name: "Hoja 1", date: "2026-12-14", rows: documents };
+  const other = { id: "other", name: "Hoja 2", date: first.date, rows: [] };
+  const tomorrow = { id: "first", name: "Hoja 1", date: "2026-12-15", rows: [] };
+  for (const document of documents) {
+    const place = (sheet) => routeDocumentPlacement([first, other, tomorrow], sheet, document);
+    assert.equal(place(first).status, "current");
+    assert.deepEqual(place(tomorrow), { status: "available", sheets: [] });
+    assert.equal(place(first).status, "current");
+    assert.equal(place(other).status, "elsewhere");
+  }
+  assert.equal(first.rows.length, 3);
+});
+
 test("defaults stay Spanish and light while account preferences win across devices", () => {
   const cache = new Map([
     ["eva:theme", "dark"],

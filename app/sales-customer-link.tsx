@@ -3,11 +3,14 @@ import { ActionTooltip } from "./ui/action-tooltip";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { CustomerDialog, type Customer } from "./customer-catalog";
 import { supabase } from "./client";
+import { Button } from "./ui/shadcn/button";
+import { ExternalLink } from "lucide-react";
 const Context = createContext<(name: string) => void>(() => {});
 
 export function SalesCustomerLink({ name }: { name: string }) {
   const open = useContext(Context);
-  return name ? <ActionTooltip label="Abrir ficha del cliente en EVA"><button type="button" className="eva-sales-customer-link" onClick={() => open(name)}>{name} <span aria-hidden="true">↗</span></button></ActionTooltip> : <>—</>;
+  return name ? <ActionTooltip label="Abrir ficha del cliente en EVA"><Button type="button" variant="link" className="h-auto max-w-full whitespace-normal break-words px-0 text-left"
+    onClick={() => open(name)}>{name}<ExternalLink aria-hidden="true"/></Button></ActionTooltip> : <>—</>;
 }
 export function SalesCustomerProvider({ companyId, account, personal, children }: { companyId: string; account: string | null; personal: boolean; children: ReactNode }) {
   const [name, setName] = useState("");
