@@ -269,3 +269,54 @@ test('after restart an abandoned lease prevents publication until the server all
  await h.fire(pilot);
  assert.equal(publications,1);
 });
+
+test('a new turn retries the same validated sales capture after an ambiguous HTTP failure', async t=>{
+ const h=harness(t);
+ h.data.evBackground.mode='normal';
+ h.data.evBackground.due.salesDetails=0;
+ const csv=reports.salesDetails.headers.join(',')+'\n';
+ const published=[];
+ let downloads=0;
+ globalThis.fetch=async(url,options)=>{
+  const name=url.split('/').at(-1);
+  const body=JSON.parse(options.body);
+  if(name==='eva_sales_live_window'){
+   return response({mode:'modified',from:'2026-12-15',to:'2026-12-15',opened_at:new Date(Date.now()).toISOString()});
+  }
+  if(name==='ev_stage_begin_window')return response({run_id:'same-run'});
+  if(name==='ev_stage_finish')return response({run_id:body.target_run});
+  if(name==='eva_sales_live_publish'){
+   published.push(body);
+   if(published.length===1)throw new TypeError('connection lost');
+   return response({documents:1});
+  }
+  return response(true);
+ };
+ h.install(async()=>true,async()=>{downloads++;return {rows:0,csv};});
+ await h.fire(pilot);
+ assert.equal(h.data.evBackground.commercialCapture.runId,'same-run');
+ h.advance(h.data.evBackground.due.salesDetails-Date.now()+1);
+ await h.fire(pilot);
+ assert.equal(downloads,1);
+ assert.equal(published.length,2);
+ assert.equal(published[1].target_run,published[0].target_run);
+ assert.equal(published[1].opened_at,published[0].opened_at);
+ assert.equal(h.data.evBackground.commercialCapture,null);
+});
+test('commercial capacity stop returns before NetSuite download or staging', async t=>{
+ const h=harness(t);
+ h.data.evBackground.mode='normal';
+ h.data.evBackground.due.salesDetails=0;
+ const calls=[];
+ globalThis.fetch=async url=>{
+  const name=url.split('/').at(-1);
+  calls.push(name);
+  if(name==='eva_sales_live_window')return response({code:'P0001',message:'Capacity stop'},400);
+  return response(true);
+ };
+ h.install(async()=>true);
+ await h.fire(pilot);
+ assert.ok(calls.includes('eva_sales_live_window'));
+ assert.ok(!calls.some(name=>name.startsWith('ev_stage_begin')||name==='eva_sales_live_publish'));
+ assert.match((await h.status()).log.at(-1),/Capacity stop/);
+});

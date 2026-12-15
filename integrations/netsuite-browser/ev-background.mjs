@@ -1,6 +1,6 @@
 import {recoverDocumentaryInvoices} from "./ev-documentary-recovery.mjs";
 import {stageDirect} from './ev-direct-stage.mjs';
-import {readJson,selectModeSource,historyRetryDelay,withAbort,refreshHttpError,refreshRetryDelay} from './ev-session.mjs';
+import {readJson,publishWithFreshCommercialLease,canRetryCommercialPublish,canResumeCommercialCapture,selectModeSource,historyRetryDelay,withAbort,refreshHttpError,refreshRetryDelay} from './ev-session.mjs';
 import {historyStep} from './ev-auto-history.mjs';
 import {cadOpenInvoicePolicy,invoiceControlBudgetMs,prepareDocumentaryReconciliation} from './ev-open-invoice-certification.mjs';
 import {openConsensus,retryNavigation} from './ev-open-consensus.mjs';
@@ -69,7 +69,7 @@ export function installBackground(download, probeSession) {
   if(!ok){await noteFailure('Sesión NetSuite','No se pudo verificar la sesión en /app/center/card.nl',120000);return;}
  }
  if(s.problem)await mutate(v=>({...v,problem:null}));
- if(pendingCertification && Date.now()-pendingCertification.started>=12*60000)pendingCertification=null;
+
  source=Date.now()>=(s.deletedRecordsDue??0)?'deletedRecords':selectModeSource(current,nextBackgroundSource(current,Date.now()));
  const recovery=current.documentaryRecovery;
  if(!source&&!pendingCertification&&a.company===cadOpenInvoicePolicy.companyId&&current.mode!=='intensive'
@@ -149,27 +149,72 @@ export function installBackground(download, probeSession) {
    const capture=await callDownload({type:'eva-stage-ev-csv',report:source,...range},AbortSignal.timeout(110000));
    await check();
    if(capture.rows>=30000)throw Error('Captura comercial saturada');
+   await rpc(a,'eva_sales_live_window',base,10000);
    return stageDirect({source,window:{...range,mode:'modified'},csv:capture.csv,
     rpc:(name,body)=>rpc(a,name,{...base,...body}),guard:check,onStaging:()=>step('staging comercial')});
   }
-  const run=await stageCommercial(window);
+  const saved=(await read()).commercialCapture;
+  const resume=canResumeCommercialCapture(saved,a.company,window);
+  const capture=resume?saved:{
+   company:a.company,window,runId:(await stageCommercial(window)).run_id,
+  };
+  if(!resume)await mutate(v=>({...v,commercialCapture:capture}));
   await check();step('publicación comercial');
-  const publication={...base,holder,target_run:run.run_id,observed_day:window.from,opened_at:window.opened_at};
-  let result=await rpc(a,'eva_sales_live_publish',publication);
-  if(result.confirmation_dates){
-   const confirmationRuns=[];
-   for(const date of result.confirmation_dates){
+  const publication={...base,holder,target_run:capture.runId,observed_day:capture.window.from,opened_at:capture.window.opened_at};
+  async function publishOnce(staged) {
+   // The publisher locks the lease row. A heartbeat cannot renew it during the RPC.
+   return publishWithFreshCommercialLease({
+    suspend:()=>clearInterval(heartbeat),
+    renew:async()=>{
+     await renewLease();
+     if(leaseLost)throw Error('Turno perdido; publicación cancelada');
+    },
+    publish:()=>rpc(a,'eva_sales_live_publish',staged),
+    resume:()=>{heartbeat=setInterval(()=>void renewLease(),15000);},
+   });
+  }
+  async function publish(staged) {
+   try {
+    return await publishOnce(staged);
+   } catch(error) {
+    if(!canRetryCommercialPublish(error))throw error;
+    await new Promise(resolve=>setTimeout(resolve,1500));
+    await check();
+    return publishOnce(staged);
+   }
+  }
+  try{
+   let result=await publish(publication);
+   if(result.confirmation_dates){
+    const confirmationRuns=[];
+    for(const date of result.confirmation_dates){
     const confirmation=await stageCommercial({mode:result.confirmation_mode,from:date,to:date});
     confirmationRuns.push(confirmation.run_id);
    }
-   await check();step('publicación comercial confirmada');
-   result=await rpc(a,'eva_sales_live_publish',{...publication,confirmation_runs:confirmationRuns});
-   if(result.confirmation_dates)throw Error('Las capturas agrupadas no confirman las líneas retiradas');
+    await check();step('publicación comercial confirmada');
+    result=await publish({...publication,confirmation_runs:confirmationRuns});
+    if(result.confirmation_dates)throw Error('Las capturas agrupadas no confirman las líneas retiradas');
+   }
+   await mutate(v=>({...v,commercialCapture:null}));
+   completed=true;await record(source,true,started,`salesDetails ${window.from}: ${result.documents} documentos cambiados [${detail()}]`);
+  }catch(error){
+   if(error.code&&!canRetryCommercialPublish(error)&&!/Capacity stop/i.test(error.message)){
+    await mutate(v=>({...v,commercialCapture:null}));
+   }
+   throw error;
   }
-  completed=true;await record(source,true,started,`salesDetails ${window.from}: ${result.documents} documentos cambiados [${detail()}]`);
   return;
  }
  if(source==='openCertificationCapture'){
+  if(pendingCertification && Date.now()-pendingCertification.started>=12*60000){
+   const {attempt}=pendingCertification;
+   await rpc(a,'eva_documentary_reject',{c:a.company,h:holder,attempt,diagnostic:{
+    message:'Ventana documental vencida durante la espera de un turno libre',
+   }},4500);
+   pendingCertification=null;
+   completed=true;
+   return;
+  }
   if(!pendingCertification){
    const attempt=await rpc(a,'eva_open_cert_claim',{c:a.company,h:holder},2500);
    if(!attempt){completed=true;return;}

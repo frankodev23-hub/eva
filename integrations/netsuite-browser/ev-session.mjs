@@ -39,12 +39,30 @@ export function refreshRetryDelay(error,attempt,now=Date.now()) {
 export async function readJson(response, operation) {
  const body=await response.text();
  if(!response.ok) {
-  let detail=''; try {const v=JSON.parse(body);detail=[['código',v.code],['mensaje',v.message],['detalle',v.details],['sugerencia',v.hint]].filter(([,x])=>typeof x==='string').map(([k,x])=>`${k}: ${x.replace(/Bearer\s+\S+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/gi,'[redactado]').slice(0,500)}`).join(' | ');}catch{}
-  const e=Error(`${operation}: HTTP ${response.status}${detail?' — '+detail:''}`);e.status=response.status;e.retryAfter=response.headers.get('Retry-After');throw e;
+  let detail='', code; try {const v=JSON.parse(body);code=typeof v.code==='string'?v.code:undefined;detail=[['código',v.code],['mensaje',v.message],['detalle',v.details],['sugerencia',v.hint]].filter(([,x])=>typeof x==='string').map(([k,x])=>`${k}: ${x.replace(/Bearer\s+\S+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/gi,'[redactado]').slice(0,500)}`).join(' | ');}catch{}
+  const e=Error(`${operation}: HTTP ${response.status}${detail?' — '+detail:''}`);e.status=response.status;e.code=code;e.retryAfter=response.headers.get('Retry-After');throw e;
  }
  if(response.status===204 && operation==='ev_compact_history_split' && !body.trim())return null;
  if(!body.trim()) throw Error(`${operation}: respuesta JSON vacía (HTTP ${response.status}); se recuperará el estado antes de reintentar`);
  try{return JSON.parse(body);}catch{throw Error(`${operation}: JSON incompleto o inválido (HTTP ${response.status})`);}
+}
+export async function publishWithFreshCommercialLease({suspend, renew, publish, resume}) {
+ suspend();
+ try {
+  await renew();
+  return await publish();
+ } finally {
+  resume();
+ }
+}
+export function canRetryCommercialPublish(error) {
+ return ["55P03", "40001", "40P01"].includes(error?.code);
+}
+export function canResumeCommercialCapture(saved, company, window, now=Date.now()) {
+ const opened=Date.parse(saved?.window?.opened_at);
+ return saved?.company===company && typeof saved.runId==='string'
+  && Number.isFinite(opened) && opened<=now && now-opened<8*60000
+  && ["from","to","mode","priority"].every(key=>saved.window[key]===window[key]);
 }
 export function selectModeSource(state, financial, now=Date.now()) {
  if(state.mode==='intensive') return (state.historyDue??0)<=now?'history':null;
