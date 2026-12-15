@@ -4,6 +4,8 @@ import { ActionTooltip } from "./ui/action-tooltip";
 import { usePortalText } from "./account-menu";
 import { Tabs, TabsList, TabsTrigger } from "./ui/shadcn/tabs";
 import { FinancialScoreDashboard } from "./financial-score";
+import { CommercialBadge } from "./commercial-methodology";
+import { useCommercial } from "./commercial-reader";
 import { Card, CardContent } from "./ui/shadcn/card";
 import { Button } from "./ui/shadcn/button";
 import { Input } from "./ui/shadcn/input";
@@ -115,12 +117,15 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
     return ()=>controller.abort();
   },[companyId,snapshot,termsRequested]);
 
-  async function openCustomer(row:PortfolioCustomer) {
-    if(!row.id)return;
+  async function openCustomerById(id:string) {
+    if(!id)return;
     setDetailError(false);
-    const {data,error}=await supabase!.from("customers").select("internal_id,fields").eq("company_id",companyId).eq("internal_id",row.id).maybeSingle();
+    const {data,error}=await supabase!.from("customers").select("internal_id,fields").eq("company_id",companyId).eq("internal_id",id).maybeSingle();
     if(error||!data)setDetailError(true);
     else setDetail(data as Customer);
+  }
+  async function openCustomer(row:PortfolioCustomer) {
+    if(row.id)await openCustomerById(row.id);
   }
   const periodCustomers = useCallback((source?: Portfolio | null) => {
     const rows = source?.customers ?? [];
@@ -181,6 +186,8 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
   });
   const pageSize=25;
   const currentPage=Math.min(page,Math.max(0,Math.ceil(visible.length/pageSize)-1));
+  const visiblePage=visible.slice(currentPage*pageSize,(currentPage+1)*pageSize);
+  const commercial=useCommercial(companyId,tab==="invoices"?visiblePage.flatMap(({customer})=>customer.id?[customer.id]:[]):[]);
   const prioritized=[...summary].filter(row=>priority==="upcoming"?row.nextDue:priority==="multiple"?row.customer.invoices.length>1:row.overdue>0)
     .sort((a,b)=>priority==="oldest"?b.age-a.age:priority==="upcoming"?(a.nextDue??"").localeCompare(b.nextDue??""):priority==="multiple"?b.customer.invoices.length-a.customer.invoices.length:b.overdue-a.overdue).slice(0,5);
   const metric = (value: number) => snapshot ? money.format(value / 100) : "—";
@@ -243,7 +250,7 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
     {tab === "deliveries" && <ReceivablesRouteWorkspace companyId={companyId} deliveries={<DeliveryResults companyId={companyId} />} />}
     {tab === "notifications" && <Notifications company={companyId} collections />}
     {tab === "agenda" && <CustomerCatalog {...operator} mode="shared" view="agenda" catalogRevision={revision} />}
-    {tab === "health" && <FinancialScoreDashboard key={companyId} companyId={companyId}/>}
+    {tab === "health" && <FinancialScoreDashboard key={companyId} companyId={companyId} onOpenCustomer={id=>void openCustomerById(id)}/>}
     {tab === "invoices" && <>
       {restoring && <Loading>{t("Cargando cartera…", "Loading receivables…")}</Loading>}
       {error && <p role="alert" className="text-sm">{scoped && !locationOptions.length
@@ -303,7 +310,6 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
             {chartFilter&&<Badge variant="secondary" asChild><button type="button" className="w-fit" onClick={()=>{setChartFilter(undefined);if(!explicitTableFilters)setTableFilters(previous=>({...previous,state:"overdue"}));setPage(0);}}
               aria-label={t("Quitar filtro del gráfico","Remove chart filter")+" "+chartFilter.label}>{t("Gráfico","Chart")}: {chartFilter.label}{chartFilter.reference&&" · "+chartFilter.reference}<X/></button></Badge>}
             {exportError && <p role="alert">{exportError}</p>}
-            {detailError && <p role="alert">{t("No se pudo abrir la ficha del cliente.","Could not open customer record.")}</p>}
             <p className="m-0 text-xs text-muted-foreground">{visible.length} {t("clientes en la tabla","customers in this table")}</p>
             {visible.length ? <Table aria-label={t("Cartera de clientes","Customer portfolio")}>
               <TableHeader><TableRow>{columns.filter(column=>visibleColumns.includes(column)).map(column=>
@@ -311,10 +317,11 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
                   <Button type="button" variant="ghost" size="sm" onClick={()=>{setSort({key:column,descending:sort.key===column?!sort.descending:column==="balance"||column==="state"});setPage(0);}}>
                     {columnLabels[column]}<ArrowDownUp/></Button>
                 </TableHead>)}<TableHead>{t("Acciones","Actions")}</TableHead></TableRow></TableHeader>
-              <TableBody>{visible.slice(currentPage*pageSize,(currentPage+1)*pageSize).map(row=>{
+              <TableBody>{visiblePage.map(row=>{
                 const item=row.customer;
                 const cells={
-                  customer:<Button type="button" variant="link" className="h-auto whitespace-normal px-0 text-left" disabled={!item.id} onClick={()=>void openCustomer(item)}>{item.name}</Button>,
+                  customer:<><Button type="button" variant="link" className="h-auto whitespace-normal px-0 text-left" disabled={!item.id} onClick={()=>void openCustomer(item)}>{item.name}</Button>
+                    {item.id&&commercial?.rows?.has(item.id)&&<CommercialBadge score={commercial.rows.get(item.id)?.score??null}/>}</>,
                   sales:<><ActionTooltip label={item.seller}><span tabIndex={item.seller?0:undefined}>{item.seller.trim().split(/\s+/)[0]||"—"}</span></ActionTooltip>
                     <span className="block text-xs text-muted-foreground">{item.route||"—"}</span></>,
                   balance:metric(row.balance),
@@ -349,9 +356,10 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
             {!prioritized.length&&<p className="m-0 text-xs text-muted-foreground">{t("Sin clientes para esta prioridad.","No customers for this priority.")}</p>}
           </CardContent></Card>
         </div>
-        {detail&&<CustomerDialog customer={detail} companyId={companyId} account={operator.company.netsuite_account} internalOnly showHistory onClose={()=>setDetail(undefined)}/>}
       </>}
     </>}
+    {detailError && <p role="alert">{t("No se pudo abrir la ficha del cliente.","Could not open customer record.")}</p>}
+    {detail&&<CustomerDialog customer={detail} companyId={companyId} account={operator.company.netsuite_account} internalOnly showHistory onClose={()=>setDetail(undefined)}/>}
   </section>;
 }
 

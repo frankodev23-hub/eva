@@ -4,7 +4,7 @@ import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
 const company = "00000000-0000-0000-0000-000000000001";
-const read = (path) => readFile(path, "utf8");
+const read = async (path) => (await readFile(path, "utf8")).replace(/\r\n/g, "\n");
 
 test("exact invoice and credit lookup preserves context, exclusions, route validation and commercial detail", async () => {
   const db = new PGlite();

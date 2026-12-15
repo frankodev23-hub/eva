@@ -5,6 +5,9 @@ import { Download, Eye, HeartPulse, Info } from "lucide-react";
 import { Cell, Pie, PieChart } from "recharts";
 import { supabase } from "./client";
 import { CustomerStatusFilter, type CustomerStatus } from "./customer-status";
+import { CustomerRiskMatrix, type MatrixPoint } from "./customer-risk-matrix";
+import { CommercialBadge, CommercialMethodology } from "./commercial-methodology";
+import { readCommercialHistory, useCommercial } from "./commercial-reader";
 import { downloadChartFile, tableWorkbook } from "./sales-chart-export";
 import { SharedModal } from "./shared-modal";
 import { RecordPagination } from "./ui/record-pagination";
@@ -21,7 +24,7 @@ type Band = [number, string, string];
 type Factor = [string, string, number, string];
 type Policy = {version:number;effective_at:string;settings:{months:number;recent_days:number;minimum_documents:number;minimum_coverage:number;factors:Factor[];bands:Band[]}};
 type Metrics = {score:number|null;commercial:number|null;confidence:number;open:number|null;overdue:number|null;age:number|null;documents:number;
-  verified:boolean;fresh:boolean;period_start:string;period_end:string;capture_at:string;missing_due:number;factors:Record<string,number|null>};
+  verified:boolean;fresh:boolean;commercial_policy_approved?:boolean;period_start:string;period_end:string;capture_at:string;missing_due:number;factors:Record<string,number|null>};
 type Row = {internal_id:string;name:string;location:string|null;seller:string|null;route:string|null;terms:string|null;points:number|null;
   evaluated_at:string|null;evaluated_policy:Policy|null;metrics:Metrics|null};
 type Result = {policy:Policy;rows:Row[];total:number;matched:number;evaluated:number;average:number|null;
@@ -85,15 +88,41 @@ function QueryMessage({query}:{query:ReturnType<typeof useScore>}) {
 
 export function FinancialScoreDetail({companyId,customerId}:{companyId:string;customerId:string}) {
   const query=useScore(companyId,customerId);
+  const commercial=useCommercial(companyId,[customerId]);
+  const [commercialHistory,setCommercialHistory]=useState<{
+    key:string;rows?:Awaited<ReturnType<typeof readCommercialHistory>>;error?:true;
+  }>();
+  const historyKey=JSON.stringify([companyId,customerId]);
+  const visibleHistory=commercialHistory?.key===historyKey?commercialHistory:undefined;
+  async function showCommercialHistory(){
+    setCommercialHistory({key:historyKey});
+    try{
+      const rows=await readCommercialHistory(companyId,customerId);
+      setCommercialHistory({key:historyKey,rows});
+    }catch{setCommercialHistory({key:historyKey,error:true});}
+  }
   const data=query?.data;
   const row=data?.rows[0];
-  if(!data)return <QueryMessage query={query}/>;
-  if(!row)return <p className="m-0 text-sm">La evaluación no está disponible para este cliente.</p>;
-  const policy=row.evaluated_policy??data.policy;
-  const metrics=row.metrics;
+  const policy=row?.evaluated_policy??data?.policy;
+  const metrics=row?.metrics;
   const observed=Boolean(metrics?.fresh&&metrics.verified);
-  const factorWeights=policy.settings.factors.reduce((sum,[id,,weight])=>sum+(observed&&metrics?.factors[id]!=null?weight:0),0);
+  const factorWeights=policy?.settings.factors.reduce((sum,[id,,weight])=>sum+(observed&&metrics?.factors[id]!=null?weight:0),0)??0;
   return <div className="grid min-w-0 gap-3">
+    <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-medium">EVA Commercial</span>
+      {!commercial?<span role="status">Consultando EVA Commercial…</span>:commercial.error?<span role="alert">No se pudo consultar EVA Commercial.</span>:
+        <CommercialBadge score={commercial?.rows?.get(customerId)?.score??null}/>}<CommercialMethodology/>
+      {commercial?.rows?.has(customerId)&&<Button type="button" size="sm" variant="outline"
+        disabled={!!visibleHistory&&!visibleHistory.rows&&!visibleHistory.error}
+        onClick={()=>void showCommercialHistory()}>Histórico comercial</Button>}
+    </div>
+    {visibleHistory?.error&&<p role="alert" className="m-0 text-sm">No se pudo consultar el histórico comercial.</p>}
+    {!!visibleHistory?.rows?.length&&<Table><TableHeader><TableRow><TableHead>Período comercial</TableHead><TableHead>Puntaje</TableHead><TableHead>Política</TableHead></TableRow></TableHeader>
+      <TableBody>{visibleHistory.rows.map(row=><TableRow key={JSON.stringify([row.period_end,row.evaluated_at,row.policy_version])}>
+        <TableCell>{row.period_start} a {row.period_end} (excluido)</TableCell><TableCell>{row.score}</TableCell><TableCell>v{row.policy_version}</TableCell>
+      </TableRow>)}</TableBody></Table>}
+    <QueryMessage query={query}/>
+    {data&&!row&&<p className="m-0 text-sm">La evaluación financiera no está disponible para este cliente.</p>}
+    {data&&row&&policy&&<>
     <div className="flex flex-wrap items-center gap-2"><ScoreBadge row={row}/>{row.points!=null&&<Badge variant="secondary">Evaluación provisional</Badge>}<ScorePolicyDialog policy={data.policy}/></div>
     {row.points==null&&<p className="m-0 text-sm text-muted-foreground">La evaluación está pendiente de información financiera verificable.</p>}
     <div className="grid grid-cols-2 gap-2">{[["EVA Score",row.points==null?"Sin evaluación":value(row.points)],["EVA Confidence",value(metrics?.confidence,"%")]].map(([label,number])=>
@@ -110,10 +139,55 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
     {!!data.history?.length&&<details><summary className="cursor-pointer text-sm font-medium">Evaluaciones registradas</summary><ul className="text-sm">
       {[...data.history].reverse().map(item=><li key={item.business_day+"-"+item.policy_version}>{item.business_day} · v{item.policy_version} · {value(item.score)}</li>)}
     </ul></details>}
+    </>}
   </div>;
 }
 
-export function FinancialScoreDashboard({companyId}:{companyId:string}) {
+type MatrixPage={matched:number;rows:MatrixPoint[]};
+
+async function readMatrix(companyId:string,state:CustomerStatus,search:string,page:number,filter:string,signal?:AbortSignal){
+  if(!supabase)throw new Error("La consulta no está disponible.");
+  const request=supabase.rpc("eva_commercial_matrix",{c:companyId,state,search,page,risk_filter:filter});
+  const {data,error}=await (signal?request.abortSignal(signal):request);
+  if(error)throw error;
+  return data as MatrixPage;
+}
+
+function CommercialMatrixPanel({companyId,state,search,onOpen}:{companyId:string;state:CustomerStatus;search:string;onOpen:(id:string)=>void}){
+  const [filter,setFilter]=useState("Todos");
+  const [page,setPage]=useState(0);
+  const [result,setResult]=useState<{key:string;data?:MatrixPage;error?:boolean}>();
+  const key=JSON.stringify([companyId,state,search,page,filter]);
+  useEffect(()=>{
+    const controller=new AbortController();
+    void readMatrix(companyId,state,search,page,filter,controller.signal)
+      .then(data=>{if(!controller.signal.aborted)setResult({key,data});})
+      .catch(()=>{if(!controller.signal.aborted)setResult({key,error:true});});
+    return ()=>controller.abort();
+  },[companyId,state,search,page,filter,key]);
+  const current=result?.key===key?result:undefined;
+  const data=current?.data;
+  async function loadAll(){
+    if(!data)throw new Error("La matriz no está disponible.");
+    const rows=new Map<string,MatrixPoint>();
+    for(let index=0;index<Math.ceil(data.matched/100);index++){
+      const batch=await readMatrix(companyId,state,search,index,filter);
+      if(batch.matched!==data.matched)throw new Error("La matriz cambió durante la exportación.");
+      for(const row of batch.rows)rows.set(row.id,row);
+    }
+    if(rows.size!==data.matched)throw new Error("La matriz cambió durante la exportación.");
+    return [...rows.values()];
+  }
+  return <div className="grid gap-2 min-w-0">
+    {!current&&<p role="status">Consultando matriz comercial…</p>}
+    {current?.error&&<p role="alert">No se pudo consultar la matriz comercial.</p>}
+    {data&&<CustomerRiskMatrix points={data.rows} onOpen={onOpen} loadAll={loadAll} filter={filter}
+      setFilter={value=>{setPage(0);setFilter(value);}}/>}
+    {data&&<RecordPagination page={page} hasNext={(page+1)*100<data.matched} onChange={setPage}/>}
+  </div>;
+}
+
+export function FinancialScoreDashboard({companyId,onOpenCustomer}:{companyId:string;onOpenCustomer:(id:string)=>void}) {
   const [state,setState]=useState<CustomerStatus>("active");
   const [input,setInput]=useState("");
   const [search,setSearch]=useState("");
@@ -123,21 +197,32 @@ export function FinancialScoreDashboard({companyId}:{companyId:string}) {
   const [exportError,setExportError]=useState(false);
   const query=useScore(companyId,null,state,page,search);
   const data=query?.data;
-  const slices=data?.bands.map(item=>{
+  const slices=data?.bands?.map(item=>{
     const band=data.policy.settings.bands.find(([minimum])=>minimum===item.band);
     return {...item,name:band?.[1]??"Información insuficiente",color:colors[band?.[2]??"unknown"]};
   })??[];
+  async function readAllFilteredRows(){
+    if(!supabase||!data)throw new Error("La consulta no está disponible.");
+    const requested={c:companyId,customer:null,state,search};
+    const rows=new Map<string,Row>();
+    for(let index=0;index<Math.ceil(data.matched/25);index++){
+      const response=await supabase.rpc("eva_score_read",{...requested,page:index});
+      if(response.error)throw response.error;
+      const result=response.data as Result;
+      if(result.matched!==data.matched)throw new Error("La cartera cambió durante la exportación.");
+      for(const row of result.rows)rows.set(row.internal_id,row);
+    }
+    if(rows.size!==data.matched)throw new Error("La cartera cambió durante la exportación.");
+    return [...rows.values()];
+  }
   async function exportResults(){
     if(!supabase||!data||exporting)return;
-    const requested={c:companyId,customer:null,state,search};
     setExporting(true);setExportError(false);
     try {
       const rows=[["Cliente","EVA Score","Clasificación","EVA Confidence (%)","Saldo abierto","Saldo vencido","Vendedor","Ruta","Locación","Política"]];
       const typed:(string|number|null)[][]=[...rows];
-      for(let index=0;index<Math.ceil(data.matched/25);index++){
-        const response=await supabase.rpc("eva_score_read",{...requested,page:index});
-        if(response.error)throw response.error;
-        for(const row of (response.data as Result).rows)typed.push([row.name,row.points,bandOf(row.points,row.evaluated_policy)?.[1]??"Información insuficiente",
+      for(const row of await readAllFilteredRows()){
+        typed.push([row.name,row.points,bandOf(row.points,row.evaluated_policy)?.[1]??"Información insuficiente",
           row.metrics?.confidence??null,row.metrics?.open??null,row.metrics?.overdue??null,row.seller,row.route,row.location,row.evaluated_policy?.version??null]);
       }
       const workbook=await tableWorkbook([{title:"Salud financiera",rows:typed}]);
@@ -153,6 +238,7 @@ export function FinancialScoreDashboard({companyId}:{companyId:string}) {
       <Button variant="outline">Buscar</Button><Button type="button" variant="outline" disabled={!data?.matched||exporting} onClick={()=>void exportResults()}><Download/>{exporting?"Exportando…":"Exportar XLSX"}</Button>
     </form>
     {exportError&&<p role="alert">No se pudo completar la exportación.</p>}
+    <CommercialMatrixPanel key={JSON.stringify([companyId,state,search])} companyId={companyId} state={state} search={search} onOpen={onOpenCustomer}/>
     <QueryMessage query={query}/>
     {data&&<>
       {data.evaluated<data.matched&&<p className="m-0 text-sm text-muted-foreground">Los clientes con información insuficiente tienen la evaluación pendiente de información financiera verificable.</p>}
