@@ -115,13 +115,31 @@ export function GlobalSearch({ company, sellerOnly = false, context = "general",
     ["all", t("Todos", "All")], ["customer", t("Clientes", "Customers")],
     ["invoice", t("Facturas", "Invoices")], ["credit", t("Créditos", "Credits")],
   ] as const;
+  const [viewport, setViewport] = useState<{top: number; height: number}>();
+  useEffect(() => {
+    if (!open) return;
+    const visible = window.visualViewport;
+    if (!visible) return;
+    const update = () => setViewport({top: visible.offsetTop, height: visible.height});
+    update();
+    visible.addEventListener("resize", update);
+    visible.addEventListener("scroll", update);
+    return () => {
+      visible.removeEventListener("resize", update);
+      visible.removeEventListener("scroll", update);
+    };
+  }, [open]);
+  const viewportStyle = viewport ? {
+    "--search-viewport-top": `${viewport.top}px`,
+    "--search-viewport-height": `${viewport.height}px`,
+  } as React.CSSProperties : undefined;
   return <>
     <Button type="button" variant="ghost" className="w-9 justify-start gap-2 px-2 text-muted-foreground md:h-8 md:w-full md:bg-muted"
       aria-haspopup="dialog" aria-label={t("Buscar en EVA", "Search EVA")} onClick={() => setOpen(true)}>
       <Icon name="search"/><span className="hidden truncate text-xs md:inline">{t("Buscar clientes, INV o CM", "Search customers, INV or CM")}</span>
     </Button>
     <CommandDialog title={t("Buscar en EVA", "Search EVA")} description={t("Busca clientes, facturas y créditos.", "Search customers, invoices and credits.")}
-      open={open} onOpenChange={setOpen} shouldFilter={false} className="eva-command sm:max-w-[48rem]">
+      open={open} onOpenChange={setOpen} shouldFilter={false} contentStyle={viewportStyle} className="eva-command sm:max-w-[48rem]">
       <CommandInput value={query} onValueChange={changeQuery} maxLength={120}
         placeholder={t("Buscar clientes, INV o CM", "Search customers, INV or CM")}/>
       <Tabs value={category} onValueChange={(value) => setCategory(value as Category)} className="gap-0">

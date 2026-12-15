@@ -3,8 +3,18 @@
 import {useEffect,useState} from "react";
 import {supabase} from "./client";
 
-type CommercialRow={customer_id:string;score:number;provisional:boolean};
-type CommercialSnapshot={score:number;policy_version:number;period_start:string;period_end:string;evaluated_at:string};
+export type CommercialSnapshot={score:number;policy_version:number;period_start:string;period_end:string;evaluated_at:string};
+type CommercialRow=CommercialSnapshot & {customer_id:string;provisional:boolean};
+type CommercialFactors={policy_version:number;evaluated_at:string;factors:Record<string,number|null>};
+
+export async function readCommercialFactors(companyId:string,customerId:string,evaluatedAt:string,policyVersion:number,signal:AbortSignal){
+  if(!supabase)return null;
+  const {data,error}=await supabase.rpc("eva_commercial_factors",{c:companyId,customer:customerId,
+    evaluated:evaluatedAt,version:policyVersion}).abortSignal(signal);
+  if(error?.code==="PGRST202")return null;
+  if(error)throw error;
+  return (data??null) as CommercialFactors|null;
+}
 
 export async function readCommercialHistory(companyId:string,customerId:string){
   if(!supabase)return [];

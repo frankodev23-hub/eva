@@ -2,7 +2,7 @@
 
 import { ActionTooltip } from "./ui/action-tooltip";
 import { usePortalText } from "./account-menu";
-import { Tabs, TabsList, TabsTrigger } from "./ui/shadcn/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/shadcn/tabs";
 import { FinancialScoreDashboard } from "./financial-score";
 import { CommercialBadge } from "./commercial-methodology";
 import { useCommercial } from "./commercial-reader";
@@ -26,7 +26,7 @@ import { transactionLink } from "./document-links";
 import { DashboardPeriod } from "./dashboard-period";
 import { Loading } from "./dashboard-ui";
 import { DeliveryResults } from "./driver-workspace";
-import { ReceivablesRouteWorkspace } from "./route-review";
+import { ReceivablesRouteWorkspace, RouteReviewTable } from "./route-review";
 import { SalesVisitBoard } from "./sales-visit-board";
 import { CustomerCatalog, CustomerDialog, type Customer } from "./customer-catalog";
 import { Notifications } from "./notifications";
@@ -54,7 +54,6 @@ const dayNumber = (date: string) => Date.parse(date + "T00:00:00Z") / 86_400_000
 function shortDate(date: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) ? `${date.slice(5, 7)}/${date.slice(8, 10)}/${date.slice(2, 4)}` : date || "—";
 }
-const sum = (items: OpenInvoice[]) => items.reduce((total, item) => total + item.balance, 0);
 const customerKey = (row: PortfolioCustomer) => row.id ?? JSON.stringify([row.location,row.name,row.seller,row.route,row.invoices[0]?.id]);
 const filterOptions = (values: string[]) => [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
 
@@ -151,9 +150,13 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
 
   const overdueDays = (invoice: OpenInvoice) => invoice.due ? Math.max(0, dayNumber(today) - dayNumber(invoice.due)) : 0;
   const invoices = filtered.flatMap((item) => item.invoices);
-  const overdue = invoices.filter((item) => overdueDays(item) > 0);
-  const unknown = invoices.filter((item) => !item.due);
   const summary=useMemo(()=>summarizePortfolio(filtered,today),[filtered,today]);
+  const totals = summary.reduce((total, row) => ({
+    balance: total.balance + row.balance,
+    current: total.current + row.current,
+    overdue: total.overdue + row.overdue,
+    unknown: total.unknown + row.unknown,
+  }), {balance:0,current:0,overdue:0,unknown:0});
   function chartRows(rows:PortfolioCustomer[]) {
     if(!chartFilter)return rows;
     const {field,key,reference}=chartFilter;
@@ -199,6 +202,9 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
       const { data, error: responseError } = await supabase.rpc("eva_receivables_portfolio", { c: companyId });
       if (responseError) throw new Error(responseError.message);
       const fresh = data as Portfolio | null;
+      if (!fresh || fresh.updated !== snapshot?.updated) {
+        throw new Error(t("La captura cambi?. Actualiza la cartera antes de exportar.","The capture changed. Refresh the portfolio before exporting."));
+      }
       const freshRows=periodCustomers(fresh).filter(client=>matchesLocation(client)&&matchesSeller(client)&&matchesCustomer(client));
       const freshTerms=tableFilters.terms?await customerTerms(companyId,freshRows):{};
       const authorized=tableRows(freshRows,freshTerms).map(row=>row.customer);
@@ -249,7 +255,11 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
     {tab === "visits" && <SalesVisitBoard companyId={companyId} canEdit={!scoped} receivables allowedLocations={scoped ? snapshot?.locations ?? assignedLocations ?? [] : undefined} catalogLocations={snapshot?.locations} />}
     {tab === "deliveries" && <ReceivablesRouteWorkspace companyId={companyId} deliveries={<DeliveryResults companyId={companyId} />} />}
     {tab === "notifications" && <Notifications company={companyId} collections />}
-    {tab === "agenda" && <CustomerCatalog {...operator} mode="shared" view="agenda" catalogRevision={revision} />}
+    {tab === "agenda" && <Tabs defaultValue="followup" className="min-w-0">
+      <TabsList className="max-w-full"><TabsTrigger value="followup">{t("Seguimiento", "Follow-up")}</TabsTrigger><TabsTrigger value="sheets">{t("Hojas de ruta", "Route sheets")}</TabsTrigger></TabsList>
+      <TabsContent value="followup"><CustomerCatalog {...operator} mode="shared" view="agenda" catalogRevision={revision} /></TabsContent>
+      <TabsContent value="sheets"><RouteReviewTable companyId={companyId} /></TabsContent>
+    </Tabs>}
     {tab === "health" && <FinancialScoreDashboard key={companyId} companyId={companyId} onOpenCustomer={id=>void openCustomerById(id)}/>}
     {tab === "invoices" && <>
       {restoring && <Loading>{t("Cargando cartera…", "Loading receivables…")}</Loading>}
@@ -261,11 +271,12 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
       {snapshot?.provisional && <Badge variant="outline" className="w-fit max-w-full whitespace-normal">{t("Cartera provisional · última captura de facturas abiertas", "Provisional portfolio · latest open-invoice capture")}</Badge>}
       {snapshot && <>
         <p className="m-0 text-xs text-muted-foreground">{t("Alcance de indicadores, gráficos y CSV","Scope of metrics, charts and CSV")}: {customerStatus==="all"?t("todos los clientes autorizados","all authorized customers"):customerStatus==="inactive"?t("clientes inactivos","inactive customers"):t("clientes activos","active customers")}</p>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
           {[
-            { label:t("Saldo abierto","Open balance"),value:metric(sum(invoices)),tone:"open",Icon:Wallet },
-            { label:t("Saldo corriente","Current balance"),value:unknown.length?"—":metric(sum(invoices.filter(item=>item.due&&!overdueDays(item)))),tone:"current",Icon:CircleDollarSign },
-            { label:t("Saldo vencido","Overdue balance"),value:unknown.length?"—":metric(sum(overdue)),tone:"overdue",Icon:CalendarClock },
+            { label:t("Saldo abierto","Open balance"),value:metric(totals.balance),tone:"open",Icon:Wallet },
+            { label:t("Saldo corriente","Current balance"),value:metric(totals.current),tone:"current",Icon:CircleDollarSign },
+            { label:t("Saldo vencido","Overdue balance"),value:metric(totals.overdue),tone:"overdue",Icon:CalendarClock },
+            { label:t("Saldo sin vencimiento","Balance without due date"),value:metric(totals.unknown),tone:"unknown",Icon:CalendarClock },
             { label:t("Clientes con saldo","Customers with balance"),value:filtered.length,tone:"customer",Icon:Users },
             { label:t("Facturas abiertas","Open invoices"),value:invoices.length,tone:"invoice",Icon:ReceiptText },
           ].map(({label,value,tone,Icon}) => <Card key={tone} data-finance={tone} className="gap-0 py-3 shadow-none">
@@ -313,7 +324,7 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
             <p className="m-0 text-xs text-muted-foreground">{visible.length} {t("clientes en la tabla","customers in this table")}</p>
             {visible.length ? <Table aria-label={t("Cartera de clientes","Customer portfolio")}>
               <TableHeader><TableRow>{columns.filter(column=>visibleColumns.includes(column)).map(column=>
-                <TableHead key={column} className={column==="balance"?"text-right":undefined} aria-sort={sort.key===column?(sort.descending?"descending":"ascending"):"none"}>
+                <TableHead key={column} className={column==="balance"?"hidden text-right sm:table-cell":column==="customer"||column==="sales"?undefined:"hidden sm:table-cell"} aria-sort={sort.key===column?(sort.descending?"descending":"ascending"):"none"}>
                   <Button type="button" variant="ghost" size="sm" onClick={()=>{setSort({key:column,descending:sort.key===column?!sort.descending:column==="balance"||column==="state"});setPage(0);}}>
                     {columnLabels[column]}<ArrowDownUp/></Button>
                 </TableHead>)}<TableHead>{t("Acciones","Actions")}</TableHead></TableRow></TableHeader>
@@ -321,8 +332,8 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
                 const item=row.customer;
                 const cells={
                   customer:<><Button type="button" variant="link" className="h-auto whitespace-normal px-0 text-left" disabled={!item.id} onClick={()=>void openCustomer(item)}>{item.name}</Button>
-                    {item.id&&commercial?.rows?.has(item.id)&&<CommercialBadge score={commercial.rows.get(item.id)?.score??null}/>}</>,
-                  sales:<><ActionTooltip label={item.seller}><span tabIndex={item.seller?0:undefined}>{item.seller.trim().split(/\s+/)[0]||"—"}</span></ActionTooltip>
+                    {item.id&&commercial?.rows?.has(item.id)&&<span className="hidden sm:inline"><CommercialBadge score={commercial.rows.get(item.id)?.score??null}/></span>}</>,
+                  sales:<><ActionTooltip label={item.seller}><span className="hidden sm:inline" tabIndex={item.seller?0:undefined}>{item.seller.trim().split(/\s+/)[0]||"—"}</span></ActionTooltip>
                     <span className="block text-xs text-muted-foreground">{item.route||"—"}</span></>,
                   balance:metric(row.balance),
                   state:<Badge variant="outline" data-tone={row.overdue?"danger":row.unknown?"neutral":"success"}>
@@ -332,7 +343,7 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
                   due:item.invoices.map(invoice=><div key={invoice.number}>{shortDate(invoice.due)}</div>),
                 };
                 return <TableRow key={customerKey(item)}>{columns.filter(column=>visibleColumns.includes(column)).map(column=><TableCell key={column}
-                  className={column==="balance"?"text-right tabular-nums":column==="customer"?"min-w-32 whitespace-normal":undefined}>{cells[column]}</TableCell>)}
+                  className={column==="balance"?"hidden text-right tabular-nums sm:table-cell":column==="customer"?"min-w-24 whitespace-normal":column==="sales"?"whitespace-normal":"hidden sm:table-cell"}>{cells[column]}</TableCell>)}
                   <TableCell><ActionTooltip label={t("Abrir ficha","Open customer")}><Button type="button" variant="ghost" size="icon" disabled={!item.id}
                     onClick={()=>void openCustomer(item)} aria-label={t("Abrir ficha de","Open customer")+" "+item.name}><Eye/></Button></ActionTooltip></TableCell>
                 </TableRow>;

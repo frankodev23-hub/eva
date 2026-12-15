@@ -295,7 +295,7 @@
   outline: 2px solid var(--chrome-muted);
   outline-offset: 2px;
 }
-.eva-command [data-slot="dialog-close"] { inset-block-start: .45rem; }
+.eva-command [data-slot="dialog-close"] { inset-block-start: .25rem; }
 .eva-shared-modal form:not([data-slot]) { display: grid; gap: .7rem; }
 .eva-shared-modal form > label { display: grid; gap: .25rem; }
 .eva-shared-modal form > footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
@@ -338,4 +338,33 @@
 }
 @media (max-width: 350px) {
   .eva-chrome-header .eva-chrome-brand { font-size: .7rem; }
+}
+
+@media (max-width: 639px) {
+  .eva-command[data-slot="dialog-content"] {
+    top: calc(var(--search-viewport-top, 0px) + max(.5rem, env(safe-area-inset-top)));
+    translate: -50% 0;
+    max-height: calc(var(--search-viewport-height, 100dvh) - max(.5rem, env(safe-area-inset-top)) - max(.5rem, env(safe-area-inset-bottom)));
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .eva-command [data-slot="tabs"],
+  .eva-command [data-slot="tabs-content"] {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+  }
+  .eva-command [data-slot="command-list"] {
+    flex: 1;
+    min-height: 0;
+    overscroll-behavior: contain;
+  }
+  .eva-command [data-slot="command-input"] { font-size: 16px; }
+}
+
+:root { --finance-current-chart: #3b82f6; }
+
+[data-slot="dialog-content"]:has(> [data-slot="dialog-close"]) > [data-slot="dialog-header"]:not(.sr-only),
+[data-slot="sheet-content"]:has(> [data-slot="sheet-close"]) > [data-slot="sheet-header"] {
+  padding-inline-end: 3rem;
 }

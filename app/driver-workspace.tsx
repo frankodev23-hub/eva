@@ -334,7 +334,7 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
     </Card>}
     {activity?.day === day && activity.error && <p role="alert">No se pudo consultar la actividad de la ruta.</p>}
     {[...routes].map(([sheet, stops]) => {
-      const nextStop = day === currentDay && recorded && !recorded.error
+      const nextStop = !future && recorded && !recorded.error
         ? stops.findIndex(({row_key}) => !deliveries.get(JSON.stringify([sheet,row_key]))?.outcome) : -1;
       const cards = stops.map((stop,index) => {
             const entry = stop.customer_id && stop.fields ? { internal_id: stop.customer_id, fields: stop.fields } : null;
@@ -350,12 +350,12 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
             const status = outcomes[delivery?.outcome as keyof typeof outcomes] ??
               (state === "issue" ? t("Incidencia", "Incident") : ["rescheduled","en_route"].includes(state) ? activityLabels[state] : t("Pendiente", "Pending"));
             const next = index === nextStop;
-            return <Card key={stop.row_key} data-next={next} className="min-w-0 gap-0 border-border py-2.5 shadow-none">
-              <CardContent className="min-w-0 space-y-1.5 px-3">
+            return <Card key={stop.row_key} data-next={next} className="min-w-0 gap-0 border-border py-2.5 shadow-none data-[next=true]:border-emerald-500/60 data-[next=true]:bg-emerald-500/8" data-processed={Boolean(delivery?.outcome)}>
+              <CardContent className="min-w-0 space-y-1.5 px-3" style={delivery?.outcome ? { opacity: 0.87 } : undefined}>
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2">
                   <div className="min-w-0">
                     <h4 className="m-0 break-words text-sm font-semibold">{index + 1}. {name}</h4>
-                    {next && <Badge className="mt-1"><span aria-hidden="true" className="size-1.5 rounded-full bg-current motion-safe:animate-pulse" />{t("Próxima parada","Next stop")}</Badge>}
+                    {next && <Badge className="mt-1 border-transparent bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"><span aria-hidden="true" className="size-1.5 rounded-full bg-current motion-safe:animate-pulse motion-safe:[animation-duration:3s]" />{t("Próxima parada","Next stop")}</Badge>}
                   </div>
                   <DeliveryStatus state={state} label={status} />
                 </div>
@@ -1083,7 +1083,7 @@ export function SellerDeliveries({ companyId, account }: { companyId: string; ac
   const t = usePortalText();
   const [day,setDay] = useState(today);
   const [result,setResult] = useState<{day:string;error?:string;rows: {
-    customer:string;document:string;route:string;driver:string|null;vehicle:string|null;outcome:string|null;sheet_id?:string;
+    customer:string;document:string;route:string;driver:string|null;vehicle:string|null;outcome:string|null;sheet_id?:string; driver_comment?:boolean; comment_sheet_id?:string;
     payment:string|null;amount:number|null;last_activity:string|null;event:string|null;notes:string|null;promise_due:string|null;
     next_stop:boolean;portfolio_completed:number;portfolio_stops:number;
     related_documents:{number:string;type:string}[]|null;
@@ -1092,8 +1092,25 @@ export function SellerDeliveries({ companyId, account }: { companyId: string; ac
     const controller = new AbortController();
     async function load() {
       if (document.hidden) return;
-      const {data,error} = await supabase!.rpc("eva_seller_delivery_progress",{c:companyId,d:day}).abortSignal(controller.signal);
-      if (!controller.signal.aborted) setResult({ day,rows:data??[],error:error?.message });
+      const [progress, comments] = await Promise.all([
+        supabase!.rpc("eva_seller_delivery_progress",{c:companyId,d:day}).abortSignal(controller.signal),
+        supabase!.rpc("eva_seller_delivery_comment_index",{c:companyId,d:day}).abortSignal(controller.signal),
+      ]);
+      if (controller.signal.aborted) return;
+      const byDocument = new Map<string, {sheet_id:string; document:string} | null>();
+      for (const row of comments.data ?? []) {
+        if (byDocument.has(row.document)) byDocument.set(row.document, null);
+        else byDocument.set(row.document, row);
+      }
+      const rows = (progress.data ?? []) as Array<{document:string;sheet_id?:string}>;
+      const occurrences = new Map<string, number>();
+      for (const row of rows) occurrences.set(row.document, (occurrences.get(row.document) ?? 0) + 1);
+      setResult({day,error:progress.error?.message,
+        rows:(progress.data ?? []).map((row: {document:string;sheet_id?:string}) => {
+          const comment = byDocument.get(row.document);
+          return !comment || (row.sheet_id ? row.sheet_id !== comment.sheet_id : occurrences.get(row.document) !== 1)
+            ? row : {...row,comment_sheet_id:comment.sheet_id,driver_comment:true};
+        })});
     }
     void load();
     const timer=window.setInterval(load,30_000);
@@ -1164,7 +1181,7 @@ export function SellerDeliveries({ companyId, account }: { companyId: string; ac
               onCustomer={()=>void openCustomer(row.customer)} sheet={row.sheet_id}
               documents={row.related_documents?.length?row.related_documents:[{number:row.document,type:""}]}
               reports={[{notes:row.notes,amount:row.amount,payment:row.payment,updated_at:row.last_activity,
-                activity:row.event?activityLabels[row.event]:null,promise_due:row.promise_due}]} context="sales" />)}
+                activity:row.event?activityLabels[row.event]:null,promise_due:row.promise_due}]} context="sales" driverComment={row.driver_comment} commentSheet={row.comment_sheet_id} />)}
           </ul>
         </Card>;
       })}</div>}
@@ -1354,10 +1371,10 @@ type DeliveryReport = {
   payment:string|null;amount:number|null;notes:string|null;returned?:boolean|null;complaint?:boolean|null;
   updated_at?:string|null; recorded_at?:string|null;reference?:string|null;activity?:string|null;promise_due?:string|null;
 };
-function DeliverySummaryRow({companyId,day,customer,driver,vehicle,status,next,sheet,documents,reports,context,onCustomer,knownAttachments,logistics}: {
+function DeliverySummaryRow({companyId,day,customer,driver,vehicle,status,next,sheet,documents,reports,context,onCustomer,knownAttachments,logistics,driverComment,commentSheet}: {
   companyId:string;day:string;customer:string;driver?:string|null;vehicle?:string|null;status:string;next?:boolean;
   sheet?:string;documents:{number:string;type:string}[];reports:DeliveryReport[];
-  context:"sales"|"collections";onCustomer?:()=>void;knownAttachments?:Delivery[];logistics?:boolean;
+  context:"sales"|"collections";onCustomer?:()=>void;knownAttachments?:Delivery[];logistics?:boolean;driverComment?:boolean;commentSheet?:string;
 }) {
   const t=usePortalText();
   const statusLabel=useDeliveryStatusLabel(status);
@@ -1371,6 +1388,7 @@ function DeliverySummaryRow({companyId,day,customer,driver,vehicle,status,next,s
   const key=JSON.stringify(numbers);
   const opened=Boolean(tab);
   const commented=reports.some(report=>report.notes?.trim());
+  const reviewSheet = sheet ?? commentSheet;
   const amount=reports.length===1?reports[0].amount:null;
   const dateTime=(value:string)=>new Date(value).toLocaleString(t("es","en"),{timeZone:"America/New_York"});
   useEffect(()=>{
@@ -1385,12 +1403,12 @@ function DeliverySummaryRow({companyId,day,customer,driver,vehicle,status,next,s
   },[companyId,day,sheet,key,opened,logistics]);
   useEffect(()=>()=>{if(image)URL.revokeObjectURL(image);},[image]);
   useEffect(()=>{
-    if(!opened||!sheet||!supabase)return;
+    if(!opened||!reviewSheet||!supabase)return;
     const controller=new AbortController();
-    void supabase.rpc("eva_route_review_customer",{c:companyId,d:day,s:sheet,documents:JSON.parse(key)})
+    void supabase.rpc("eva_route_review_customer",{c:companyId,d:day,s:reviewSheet,documents:JSON.parse(key)})
       .abortSignal(controller.signal).then(({data,error})=>{if(!controller.signal.aborted)setReviews(error?[]:data??[]);});
     return ()=>controller.abort();
-  },[opened,companyId,day,sheet,key]);
+  },[opened,companyId,day,reviewSheet,key]);
   async function openReceipt(row:Delivery) {
     setReceiptError(false);
     const request=logistics?supabase!.rpc("eva_logistics_receipt",{c:companyId,d:day,s:row.sheet_id,row_id:row.row_key}):
@@ -1419,8 +1437,8 @@ function DeliverySummaryRow({companyId,day,customer,driver,vehicle,status,next,s
         {next&&<Badge variant="secondary" className="ml-1">{t("Próxima parada","Next stop")}</Badge>}</p>
     </div>
     <div className="flex shrink-0 items-center">
-      {commented&&<ActionTooltip label={t("Ver comentarios","View comments")}><Button type="button" variant="ghost" size="icon"
-        className="text-violet-700 dark:text-violet-300" aria-label={t("Comentarios de","Comments for")+" "+customer} onClick={()=>setTab("comments")}><MessageSquare/></Button></ActionTooltip>}
+      {(context==="sales"||commented)&&<ActionTooltip label={t("Ver comentarios","View comments")}><Button type="button" variant="ghost" size="icon"
+        className={context==="sales" ? (driverComment ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground") : "text-violet-700 dark:text-violet-300"} aria-label={t("Comentarios de","Comments for")+" "+customer} onClick={()=>setTab("comments")}><MessageSquare/></Button></ActionTooltip>}
       <ActionTooltip label={t("Ver detalle","View details")}><Button type="button" variant="ghost" size="icon"
         aria-label={t("Ver entrega de","View delivery for")+" "+customer} onClick={()=>setTab("detail")}><Eye/></Button></ActionTooltip>
       <DeliveryStatus state={status}/>
@@ -1470,13 +1488,13 @@ function DeliverySummaryRow({companyId,day,customer,driver,vehicle,status,next,s
             {receiptError&&<p role="alert">{t("El comprobante no está disponible para esta cuenta.","The receipt is unavailable to this account.")}</p>}</Card>}
           </TabsContent>
           <TabsContent value="comments" className="space-y-2">
-            {sheet&&reviews.map(review=><RouteComments key={review.row_key} companyId={companyId} day={day} sheet={sheet} row={review.row_key}/>)}
+            {reviewSheet&&reviews.map(review=><RouteComments key={review.row_key} companyId={companyId} day={day} sheet={reviewSheet} row={review.row_key}/>)}
             {commented?reports.map((report,index)=>report.notes&&<Card key={index} className="gap-2 border-border bg-muted/35 p-3 shadow-none">
               <div className="flex items-center gap-2"><Avatar className="size-7"><AvatarFallback><MessageSquare className="size-3.5"/></AvatarFallback></Avatar>
                 <Badge variant="secondary">{t("Comentario de entrega","Delivery comment")}</Badge>
                 {report.recorded_at&&<time className="text-xs text-muted-foreground" dateTime={report.recorded_at}>{dateTime(report.recorded_at)}</time>}
               </div><p className="m-0 whitespace-pre-wrap break-words text-sm">{report.notes}</p></Card>)
-              :<p className="m-0 text-muted-foreground">{t("Sin comentarios registrados.","No recorded comments.")}</p>}
+              :!driverComment && <p className="m-0 text-muted-foreground">{t("Sin comentarios registrados.","No recorded comments.")}</p>}
           </TabsContent>
         </Tabs>
       </div>
