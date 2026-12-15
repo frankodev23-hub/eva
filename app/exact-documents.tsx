@@ -75,8 +75,14 @@ export function ExactDocumentDialog({ companyId, document, reference, context, o
     const request = new AbortController();
     void documentRequest(companyId,document.number,context,document).abortSignal(request.signal).then(({ data, error }) => {
       if (!request.signal.aborted) {
-        if (error || !data) setError(true);
-        else setDetail(data as Detail);
+        const next = data as Detail | null;
+        if (error || !next?.document || !Array.isArray(next.lines) || !Array.isArray(next.applications)) {
+          setDetail(undefined);
+          setError(true);
+        } else {
+          setError(false);
+          setDetail(next);
+        }
       }
     });
     return () => request.abort();
@@ -87,7 +93,7 @@ export function ExactDocumentDialog({ companyId, document, reference, context, o
     try {
       const {data,error}=await documentRequest(companyId,document.number,context,document);
       const current=data as Detail | null;
-      if(error || !current?.lines.length) throw new Error("missing_document");
+      if(error || !current?.document || !Array.isArray(current.lines) || !current.lines.length) throw new Error("missing_document");
       const {generateDocumentPdf}=await import("./document-pdf");
       setPreview(generateDocumentPdf({...current.document,...current.print,lines:current.lines,commercialTotal:current.commercialLineTotal}));
     } catch {

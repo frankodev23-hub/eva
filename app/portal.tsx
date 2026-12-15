@@ -5,6 +5,7 @@ import { readPendingInvitations, type InvitationResult } from "./pending-invitat
 import { FollowupDialog } from "./followup";
 import { ThemeButton } from "./theme-button";
 import { Icon } from "./eva-icon";
+import { Route } from "lucide-react";
 import { BusinessDashboard } from "./business-dashboard";
 
 import type { Session } from "@supabase/supabase-js";
@@ -49,7 +50,7 @@ const operationalLabels = { billing: "Facturación", credits_returns: "Créditos
 type OperationalRole = keyof typeof operationalLabels;
 type Member = { operational_roles: OperationalRole[]; additional_role_ids: string[]; additional_locations: string[]; user_id: string; email: string; role_id: string; department_id: string | null; customer_location: string | null; sales_rep: string | null; active: boolean };
 type Invitation = { driver_label: string | null; operational_roles: OperationalRole[]; additional_role_ids: string[]; additional_locations: string[]; email: string; role_id: string; expires_at: string; customer_location: string | null; sales_rep: string | null };
-type BusinessPanel = "drivers" | "sellers" | "billing" | "credits" | "notifications" | "sales" | "receivables" | "dashboard" | "customers" | "team" | "route-catalog" | "config";
+type BusinessPanel = "drivers" | "sellers" | "billing" | "credits" | "notifications" | "sales" | "sales-visits" | "receivables" | "dashboard" | "customers" | "team" | "route-catalog" | "config";
 function Section({ title, children, className = "" }: { title: string; children: ReactNode; className?: string }) {
   const icons = { Empleados: "people", "Invitar empleado": "plus", Roles: "settings", "Tus invitaciones": "bell", "Acceso Business": "grid" } as const;
   const icon = icons[title as keyof typeof icons];
@@ -277,7 +278,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   const [editingMember, setEditingMember] = useState<string>();
   const [teamSearch, setTeamSearch] = useState("");
   const [teamStatus, setTeamStatus] = useState("all");
-  const [employeePanel, setEmployeePanel] = useState<"billing" | "credits" | "customers" | "receivables" | "agenda" | "notifications" | "visits" | "deliveries" | "dispatch" | "seller-route" | "seller-deliveries">();
+  const [employeePanel, setEmployeePanel] = useState<"billing" | "credits" | "customers" | "receivables" | "agenda" | "notifications" | "visits" | "sales-visits" | "deliveries" | "dispatch" | "seller-route" | "seller-deliveries">();
   useEffect(() => {
     const destination = new URLSearchParams(window.location.search).get("eva");
     if (destination === "route") setEmployeePanel("deliveries");
@@ -464,9 +465,12 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       const showCollections = collectionRole && employeePanel === "receivables";
       const showDriver = driverRole && employeePanel === "deliveries";
       const showDispatch = dispatchRole && employeePanel === "dispatch";
+      const showCommercialVisits = salesManagement && employeePanel === "sales-visits";
       const sellerMenu = <RoleNavigation label={t("Panel del vendedor","Sales workspace")}>
-        <button className="secondary" aria-current={!showCustomers && !showAgenda && !showNotices && !showRoute && !showDeliveries && !showBilling && !showCredits && !showCollections && !showDriver && !showDispatch ? "page" : undefined}
+        <button className="secondary" aria-current={!showCustomers && !showAgenda && !showNotices && !showRoute && !showDeliveries && !showBilling && !showCredits && !showCollections && !showDriver && !showDispatch && !showCommercialVisits ? "page" : undefined}
           onClick={() => setEmployeePanel("visits")}><Icon name="sales" />{personal ? t("Mis ventas", "My sales") : t("Ventas General", "Company sales")}</button>
+        {salesManagement && <button className="secondary" aria-current={showCommercialVisits?"page":undefined}
+          onClick={()=>setEmployeePanel("sales-visits")}><Route/>{t("Visitas","Visits")}</button>}
         {personal && <><button className="secondary" aria-current={showCustomers ? "page" : undefined}
           onClick={() => setEmployeePanel("customers")}><Icon name="people" />{t("Mis clientes", "My customers")}</button>
         <button className="secondary" aria-current={showAgenda ? "page" : undefined}
@@ -510,8 +514,11 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
               <CustomerCatalog key={portfolioKey} company={company} token={session.access_token} user={session.user.id}
                 mode="sales" view={showAgenda ? "agenda" : "clients"} catalogRevision={syncRevision} assignedLocations={employeeLocations}
                 sellerFilterScope={portfolioKey} /> :
-              <SalesDashboard key={personal ? portfolioKey : id} companyId={id} cad={company.netsuite_account === "5616726"}
-                account={company.netsuite_account} personal={personal} assignedLocations={employeeLocations} canEditVisits={personal} revision={syncRevision} />}
+              salesManagement && !employeeLocations.length ? <p role="status">{t("Pide a Administración que asigne una locación para consultar Ventas General.","Ask Administration to assign a location for Company Sales.")}</p> :
+              showCommercialVisits ? <SalesVisitBoard key={portfolioKey} companyId={id} account={company.netsuite_account}
+                canEdit={false} showSummary allowedLocations={employeeLocations} /> :
+              <SalesDashboard key={portfolioKey} companyId={id} cad={company.netsuite_account === "5616726"}
+                viewer={session.user.id} account={company.netsuite_account} personal={personal} scopedGeneral={salesManagement} assignedLocations={employeeLocations} canEditVisits={personal} revision={syncRevision} />}
           </div>
         </div>
       </>;
@@ -600,6 +607,8 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
         onClick={() => setPanel("receivables")}><Icon name="invoice" />{t("Cobranzas", "Receivables")}</button>}
       <button className="secondary" data-nav-group="commercial" aria-current={panel === "sales" ? "page" : undefined}
         onClick={() => setPanel("sales")}><Icon name="sales" />{t("Ventas General", "Company sales")}</button>
+      <button className="secondary" data-nav-group="commercial" aria-current={panel==="sales-visits"?"page":undefined}
+        onClick={()=>setPanel("sales-visits")}><Route/>{t("Visitas","Visits")}</button>
       <button className="secondary" data-nav-group="operations" aria-current={panel === "drivers" ? "page" : undefined} onClick={() => setPanel("drivers")}><Icon name="truck" />{t("Conductores", "Drivers")}</button>
       <button className="secondary" data-nav-group="commercial" aria-current={panel === "sellers" ? "page" : undefined} onClick={() => setPanel("sellers")}><Icon name="people" />{t("Vendedores", "Sales reps")}</button>
       <button className="secondary" data-nav-group="operations" aria-current={panel === "billing" ? "page" : undefined} onClick={() => setPanel("billing")}><Icon name="invoice" />{t("Facturación", "Billing")}</button>
@@ -623,7 +632,8 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     {panel === "credits" && <CreditWorkspace key={id} companyId={id} token={session.access_token}
         userLocation={current?.customer_location} />}
     {panel === "notifications" && <Notifications company={id} />}
-    {panel === "sales" && <SalesDashboard key={id} revision={syncRevision} management companyId={id} cad={company.netsuite_account === "5616726"} />}
+    {panel === "sales" && <SalesDashboard key={id} revision={syncRevision} management viewer={session.user.id} companyId={id} cad={company.netsuite_account === "5616726"} />}
+    {panel === "sales-visits" && <SalesVisitBoard companyId={id} canEdit />}
     {panel === "dashboard" && <BusinessDashboard key={syncRevision} company={company.id} onNavigate={setPanel} />}
     {panel === "customers" && <CustomerCatalog key={id} catalogRevision={syncRevision} company={company} token={session.access_token} user={session.user.id} mode="business" />}
     <div hidden={panel !== "config" || settingsPane !== "netsuite"}>
@@ -815,13 +825,27 @@ function EmployeeEditor({ companyId, member, roles, locations, salesReps, assign
     setSaving(true);
     setError("");
     try {
+      const values = assignmentValues(fields);
       const { error } = await supabase!.rpc("eva_update_employee_logistics", {
-        target_company: companyId, ...assignmentValues(fields), employee: member.user_id,
+        target_company: companyId, ...values, employee: member.user_id,
         employee_active: fields.get("active") === "yes", driver_resource: driver?.id ?? null,
         reassign: movesAccount || movesDriver,
       });
-      if (error) setError(error.message);
-      else onSaved();
+      if (error) { setError(error.message); return; }
+      const saved = await supabase!.from("company_members").select("role_id,additional_role_ids,customer_location,additional_locations,active")
+        .eq("company_id",companyId).eq("user_id",member.user_id).single();
+      const sameList = (actual: string[], expected: unknown) =>
+        Array.isArray(expected) && actual.length === expected.length && expected.every(value=>actual.includes(value));
+      if (saved.error || saved.data.role_id !== values.target_role ||
+          saved.data.active !== (fields.get("active")==="yes") ||
+          !sameList(saved.data.additional_role_ids??[],values.additional_role_ids) ||
+          !sameList(saved.data.additional_locations??[],values.additional_locations) ||
+          (values.target_location && saved.data.customer_location !== values.target_location)) {
+        setError(t("La operación se guardó, pero EVA no pudo confirmar que el perfil coincida con los cambios. Recarga Equipo y revisa los permisos.",
+          "The operation was saved, but EVA could not confirm that the profile matches the submitted changes. Reload Team and review access."));
+        return;
+      }
+      onSaved();
     } catch (failure) { setError(message(failure)); }
     finally { setSaving(false); }
   }
@@ -916,7 +940,7 @@ function AssignmentFields({ roles, locations, salesReps, member, driverChoices, 
   const mainName = displayRoleName(roles.find((role) => role.id === roleId)?.name);
   const hasDriver = hasKind("driver");
   const hasSeller = hasKind("sales");
-  const mainLocation = kind === "location" || kind === "driver" || hasSeller || Boolean(member && hasDriver);
+  const mainLocation = kind === "location" || kind === "driver" || hasSeller || Boolean(member && (hasDriver || hasKind("sales-management")));
   const invitedDriverLocation = !member && kind === "driver";
   const driver = driverChoices?.find((item) => item.id === (selectedDriver ?? currentDriver));
   const locationKey = (value: string) => value.trim().toLocaleLowerCase();

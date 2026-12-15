@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowDownUp, ArrowUp, Download, SlidersHorizontal } from "lucide-react";
+import { Archive, ArrowDown, ArrowDownUp, ArrowUp, Calculator, ChartNoAxesCombined, ChartPie, DollarSign, Download, Eye, LayoutDashboard, Package, Percent, ReceiptText, SlidersHorizontal, TrendingUp, UsersRound, X } from "lucide-react";
 import { ActionTooltip } from "./ui/action-tooltip";
 import { usePortalText } from "./account-menu";
 import { InternalTab } from "./internal-tab";
@@ -9,22 +9,40 @@ import { SharedModal } from "./shared-modal";
 import { Button } from "./ui/shadcn/button";
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "./ui/shadcn/combobox";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "./ui/shadcn/sheet";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { supabase } from "./client";
 import { Card, CardContent } from "./ui/shadcn/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/shadcn/table";
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/shadcn/table";
+import { SalesDataTable as Table } from "./sales-data-table";
 import { DateRangePicker } from "./ui/date-picker";
 import { CommercialTrend } from "./commercial-trend";
 import { DashboardPeriod } from "./dashboard-period";
-import { DashboardMetrics, Loading } from "./dashboard-ui";
-import { transactionLink } from "./document-links";
+import { Loading } from "./dashboard-ui";
+import { Badge } from "./ui/shadcn/badge";
+import { Input } from "./ui/shadcn/input";
+import { Tabs, TabsList, TabsTrigger } from "./ui/shadcn/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/shadcn/select";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "./ui/shadcn/dropdown-menu";
+import { RecordPagination } from "./ui/record-pagination";
+import { ExactDocumentDialog, findExactDocuments, type ExactDocument } from "./exact-documents";
+import { GeneralSalesTrend, SalesBarChart } from "./general-sales-charts";
+import { SalesReportControls, type SalesView } from "./sales-report-controls";
+import { SalesChartLayout } from "./sales-chart-layout";
+import type { ChartDataset } from "./sales-chart-export";
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "./ui/shadcn/command";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/shadcn/popover";
 import { Icon } from "./eva-icon";
 import { CompactSalesHistory } from "./compact-sales-history";
 import { WorkbenchChart } from "./workbench-chart";
 import { type SalesInvoice as Invoice } from "./netsuite-sync";
 import { SalesCustomerLink, SalesCustomerProvider } from "./sales-customer-link";
 import { SalesVisitBoard } from "./sales-visit-board";
-import { salesCsv, salesTrend } from "./sales-trend";
+import { salesCsv } from "./sales-trend";
+import { comparisonRange, intervalDays, type ComparisonMode, type ComparisonRange } from "./sales-analysis";
+import { SalesPeriodComparison } from "./sales-period-comparison";
+import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "./ui/shadcn/breadcrumb";
+
+type CrossDimension="seller"|"location"|"route"|"customer"|"product"|"day";
 
 type Summary = {
   count: number; available: number; customers_count: number; total: number;
@@ -48,7 +66,6 @@ const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD
 const today = () => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: "America/New_York" }).format(new Date());
 const monthLabel = new Intl.DateTimeFormat("es", { month: "short", year: "numeric", timeZone: "UTC" });
 const pageSize = 25;
-const compactMoney = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 });
 const paymentLabels: Record<string, string> = {
   cash: "Efectivo", check: "Cheque", transfer: "Transferencia", invoice: "Factura",
   pending: "Pendiente", unpaid: "No pagó", other: "Otro",
@@ -74,34 +91,71 @@ type ProductBreakdown = {
     cost: number | null; profit: number | null; margin: number | null; line_count: number; cost_lines: number; profit_lines: number }[];
 };
 
-function ProductSummary({ data }: { data: ProductBreakdown }) {
+function ProductSummary({ data, profitability, unit }: { data: ProductBreakdown;profitability:boolean;unit:string }) {
+  const [page,setPage]=useState(0);
+  const [order,setOrder]=useState<"desc"|"asc">("desc");
+  const ordered=[...data.products].sort((a,b)=>order==="asc"?a.amount-b.amount:b.amount-a.amount);
+  const currentPage=Math.min(page,Math.max(0,Math.ceil(ordered.length/12)-1));
+  const unitRows=data.products.filter(product=>unit&&product.unit===unit&&product.quantity!=null);
   return <>
     <p>{data.matched} de {data.documents} facturas con líneas comprobadas.
-      {data.cost_lines < data.line_count && " La cobertura de costos es parcial."}
-      {data.profit_lines < data.line_count && " La utilidad y el margen solo incluyen las líneas con estimación."}</p>
-    <DashboardMetrics items={[
-      { label: "Costo estimado", icon: "wallet", value: data.cost === null ? "—" : money.format(data.cost) },
-      { label: "Utilidad estimada", icon: "sales", value: data.profit === null ? "—" : money.format(data.profit) },
-      { label: "Margen estimado", icon: "sales", value: data.margin === null ? "—" : `${data.margin}%` },
-    ]} />
-    {!!data.products.length && <div className="table-scroll"><table>
-      <caption>Hasta 50 productos por importe facturado</caption>
-      <thead><tr><th>Producto</th><th>Unidad</th><th>Cantidad</th><th>Importe</th><th>Costo est.</th><th>Utilidad est.</th><th>Margen est.</th></tr></thead>
-      <tbody>{data.products.map((product) => <tr key={JSON.stringify([product.item_id, product.label, product.unit])}>
-        <th scope="row">{product.label}</th><td>{product.unit ?? "—"}</td>
-        <td>{product.quantity?.toLocaleString("es", { maximumFractionDigits: 6 }) ?? "—"}</td>
-        <td>{money.format(product.amount)}</td>
-        <td>{product.cost === null ? "—" : money.format(product.cost)}{product.cost !== null && product.cost_lines < product.line_count && " · parcial"}</td>
-        <td>{product.profit === null ? "—" : money.format(product.profit)}{product.profit !== null && product.profit_lines < product.line_count && " · parcial"}</td>
-        <td>{product.margin === null ? "—" : `${product.margin}%`}{product.margin !== null && product.profit_lines < product.line_count && " · parcial"}</td>
-      </tr>)}</tbody>
-    </table></div>}
+      {profitability&&data.cost_lines < data.line_count && " La cobertura de costos es parcial."}
+      {profitability&&data.profit_lines < data.line_count && " La utilidad y el margen solo incluyen las líneas con estimación."}</p>
+    {profitability&&<dl className="m-0 grid grid-cols-2 gap-2 sm:grid-cols-3">{[
+      {label:"Costo estimado",Icon:DollarSign,tone:"invoice",value:data.cost==null?"—":money.format(data.cost)},
+      {label:"Utilidad estimada",Icon:TrendingUp,tone:data.profit!=null&&data.profit<0?"overdue":"current",value:data.profit==null?"—":money.format(data.profit)},
+      {label:"Margen estimado",Icon:Percent,tone:data.margin!=null&&data.margin<0?"overdue":"promise",value:data.margin==null?"—":data.margin+"%"},
+    ].map(({label,Icon,tone,value})=><Card key={label} data-finance={tone} className="gap-0 py-2 shadow-none">
+      <CardContent className="flex min-w-0 items-center gap-2 px-2.5"><span data-finance-icon className="grid size-7 shrink-0 place-items-center rounded-md"><Icon className="size-4" aria-hidden="true"/></span>
+        <div className="min-w-0"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="m-0 break-words font-semibold tabular-nums">{value}</dd></div></CardContent>
+    </Card>)}</dl>}
+    {!profitability&&unitRows.length>0&&<Card data-finance="payment" className="w-fit gap-0 py-2 shadow-none"><CardContent className="flex items-center gap-2 px-2.5">
+      <span data-finance-icon className="grid size-7 place-items-center rounded-md"><Package className="size-4" aria-hidden="true"/></span>
+      <div><p className="m-0 text-xs text-muted-foreground">Unidades vendidas · muestra · {unit}</p>
+        <p className="m-0 font-semibold tabular-nums">{unitRows.reduce((sum,row)=>sum+(row.quantity??0),0).toLocaleString()}</p></div>
+    </CardContent></Card>}
+    {!!data.products.length && <Table aria-label="Productos comerciales">
+      <TableHeader><TableRow><TableHead>Producto</TableHead><TableHead>Unidad</TableHead><TableHead className="text-right">Cantidad</TableHead>
+        <TableHead aria-sort={order==="asc"?"ascending":"descending"} className="text-right">
+          <Button variant="ghost" size="sm" onClick={()=>{setOrder(order==="asc"?"desc":"asc");setPage(0);}}>Importe {order==="asc"?<ArrowUp/>:<ArrowDown/>}</Button>
+        </TableHead>
+        {profitability&&["Costo est.","Utilidad est.","Margen est."].map(label=><TableHead className="text-right" key={label}>{label}</TableHead>)}
+      </TableRow></TableHeader>
+      <TableBody>{ordered.slice(currentPage*12,currentPage*12+12).map(product=><TableRow key={JSON.stringify([product.item_id,product.label,product.unit])}>
+        <TableCell className="whitespace-normal">{product.label}</TableCell><TableCell>{product.unit??"—"}</TableCell>
+        <TableCell className="text-right tabular-nums">{product.quantity?.toLocaleString("es",{maximumFractionDigits:6})??"—"}</TableCell>
+        <TableCell className="text-right tabular-nums">{money.format(product.amount)}</TableCell>
+        {profitability&&<>
+          <TableCell className="text-right">{product.cost===null?"—":money.format(product.cost)}{product.cost!==null&&product.cost_lines<product.line_count&&" · parcial"}</TableCell>
+          <TableCell className="text-right">{product.profit===null?"—":money.format(product.profit)}{product.profit!==null&&product.profit_lines<product.line_count&&" · parcial"}</TableCell>
+          <TableCell className="text-right">{product.margin===null?"—":product.margin+"%"}{product.margin!==null&&product.profit_lines<product.line_count&&" · parcial"}</TableCell>
+        </>}
+      </TableRow>)}</TableBody>
+    </Table>}
+    {ordered.length>12&&<RecordPagination page={currentPage} hasNext={(currentPage+1)*12<ordered.length} onChange={setPage}/>}
   </>;
 }
 
-export function SalesDashboard({ companyId, cad, revision = 0, personal = false, account = null, canEditVisits = true, management = false, assignedLocations = [] }: { companyId: string; cad: boolean; revision?: number; personal?: boolean; account?: string | null; canEditVisits?: boolean; management?: boolean; assignedLocations?: string[] }) {
+export function SalesDashboard({ companyId, cad, revision = 0, personal = false, account = null, canEditVisits = true, management = false, scopedGeneral = false, assignedLocations = [], viewer }: { companyId: string; cad: boolean; revision?: number; personal?: boolean; account?: string | null; canEditVisits?: boolean; management?: boolean; scopedGeneral?: boolean; assignedLocations?: string[]; viewer?:string }) {
   const t = usePortalText();
   const showDiagnostics = management && !personal;
+  const general = showDiagnostics || scopedGeneral;
+  const [generalTab,setGeneralTab]=useState("summary");
+  const [chartRevision,setChartRevision]=useState(0);
+  const [salesDates,setSalesDates]=useState<{from:string;to:string}>();
+  const [columns,setColumns]=useState(["number","date","customer","seller","location","amount"]);
+  const [openedDocument,setDocument]=useState<ExactDocument>();
+  const [documentError,setDocumentError]=useState(false);
+  const [unit,setUnit]=useState("");
+  const [productSearch,setProductSearch]=useState("");
+  async function openInvoice(number:string) {
+    setDocumentError(false);
+    try{
+      const documents=await findExactDocuments(companyId,number,"sales");
+      if(documents.length!==1){setDocumentError(true);return;}
+      setDocument(documents[0]);
+    }catch{setDocumentError(true);}
+  }
   const [period, setPeriod] = useState(() => today().slice(0, 7));
   const [viewEnd, setViewEnd] = useState(period);
   const [range, setRange] = useState("month");
@@ -122,15 +176,21 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
-  const [tab, setTab] = useState<"sales" | "visits" | "history">(cad || personal ? "sales" : "visits");
-  const [seller, setSeller] = useState("");
+  const [tab, setTab] = useState<"sales" | "visits" | "history">(cad || personal || general ? "sales" : "visits");
+  const [cross,setCross]=useState<Partial<Record<CrossDimension,string>>>({});
+  const [baseSeller, setSeller] = useState("");
+  const seller=cross.seller??baseSeller;
   const [selectedLocation, setLocation] = useState("");
   const locations = [...new Map(assignedLocations.map((name) => [normalized(name), name])).values()];
-  const location = personal && locations.length === 1 ? locations[0] :
-    personal && !locations.includes(selectedLocation) ? "" : selectedLocation;
-  const [route, setRoute] = useState("");
+  const restrictLocations=personal||scopedGeneral;
+  const requestedLocation=cross.location??selectedLocation;
+  const location = restrictLocations && locations.length === 1 ? locations[0] :
+    restrictLocations && !locations.includes(requestedLocation) ? "" : requestedLocation;
+  const [baseRoute, setRoute] = useState("");
+  const route=cross.route??baseRoute;
   const [payment, setPayment] = useState("");
-  const [customer, setCustomer] = useState("");
+  const [baseCustomer, setCustomer] = useState("");
+  const customer=cross.customer??baseCustomer;
   const [minimum, setMinimum] = useState("");
   const [maximum, setMaximum] = useState("");
   const [query, setQuery] = useState("");
@@ -142,7 +202,6 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const [customerOptionsPortal,setCustomerOptionsPortal] = useState<HTMLDivElement | null>(null);
 
   const activeFilters = [location && locations.length !== 1, route, payment, customer, minimum, maximum, query].filter(Boolean).length;
-  const [chartMode, setChartMode] = useState<"monthly" | "cumulative">("monthly");
   const minimumCents = minimum === "" ? -Infinity : Math.round(Number(minimum) * 100);
   const maximumCents = maximum === "" ? Infinity : Math.round(Number(maximum) * 100);
   const invalidAmount = minimumCents > maximumCents || (minimum !== "" && !Number.isFinite(minimumCents)) || (maximum !== "" && !Number.isFinite(maximumCents));
@@ -151,12 +210,12 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   rolling.setUTCDate(rolling.getUTCDate() - (range === "week" && personal ? (rolling.getUTCDay() + 6) % 7 : range === "week" ? 6 : 29));
   const customFrom = management && appliedRange ? appliedRange.from : period;
   const customTo = management && appliedRange ? appliedRange.to : viewEnd;
-  const requestedFrom = range === "custom" ? customFrom + "-01" : range === "day" ? businessDay : range === "year" ? businessDay.slice(0,4) + "-01-01" :
+  const requestedFrom = range==="custom"&&general&&salesDates ? salesDates.from : range === "custom" ? customFrom + "-01" : range === "day" ? businessDay : range === "year" ? businessDay.slice(0,4) + "-01-01" :
     range === "month" ? businessDay.slice(0,7) + "-01" : rolling.toISOString().slice(0,10);
-  const firstMonth = requestedFrom < "2025-01-01" ? "2025-01-01" : requestedFrom;
+  const firstMonth = cross.day??(requestedFrom < "2025-01-01" ? "2025-01-01" : requestedFrom);
   const [year, month] = customTo.split("-").map(Number);
   const endOfMonth = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
-  const lastDate = range !== "custom" || endOfMonth > businessDay ? businessDay : endOfMonth;
+  const lastDate = cross.day??(range==="custom"&&general&&salesDates ? salesDates.to : range !== "custom" || endOfMonth > businessDay ? businessDay : endOfMonth);
   const archiveStart = firstMonth;
   const archiveEnd = lastDate;
   const filters = useMemo(() => ({
@@ -167,6 +226,8 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const commercialStatus = salesSync?.companyId === companyId ? salesSync.status : undefined;
   const commercialVersion = commercialStatus?.data_version;
   const comparisonKey = JSON.stringify([companyId, firstMonth, lastDate, filters, commercialVersion, revision]);
+  const [trendReport,setTrendReport]=useState<{key:string;data?:ChartDataset}>();
+  const reportTrend=useCallback((data:ChartDataset|undefined)=>setTrendReport({key:comparisonKey,data}),[comparisonKey]);
   const [products, setProducts] = useState<{ key: string; data?: ProductBreakdown; error?: string }>();
   const [periodTotals, setPeriodTotals] = useState<{ key: string; entries: Record<string, Summary> }>();
   const quickPeriods = useMemo(() => {
@@ -207,33 +268,40 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   }, [personal, cad, tab, companyId, filters, businessDay, periodKey, quickPeriods]);
 
   async function loadProducts() {
-    if (!supabase) return;
+    if (!supabase || !general) return;
     setProducts({ key: comparisonKey });
     const { data, error } = await supabase.rpc("eva_sales_products", { c: companyId, first_day: firstMonth, last_day: lastDate, filters });
     setProducts({ key: comparisonKey, data: data ?? undefined, error: error?.message });
   }
   const breakdown = products?.key === comparisonKey ? products : undefined;
+  const productLabel=(product:ProductBreakdown["products"][number])=>[product.label,product.unit].filter(Boolean).join(" · ");
+  const displayedProducts=breakdown?.data?.products.filter(product=>normalized(product.label).includes(normalized(productSearch))
+    && (!cross.product||productLabel(product)===cross.product))??[];
+  const [comparisonMode,setComparisonMode]=useState<ComparisonMode>("none");
+  const [customComparison,setCustomComparison]=useState<ComparisonRange>();
+  const reference=comparisonRange(comparisonMode,firstMonth,lastDate,customComparison);
+  const previousFrom=reference?.start,previousTo=reference?.end;
+  const requestedComparisonKey=JSON.stringify([comparisonKey,previousFrom,previousTo]);
   const [comparison, setComparison] = useState<{ key: string; status: "loading" | "incomplete" | "error" | "ready"; total?: number; customers?: Record<string, number> }>();
-  async function comparePeriod() {
-    if (!supabase) return;
-    const start = Date.parse(firstMonth);
-    const end = Date.parse(lastDate);
-    const dayMs = 86_400_000;
-    const previousFrom = new Date(start - (end - start + dayMs)).toISOString().slice(0, 10);
-    const previousTo = new Date(start - dayMs).toISOString().slice(0, 10);
-    if (previousFrom < "2025-01-01") {
-      setComparison({ key: comparisonKey, status: "incomplete" });
-      return;
+  useEffect(()=>{
+    if(!supabase||!previousFrom||!previousTo||invalidAmount||tab!=="sales")return;
+    const key=requestedComparisonKey;
+    if(previousFrom<"2025-01-01"||previousTo>businessDay||previousFrom>previousTo||
+        intervalDays({start:previousFrom,end:previousTo})>367){
+      setComparison({key,status:"incomplete"});return;
     }
-    setComparison({ key: comparisonKey, status: "loading" });
-    const { data, error } = await supabase.rpc("eva_sales_summary", {
-      target_company: companyId, first_day: previousFrom, last_day: previousTo,
-      portfolio_from: previousFrom, portfolio_to: previousTo, filters,
+    const controller=new AbortController();
+    setComparison({key,status:"loading"});
+    void supabase.rpc("eva_sales_summary",{target_company:companyId,first_day:previousFrom,last_day:previousTo,
+      portfolio_from:previousFrom,portfolio_to:previousTo,filters}).abortSignal(controller.signal).then(({data,error})=>{
+      if(controller.signal.aborted)return;
+      if(error)setComparison({key,status:"error"});
+      else if(!data||!Number.isSafeInteger(data.total))setComparison({key,status:"incomplete"});
+      else setComparison({key,status:data.pending?.length||previousTo===businessDay?"incomplete":"ready",total:data.total,customers:data.period_customers});
     });
-    setComparison(error ? { key: comparisonKey, status: "error" } :
-      !data || data.pending?.length || !Number.isSafeInteger(data.total) ? { key: comparisonKey, status: "incomplete" } :
-        { key: comparisonKey, status: "ready", total: data.total, customers: data.period_customers });
-  }
+    return ()=>controller.abort();
+  },[previousFrom,previousTo,requestedComparisonKey,businessDay,companyId,filters,invalidAmount,tab]);
+  const referenceResult=comparison?.key===requestedComparisonKey&&reference?comparison:undefined;
 
   useEffect(() => {
     if (!cad || tab !== "sales" || !supabase) return;
@@ -335,8 +403,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const periodRanking: [string,number][] = (personal
     ? (summary?.customers ?? []).map(({name,amount}): [string,number] => [name,amount])
     : Object.entries(summary?.period_customers ?? {})).sort((a,b) => b[1]-a[1]).slice(0,10);
-  const comparisonCustomers = comparison?.key === comparisonKey && comparison.status === "ready" && !pendingMonths.length
-    ? comparison.customers : undefined;
+  const comparisonCustomers = referenceResult?.status==="ready"&&!pendingMonths.length?referenceResult.customers:undefined;
   const currentCustomers = summary?.period_customers ?? {};
   const customerChanges = comparisonCustomers ? Object.keys(currentCustomers).filter((label) => Object.hasOwn(comparisonCustomers, label))
     .map((label) => ({label,value:currentCustomers[label] - comparisonCustomers[label]}))
@@ -345,28 +412,86 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const total = summary?.total ?? 0;
   const rankedRoutes = summary?.routes ?? [];
   const sortedRoutes = [...rankedRoutes].sort((a,b) => routeSort === "amount-asc" ? a.amount-b.amount : routeSort === "name-asc" ? a.name.localeCompare(b.name) : routeSort === "count-desc" ? b.count-a.count : routeSort === "customers-desc" ? b.customers-a.customers : b.amount-a.amount);
-  const chartMonths = salesTrend(summary?.months ?? {}, partialMonths, chartMode);
-  const latestMonth = chartMonths.at(-1);
-  const previousMonth = chartMonths.at(-2);
-  const comparable = latestMonth && previousMonth &&
-    !partialMonths.some((month) => month >= previousMonth.date && month <= latestMonth.date);
-  const monthChange = comparable && previousMonth.amount !== 0
-    ? ((latestMonth.amount - previousMonth.amount) / Math.abs(previousMonth.amount)) * 100 : null;
-  const chartSigned = chartMonths.some(({ value }) => value < 0);
-  const chartScale = chartMonths.reduce((max, { value }) => Math.max(max, Math.abs(value)), 1);
   const rank = (field: "seller" | "location") =>
     Object.entries((field === "seller" ? summary?.sellers : summary?.locations) ?? {})
-      .sort((a,b) => b[1]-a[1]).slice(0,8).map(([label,value]) => ({label,value}));
-  const clearFilters = () => { setSeller(""); setLocation(""); setRoute(""); setPayment(""); setCustomer(""); setMinimum(""); setMaximum(""); setQuery(""); setSort("date-desc"); setPage(0); };
+      .sort((a,b) => b[1]-a[1]).map(([label,value]) => ({label,value}));
+  const viewKey=viewer?JSON.stringify(["eva:bi",viewer,companyId,management?"management":"scoped"]):undefined;
+  const chartKey=(suffix:string)=>viewKey?viewKey+":"+suffix:undefined;
+  const reportPeriod=`${firstMonth} – ${lastDate}`;
+  const chartFilters=Object.values(filters).filter(value=>value!==null&&value!=="").map(String);
+  const customerRows=Object.entries(currentCustomers).map(([label,value])=>({label,value}));
+  const routeRows=rankedRoutes.map(row=>({label:row.name,value:row.amount}));
+  const dataset=(title:string,rows:ChartDataset["rows"]):ChartDataset=>({
+    title,rows,period:reportPeriod,filters:chartFilters,metric:t("Importe facturado","Invoiced amount"),format:formatCents,scale:100,
+  });
+  const reportData=summary&&!loading&&!error?[
+    ...(trendReport?.key===comparisonKey&&trendReport.data?[trendReport.data]:[]),
+    dataset(t("Indicadores de facturación","Invoicing metrics"),[{label:t("Facturación","Invoiced amount"),value:total}]),
+    dataset(t("Ventas por vendedor","Sales by rep"),rank("seller")),
+    dataset(t("Ventas por locación","Sales by location"),rank("location")),
+    dataset(t("Ventas por ruta","Sales by route"),routeRows),
+    dataset(t("Ventas por cliente","Sales by customer"),customerRows),
+    ...(reference&&referenceResult?.total!==undefined?[{...dataset(t("Comparativa de períodos","Period comparison"),[
+      {label:`${firstMonth} – ${lastDate}`,value:total},{label:`${reference.start} – ${reference.end}`,value:referenceResult.total},
+    ]),period:`${firstMonth} – ${lastDate} / ${reference.start} – ${reference.end}`,additive:false,
+      filters:[...chartFilters,...(pendingMonths.length||referenceResult.status!=="ready"?[t("Cobertura parcial","Partial coverage")]:[])]}]:[]),
+    ...(breakdown?.data?[dataset(t("Productos por importe · muestra disponible","Products by amount · available sample"),
+      breakdown.data.products.map(product=>({label:[product.label,product.unit].filter(Boolean).join(" · "),value:Math.round(product.amount*100)})))]:[]),
+  ].filter(item=>item.rows.length):[];
+  const restoreView=(view:SalesView)=>{
+    if(typeof view.from==="string"&&typeof view.to==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(view.from)&&/^\d{4}-\d{2}-\d{2}$/.test(view.to)&&view.from<=view.to&&view.to<=businessDay){
+      setSalesDates({from:view.from,to:view.to});setRange("custom");
+    }
+    setSeller(typeof view.seller==="string"?view.seller:"");
+    setLocation(typeof view.location==="string"&&(!scopedGeneral||locations.includes(view.location))?view.location:"");
+    setRoute(typeof view.route==="string"?view.route:"");
+    setCustomer(typeof view.customer==="string"?view.customer:"");
+    setPayment(typeof view.payment==="string"?view.payment:"");
+    setQuery(typeof view.query==="string"?view.query:"");
+    setMinimum(typeof view.minimum==="string"?view.minimum:"");
+    setMaximum(typeof view.maximum==="string"?view.maximum:"");
+    setPage(0);setChartRevision(value=>value+1);
+  };
+  function switchCross(dimension:CrossDimension,value?:string) {
+    setCross(previous=>({...previous,[dimension]:previous[dimension]===value?undefined:value}));
+    setPage(0);
+  }
+  function selectChartLocation(label:string) {
+    if(!scopedGeneral){switchCross("location",label);return;}
+    const exact=locations.find(name=>normalized(name)===normalized(label));
+    const short=locations.filter(name=>normalized(name.split(":").at(-1)??"")===normalized(label));
+    const authorized=exact??(short.length===1?short[0]:undefined);
+    if(authorized&&locations.length>1)switchCross("location",authorized);
+  }
+  const clearFilters = () => { setCross({});setSeller(""); setLocation(""); setRoute(""); setPayment(""); setCustomer(""); setMinimum(""); setMaximum(""); setQuery(""); setSort("date-desc"); setPage(0); };
+  const crossLabels:Record<CrossDimension,[string,string]>={
+    seller:[t("Vendedor","Sales rep"),t("Todos los vendedores","All sales reps")],
+    location:[t("Locación","Location"),t("Todas las locaciones autorizadas","All authorized locations")],
+    route:[t("Ruta","Route"),t("Todas las rutas","All routes")],
+    customer:[t("Cliente","Customer"),t("Todos los clientes","All customers")],
+    product:[t("Producto","Product"),t("Todos los productos","All products")],
+    day:[t("Período","Period"),t("Período general","Dashboard period")],
+  };
+  const crossEntries=(Object.entries(cross) as [CrossDimension,string|undefined][]).filter(([,value])=>value);
+  const generalTabs=[
+    {id:"summary",label:t("Resumen","Summary"),Icon:LayoutDashboard},{id:"segments",label:t("Segmentos","Segments"),Icon:ChartPie},
+    {id:"customers",label:t("Clientes","Customers"),Icon:UsersRound},{id:"products",label:t("Productos","Products"),Icon:Package},
+    ...(showDiagnostics?[{id:"profit",label:t("Rentabilidad","Profitability"),Icon:ChartNoAxesCombined}]:[]),
+  ];
   const toggleInvoiceSort = (key: "date" | "number" | "customer" | "route" | "payment" | "amount" | "seller" | "location") => {
     const next = sort === `${key}-asc` ? `${key}-desc` : `${key}-asc`;
     setSort(next); setPage(0);
   };
 
-  const InvoicePanel = personal ? Card : "section";
-  return <SalesCustomerProvider companyId={companyId} account={account ?? (cad ? "5616726" : null)} personal={personal}><section className={`eva-dashboard eva-sales-pro${personal ? " eva-personal-sales" : ""}`}>
-    <PageHeader title={personal ? t("Mis ventas", "My sales") : t("Ventas General", "Company sales")}/>
-    {cad && !personal && <nav className="eva-sales-nav" aria-label="Ventas">
+  const InvoicePanel = personal || general ? Card : "section";
+  return <SalesCustomerProvider companyId={companyId} account={account ?? (cad ? "5616726" : null)} personal={personal}><section data-shadcn-workspace={general?"":undefined} className={`eva-dashboard eva-sales-pro${personal ? " eva-personal-sales" : ""}`}>
+    <PageHeader title={personal ? t("Mis ventas", "My sales") : t("Ventas General", "Company sales")}
+      actions={general&&<div className="flex flex-wrap justify-end gap-2"><SalesReportControls storageKey={viewKey} filters={{from:firstMonth,to:lastDate,seller,location,route,customer,payment,query,minimum,maximum}}
+        onRestore={view=>{setCross({});restoreView(view);}} datasets={reportData} documentCsv={()=>void exportSales()} documentCsvDisabled={exporting||loading||Boolean(error)||!count}/>
+        {showDiagnostics&&<ActionTooltip label={tab==="history"?t("Volver a ventas","Back to sales"):t("Histórico compacto","Compact history")}>
+          <Button variant="ghost" size="icon" aria-label={tab==="history"?t("Volver a ventas","Back to sales"):t("Histórico compacto","Compact history")}
+            onClick={()=>setTab(tab==="history"?"sales":"history")}><Archive/></Button></ActionTooltip>}</div>}/>
+    {cad && !personal && !general && <nav className="eva-sales-nav" aria-label="Ventas">
       <InternalTab active={tab === "sales"} onClick={() => setTab("sales")}><Icon name="sales" />{t("Facturación", "Invoicing")}</InternalTab>
       <InternalTab active={tab === "visits"} onClick={() => setTab("visits")}><Icon name="route" />{t("Visitas", "Visits")}</InternalTab>
       {showDiagnostics && <InternalTab active={tab === "history"} onClick={() => setTab("history")}><Icon name="folder" />{t("Histórico compacto", "Compact history")}</InternalTab>}
@@ -403,7 +528,51 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
         </div>
         {exportError && <p role="alert">{t("No se pudo exportar el período.","Could not export this period.")}</p>}
       </>}
-      <SalesFilters personal={personal} open={sellerFiltersOpen} onOpenChange={setSellerFiltersOpen} title={t("Filtros de ventas","Sales filters")}>
+      {general&&<>
+        <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
+          <Tabs value={generalTab} onValueChange={setGeneralTab}><div className="min-w-0 max-w-full overflow-x-auto pb-1" style={{contain:"inline-size"}}><TabsList className="h-auto w-max justify-start group-data-[orientation=horizontal]/tabs:h-auto">
+            {generalTabs.map(({id,label,Icon})=><TabsTrigger key={id} value={id}><Icon aria-hidden="true"/>{label}</TabsTrigger>)}
+          </TabsList></div></Tabs>
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
+            <span className="text-xs text-muted-foreground tabular-nums">{firstMonth} – {lastDate}</span>
+            <Button variant="outline" size="sm" onClick={()=>setSellerFiltersOpen(true)}><SlidersHorizontal/>{t("Filtros de ventas","Sales filters")}</Button>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {scopedGeneral&&locations.length===1&&<Badge variant="secondary">{t("Locación","Location")}: {locations[0]}</Badge>}
+          {([[!cross.seller&&baseSeller,setSeller,"Vendedor"],[!cross.location&&locations.length!==1&&selectedLocation,setLocation,"Locación"],[!cross.route&&baseRoute,setRoute,"Ruta"],[!cross.customer&&baseCustomer,setCustomer,"Cliente"],[payment,setPayment,"Pago"],
+            [minimum,setMinimum,"Mín."],[maximum,setMaximum,"Máx."],[query,setQuery,"Búsqueda"]] as const).map(([value,set,label])=>value&&
+            <Badge key={label} variant="secondary" asChild><button type="button" onClick={()=>{set("");setPage(0);}}>{label}: {value}<X/></button></Badge>)}
+          {crossEntries.map(([dimension,value])=><Badge key={dimension} variant="outline" asChild>
+            <button type="button" className="max-w-full whitespace-normal" aria-label={`${t("Quitar selección","Remove selection")}: ${crossLabels[dimension][0]}: ${value}`}
+              onClick={()=>switchCross(dimension)}>{crossLabels[dimension][0]}: {value}<X aria-hidden="true"/></button></Badge>)}
+          {crossEntries.length>0&&<Button variant="ghost" size="sm" onClick={()=>{setCross({});setPage(0);}}>{t("Limpiar selecciones de gráficos","Clear chart selections")}</Button>}
+        </div>
+        {crossEntries.map(([dimension,value])=><Breadcrumb key={dimension} aria-label={crossLabels[dimension][0]}>
+          <BreadcrumbList className="m-0 list-none p-0"><BreadcrumbItem><Button variant="link" className="h-auto p-0 text-xs" onClick={()=>switchCross(dimension)}>{crossLabels[dimension][1]}</Button></BreadcrumbItem>
+            <BreadcrumbSeparator/><BreadcrumbItem><BreadcrumbPage className="text-xs">{value}</BreadcrumbPage></BreadcrumbItem></BreadcrumbList>
+        </Breadcrumb>)}
+        <SalesFilters personal open={sellerFiltersOpen} onOpenChange={setSellerFiltersOpen} title={t("Filtros de ventas","Sales filters")}>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <GeneralSelect label={t("Período","Period")} value={range} onChange={value=>{switchCross("day");if(value==="custom"&&!salesDates)setSalesDates({from:firstMonth,to:lastDate});setRange(value);setPage(0);}}
+              choices={[["day","Hoy"],["week","Últimos 7 días"],["month","Este mes"],["year","Este año"],["rolling","Últimos 30 días"],["custom","Personalizado"]]}/>
+            <DateRangePicker from={firstMonth} to={lastDate} min="2025-01-01" max={businessDay} clearable={false}
+              onApply={(from,to)=>{switchCross("day");setSalesDates({from,to});setRange("custom");setPage(0);}} />
+            {([["Locación",location,setLocation,scopedGeneral?locations:options("location")],["Vendedor",seller,setSeller,options("seller")],["Ruta",route,setRoute,routes],
+              ["Cliente",customer,setCustomer,customers],["Tipo de pago",payment,setPayment,payments]] as const).map(([label,value,set,list])=><AnalysisFilter key={label} label={label} value={value}
+                fixed={label==="Locación"&&scopedGeneral&&locations.length===1}
+                onChange={next=>{const dimension=label==="Locación"?"location":label==="Vendedor"?"seller":label==="Ruta"?"route":label==="Cliente"?"customer":null;if(dimension)switchCross(dimension);set(next);setPage(0);}} choices={[...new Set([...list,value].filter(Boolean))]}/>)}
+            {([[minimum,setMinimum,"Importe mínimo"],[maximum,setMaximum,"Importe máximo"]] as const).map(([value,set,label])=>
+              <label key={label} className="grid gap-1 text-xs">{label}<Input type="number" min="0" step=".01" value={value} aria-invalid={invalidAmount}
+                onChange={event=>{set(event.target.value);setPage(0);}}/></label>)}
+            <label className="grid gap-1 text-xs">{t("Cliente o documento","Customer or document")}<Input type="search" value={query} onChange={event=>{setQuery(event.target.value);setPage(0);}}/></label>
+            {invalidAmount&&<p role="alert">{t("Revisa los importes mínimo y máximo.","Check minimum and maximum amounts.")}</p>}
+          </div>
+          <div className="flex gap-2"><Button variant="ghost" onClick={clearFilters}>{t("Limpiar filtros","Clear filters")}</Button>
+            <Button onClick={()=>setSellerFiltersOpen(false)}>{t("Listo","Done")}</Button></div>
+        </SalesFilters>
+      </>}
+      {!general&&      <SalesFilters personal={personal} open={sellerFiltersOpen} onOpenChange={setSellerFiltersOpen} title={t("Filtros de ventas","Sales filters")}>
         {!personal && <div className="eva-sales-toolbar"><h2>{t("Filtros de ventas","Sales filters")}</h2>
           <button type="button" className="secondary" aria-expanded={advanced} onClick={()=>setAdvanced(!advanced)}>
             {advanced?t("Ocultar avanzados","Hide advanced"):t("Avanzados","Advanced")}</button></div>}
@@ -473,7 +642,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
         <div className="eva-sales-chips">{([ [seller,setSeller], [personal && locations.length === 1 ? "" : location,setLocation], [route,setRoute], [payment,setPayment], [customer,setCustomer], [minimum,setMinimum], [maximum,setMaximum], [query,setQuery] ] as const).map(([value,set], index) => value && <button key={index} type="button" className="secondary" onClick={() => { set(""); setPage(0); }}>{["Vendedor", "Locación", "Ruta", "Pago", "Cliente", "Mín.", "Máx.", "Búsqueda"][index]}: {value} ×</button>)}</div>
         {invalidAmount && <p role="alert">Revisa el rango: el importe mínimo no puede superar el máximo y ambos deben ser números válidos.</p>}
         {personal && <footer><Button type="button" variant="outline" onClick={()=>setSellerFiltersOpen(false)}>{t("Listo","Done")}</Button></footer>}
-      </SalesFilters>
+      </SalesFilters>}
       {loading && <Loading>{"Consultando ventas…"}</Loading>}
       {error && <div className="eva-feedback" role="alert">
         <strong>{/statement timeout/i.test(error) ? "La consulta excedió el tiempo de espera." : "No se pudo consultar el período."}</strong>
@@ -494,67 +663,82 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
       {!loading && !error && !hasData && <p className="eva-feedback" role="status">{t("Sin ventas disponibles para este período.", "No sales available for this period.")}</p>}
       {(loading || error) && hasData && <p role="status">{error ? "Se muestran los últimos resultados disponibles para estos filtros." : "Actualizando ventas. Se muestran los últimos resultados disponibles."}</p>}
       {hasData && <>
-      {!personal && <><div className="eva-sales-toolbar">
-        <button type="button" className="secondary" disabled={exporting || loading || Boolean(error) || !count} onClick={() => void exportSales()}>
+      {!personal && <>{(!general||exportError)&&<div className="eva-sales-toolbar">
+        {!general&&<Button type="button" variant="outline" size="sm" disabled={exporting || loading || Boolean(error) || !count} onClick={() => void exportSales()}>
           {exporting ? "Exportando…" : "Exportar ventas CSV"}
-        </button>
+        </Button>}
         {exportError && <span role="alert">{showDiagnostics ? exportError : t("No se pudo exportar el período.", "Could not export this period.")}</span>}
-      </div>
-      <DashboardMetrics items={[
-        { label: "Ventas facturadas", icon: "sales", value: hasData && periodHasMeasuredAmounts ? money.format(total / 100) : "—" },
-        { label: "Facturas", icon: "invoice", value: hasData && periodHasMeasuredAmounts ? count.toLocaleString("es") : "—" },
-        { label: "Clientes", icon: "people", value: hasData && periodHasMeasuredAmounts ? (summary?.customers_count ?? 0).toLocaleString("es") : "—" },
-        { label: "Factura promedio", icon: "wallet", value: count ? money.format(total / count / 100) : "—" },
-      ]} />
+      </div>}
+      <dl className="m-0 grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {[
+          {label:t("Ventas facturadas","Invoiced sales"),value:periodHasMeasuredAmounts?money.format(total/100):"—",Icon:DollarSign,tone:"current"},
+          {label:t("Facturas emitidas","Invoices issued"),value:periodHasMeasuredAmounts?count.toLocaleString():"—",Icon:ReceiptText,tone:"open"},
+          {label:t("Clientes activos","Active customers"),value:periodHasMeasuredAmounts?summary?.customers_count.toLocaleString()??"—":"—",Icon:UsersRound,tone:"customer"},
+          {label:t("Factura promedio","Average invoice"),value:count&&periodHasMeasuredAmounts?money.format(total/count/100):"—",Icon:Calculator,tone:"invoice"},
+        ].map(({label,value,Icon,tone})=>
+          <Card key={label} data-finance={tone} className="gap-0 py-2 shadow-none"><CardContent className="flex min-w-0 items-center gap-2 px-2.5">
+            <span data-finance-icon className="grid size-7 shrink-0 place-items-center rounded-md"><Icon className="size-4" aria-hidden="true"/></span>
+            <div className="min-w-0"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="m-0 break-words text-sm font-semibold tabular-nums sm:text-base">{value}</dd></div>
+          </CardContent></Card>)}
+      </dl>
       </>}
-      <div className="eva-sales-toolbar">
-        <button type="button" className="secondary" onClick={() => void comparePeriod()}
-          disabled={loading || Boolean(error) || (comparison?.key === comparisonKey && comparison.status === "loading")}>
-          Comparar con el período anterior
-        </button>
-        {comparison?.key === comparisonKey && <span role="status">
-          {comparison.status === "loading" ? "Consultando período anterior…" :
-            comparison.status === "error" ? "No se pudo consultar el período anterior." :
-            comparison.status === "incomplete" ? t("El período anterior todavía está incompleto.", "The previous period is still incomplete.") :
-            !pendingMonths.length && comparison.total !== undefined &&
-            `Misma duración y filtros · Anterior ${money.format(comparison.total / 100)} · Variación ${money.format((total - comparison.total) / 100)}`}
-        </span>}
-      </div>
+      <SalesPeriodComparison mode={comparisonMode} onMode={setComparisonMode} custom={customComparison} onCustom={setCustomComparison}
+        current={{start:firstMonth,end:lastDate}} reference={reference} currentAmount={periodHasMeasuredAmounts?total:null}
+        referenceAmount={referenceResult?.total??null} referenceState={referenceResult?.status} today={businessDay}
+        pending={pendingMonths.length>0||lastDate===businessDay} format={formatCents}/>
       {personal && customerChanges.length > 0 && <SellerRanking
         title={t("Clientes presentes en ambas clasificaciones","Customers ranked in both periods")}
         rows={customerChanges.map(({label,value})=>[label,value])} format={formatCents} />}
-      {showDiagnostics && <section className="card">
-        <div className="eva-sales-toolbar"><h2>Productos y rentabilidad estimada</h2>
-          <button type="button" className="secondary" disabled={loading || !!error || (!!breakdown && !breakdown.data && !breakdown.error)}
-            onClick={() => void loadProducts()}>Consultar desglose</button>
+      {general&&(generalTab==="products"||generalTab==="profit")&&<Card className="min-w-0 px-3 py-3 shadow-none">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="m-0 text-sm font-semibold">{generalTab==="profit"?t("Rentabilidad estimada","Estimated profitability"):t("Productos facturados","Invoiced products")}</h2>
+          <Button variant="outline" size="sm" disabled={loading||Boolean(error)||Boolean(breakdown&&!breakdown.data&&!breakdown.error)} onClick={()=>void loadProducts()}>{t("Consultar desglose","Load breakdown")}</Button>
         </div>
-        {breakdown?.error && <p role="alert">{showDiagnostics ? breakdown.error : t("No se pudo consultar el desglose del período.", "Could not load the breakdown for this period.")}</p>}
-        {breakdown && !breakdown.data && !breakdown.error && <p role="status">Consultando líneas comerciales…</p>}
-        {breakdown?.data && <ProductSummary data={breakdown.data} />}
-      </section>}
-      {!personal && <div className="eva-workbench-pair eva-sales-charts">
-        <section className="card">
-          <div className="eva-sales-toolbar"><h2>{t("Evolución de facturación", "Revenue trend")}</h2><div className="eva-sales-toggle"><button type="button" className="secondary" aria-pressed={chartMode === "monthly"} onClick={() => setChartMode("monthly")}>Mensual</button><button type="button" className="secondary" aria-pressed={chartMode === "cumulative"} onClick={() => setChartMode("cumulative")}>Acumulada</button></div></div>
-          {chartMonths.length > 0 && <div className="eva-sales-chart-scroll">
-            <ol className="eva-sales-columns" data-signed={chartSigned}>
-              {chartMonths.map(({date, value, partial}) => <li key={date}>
-                <ActionTooltip label={formatCents(value)}><strong aria-label={formatCents(value)}>{compactMoney.format(value / 100)}</strong></ActionTooltip>
-                <div className="eva-sales-column-track" aria-hidden="true">
-                  <span data-negative={value < 0} style={{ height: `${(chartSigned ? 50 : 100) * Math.abs(value) / chartScale}%` }} />
-                </div>
-                <span>{monthLabel.format(new Date(date + "T00:00Z"))}{partial && <> · {t("parcial", "partial")}</>}</span>
-              </li>)}
-            </ol>
+        {breakdown?.error&&<p role="alert">{breakdown.error}</p>}
+        {breakdown&&!breakdown.data&&!breakdown.error&&<Loading>Consultando líneas comerciales…</Loading>}
+        {breakdown?.data&&<>
+          <Input type="search" className="max-w-xs" aria-label={t("Buscar producto en el desglose","Search breakdown products")}
+            placeholder={t("Buscar producto","Search product")} value={productSearch} onChange={event=>setProductSearch(event.target.value)}/>
+          {generalTab==="products"&&<div className="grid gap-3 lg:grid-cols-2">
+            <SalesBarChart title={t("Productos por importe · muestra disponible","Products by amount · available sample")}
+              key={"product-amount"+chartRevision} storageKey={chartKey("product-amount")} period={reportPeriod} filters={cross.product?[...chartFilters,"Producto: "+cross.product]:chartFilters}
+              rows={displayedProducts.map(product=>({label:productLabel(product),value:Math.round(product.amount*100)}))}
+              onSelect={label=>switchCross("product",label)} color="var(--finance-payment)"/>
+            <div className="grid min-w-0 gap-2">
+              <GeneralSelect label={t("Unidad de medida","Unit of measure")} value={unit} onChange={setUnit}
+                choices={[["",t("Elegir unidad","Select unit")],...[...new Set(breakdown.data.products.flatMap(product=>product.unit?[product.unit]:[]))].map(value=>[value,value])]}/>
+              <SalesBarChart title={t("Cantidad · productos de la muestra","Quantity · products in sample")} format={value=>value.toLocaleString()}
+                key={"product-quantity"+chartRevision} storageKey={chartKey("product-quantity")} period={reportPeriod} filters={unit?[...chartFilters,unit]:chartFilters}
+                rows={displayedProducts.filter(product=>unit&&product.unit===unit&&product.quantity!=null).sort((a,b)=>(b.quantity??0)-(a.quantity??0))
+                  .map(product=>({label:productLabel(product),value:product.quantity!}))} onSelect={label=>switchCross("product",label)} color="var(--finance-promise)"/>
+            </div>
           </div>}
-          {!chartMonths.length && <p className="muted">{pendingMonths.length ? "Sin ventas disponibles todavía para estos filtros." : "Sin datos para estos filtros."}</p>}
-          {comparable && <p className="muted">{t("Variación entre los dos últimos meses visibles", "Change across the last two visible months")}: <strong>{monthChange === null ? t("Sin base de comparación", "No comparison baseline") : `${monthChange >= 0 ? "+" : ""}${monthChange.toFixed(1)}%`}</strong></p>}
-        </section>
-        <section className="card">
-          <WorkbenchChart title={t("Principales clientes del período", "Top customers for the period")} format={formatCents}
-            items={periodRanking.map(([label, value]) => ({ label, value }))} renderLabel={(label) => <SalesCustomerLink name={label} />} />
-        </section>
+          {generalTab==="profit"&&<SalesBarChart title={t("Margen estimado por producto · muestra disponible","Estimated margin by product · available sample")}
+            key={"product-margin"+chartRevision} storageKey={chartKey("product-margin")} period={reportPeriod} filters={chartFilters}
+            additive={false} format={value=>value+"%"} color="var(--finance-customer)" rows={displayedProducts.filter(product=>product.margin!=null)
+              .map(product=>({label:[product.label,product.unit].filter(Boolean).join(" · "),value:product.margin!}))}/>}
+          <ProductSummary key={cross.product??productSearch} data={{...breakdown.data,products:displayedProducts}} profitability={generalTab==="profit"} unit={unit}/>
+        </>}
+      </Card>}
+      {general&&generalTab==="summary"&&<GeneralSalesTrend key={"trend"+chartRevision} storageKey={chartKey("trend")} company={companyId} from={firstMonth} to={lastDate}
+        filters={filters} current={total} revision={JSON.stringify([commercialVersion,revision])} provisional={pendingMonths.length>0} onDataset={reportTrend}
+        selectedDay={cross.day}
+        onOpenDocuments={date=>{switchCross("day",date);document.getElementById("general-sales-documents")?.scrollIntoView({block:"start"});}}
+        dashboardReference={reference} dashboardReferencePartial={referenceResult?.status!=="ready"}
+        previous={referenceResult?.status==="ready"?referenceResult.total:undefined}/>}
+      {!personal&&(!general||generalTab==="segments")&&<SalesChartLayout key={"layout-segments"+chartRevision} storageKey={chartKey("layout-segments")} items={[
+        {id:"seller",name:t("Ventas por vendedor","Sales by rep"),chart:<SalesBarChart storageKey={chartKey("seller")} period={reportPeriod} filters={chartFilters} title={t("Ventas por vendedor","Sales by rep")} rows={rank("seller")} color="var(--finance-invoice)" onSelect={label=>switchCross("seller",label)}/>},
+        {id:"location",name:t("Ventas por locación","Sales by location"),chart:<SalesBarChart storageKey={chartKey("location")} period={reportPeriod} filters={chartFilters} title={t("Ventas por locación","Sales by location")} rows={rank("location")} color="var(--finance-open)" onSelect={!scopedGeneral||locations.length>1?selectChartLocation:undefined}/>},
+        {id:"route",name:t("Ventas por ruta","Sales by route"),chart:<SalesBarChart storageKey={chartKey("route")} period={reportPeriod} filters={chartFilters} title={t("Ventas por ruta","Sales by route")} rows={routeRows}
+          color="var(--finance-customer)" onSelect={label=>switchCross("route",label)}/>},
+      ]}/>}
+      {general&&generalTab==="customers"&&<div className="grid min-w-0 gap-3 lg:grid-cols-2">
+        <SalesBarChart key={"customer"+chartRevision} storageKey={chartKey("customer")} period={reportPeriod} filters={chartFilters} title={t("Ventas por cliente","Sales by customer")} rows={customerRows}
+          color="var(--finance-credit)" onSelect={label=>switchCross("customer",label)} renderLabel={label=><SalesCustomerLink name={label}/>}/>
+        <SellerRanking title={t("Clientes principales","Top customers")} rows={periodRanking} format={formatCents}/>
       </div>}
-      {!personal && <div className="eva-sales-rankings"><section className="card"><WorkbenchChart title="Ventas por vendedor" items={rank("seller")} format={formatCents} onSelect={(label) => { setSeller(seller === label ? "" : label); setPage(0); }} /></section><section className="card"><WorkbenchChart title="Ventas por locación" items={rank("location")} format={formatCents} onSelect={(label) => { setLocation(location === label ? "" : label); setPage(0); }} /></section></div>}
+      {!personal&&!general&&<WorkbenchChart title={t("Principales clientes del período","Top customers for the period")} format={formatCents}
+        items={periodRanking.map(([label,value])=>({label,value}))} renderLabel={label=><SalesCustomerLink name={label}/>}/>}
       {personal && <Card className="min-w-0 gap-2 border-border px-3 py-3 shadow-none">
           <h2 className="m-0 text-sm font-semibold">{t("Ventas por territorio o ruta","Sales by territory or route")}</h2>
           <Table className="table-fixed text-xs"><TableHeader><TableRow className="border-border">
@@ -571,7 +755,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
           </TableRow>)}
             {!sortedRoutes.length && <TableRow><TableCell colSpan={4}>{t("Sin datos para estas rutas.","No data for these routes.")}</TableCell></TableRow>}</TableBody></Table>
       </Card>}
-      <InvoicePanel className={personal ? "min-w-0 gap-2 border-border px-3 py-3 shadow-none" : "card"}><div className="eva-sales-toolbar"><h2>{t("Facturas", "Invoices")}</h2><span className="muted">{count.toLocaleString()} registros</span></div>
+      {(!general||generalTab==="summary"||generalTab==="customers")&&<InvoicePanel id={general?"general-sales-documents":undefined} className={personal || general ? "min-w-0 gap-2 border-border px-3 py-3 shadow-none" : "card"}><div className="eva-sales-toolbar"><h2>{t("Facturas", "Invoices")}</h2><span className="muted">{count.toLocaleString()} registros</span></div>
         {detailError && <p role="alert">{detailError}</p>}
         {detailLoading && <Loading>Consultando facturas…</Loading>}
         {visible.length ? <>
@@ -588,29 +772,67 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
               </TableCell>
               <TableCell className="break-words whitespace-normal tabular-nums">{formatCents(row.amount)}</TableCell>
             </TableRow>)}</TableBody>
-          </Table> : <div className="table-scroll"><table className="eva-mobile-records eva-sales-table">
-            <thead><tr>
-              <SortHeader label="Factura" active={sort.startsWith("number-")} direction={sort === "number-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("number")} />
-              <SortHeader label="Fecha" active={sort.startsWith("date-")} direction={sort === "date-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("date")} />
-              <SortHeader label="Cliente" active={sort.startsWith("customer-")} direction={sort === "customer-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("customer")} />
-              <SortHeader label="Vendedor" active={sort.startsWith("seller-")} direction={sort === "seller-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("seller")} /><SortHeader label="Locación" active={sort.startsWith("location-")} direction={sort === "location-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("location")} />
-              <SortHeader label="Importe" active={sort.startsWith("amount-")} direction={sort === "amount-asc" ? "asc" : "desc"} onClick={() => toggleInvoiceSort("amount")} />
-            </tr></thead>
-            <tbody key={currentPage} className="eva-page-enter">{visible.map((row) =>
-              <tr key={JSON.stringify([row.number,row.date,row.customer])}>
-                <td data-label="Factura"><a href={transactionLink(row.number,row.id)} target="_blank" rel="noreferrer">{row.number}</a></td>
-                <td data-label="Fecha">{row.date}</td><td data-label="Cliente"><SalesCustomerLink name={row.customer} /></td>
-                <td data-label="Vendedor">{row.seller || "—"}</td><td data-label="Locación">{row.location || "—"}</td>
-                <td data-label="Importe">{money.format(row.amount/100)}</td>
-              </tr>)}</tbody></table></div>}
-          <div className="row"><button className="secondary" disabled={!currentPage} onClick={() => setPage(currentPage-1)}><Icon name="left" />Anterior</button>
-            <span>Página {currentPage+1} de {Math.max(1,Math.ceil(count/pageSize))}</span>
-            <button className="secondary" disabled={(currentPage+1)*pageSize>=count} onClick={() => setPage(currentPage+1)}>Siguiente<Icon name="right" /></button></div>
+          </Table> : <>
+            <div className="flex justify-end"><DropdownMenu><DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm"><SlidersHorizontal/>{t("Columnas","Columns")}</Button></DropdownMenuTrigger>
+              <DropdownMenuContent align="end">{[["number","Factura"],["date","Fecha"],["customer","Cliente"],["seller","Vendedor / Ruta"],["location","Locación"],["amount","Importe"]].map(([id,label])=>
+                <DropdownMenuCheckboxItem key={id} checked={columns.includes(id)} disabled={id==="number"}
+                  onCheckedChange={checked=>setColumns(previous=>checked?[...previous,id]:previous.filter(value=>value!==id))}>{label}</DropdownMenuCheckboxItem>)}
+              </DropdownMenuContent></DropdownMenu>
+            </div>
+            <Table aria-label={t("Facturas comerciales","Commercial invoices")}><TableHeader><TableRow>
+              {[["number","Factura"],["date","Fecha"],["customer","Cliente"],["seller","Vendedor / Ruta"],["location","Locación"],["amount","Importe"]].filter(([id])=>columns.includes(id)).map(([id,label])=>
+                <SortHeader compact key={id} label={label} active={sort.startsWith(id+"-")} direction={sort.endsWith("asc")?"asc":"desc"}
+                  onClick={()=>{setSort(id+"-"+(sort===id+"-asc"?"desc":"asc"));setPage(0);}}/>)}
+              <TableHead>{t("Acciones","Actions")}</TableHead>
+            </TableRow></TableHeader><TableBody>{visible.map(row=><TableRow key={row.id??JSON.stringify([row.number,row.date,row.customer])}>
+              {columns.includes("number")&&<TableCell><Button type="button" variant="link" size="sm" className="px-0" onClick={()=>void openInvoice(row.number)}>{row.number}</Button></TableCell>}
+              {columns.includes("date")&&<TableCell>{row.date}</TableCell>}
+              {columns.includes("customer")&&<TableCell className="whitespace-normal"><SalesCustomerLink name={row.customer}/></TableCell>}
+              {columns.includes("seller")&&<TableCell><ActionTooltip label={row.seller}><span tabIndex={row.seller?0:undefined}>{row.seller.trim().split(/\s+/)[0]||"—"}</span></ActionTooltip><span className="block text-xs text-muted-foreground">{saleRoute(row)||"—"}</span></TableCell>}
+              {columns.includes("location")&&<TableCell>{row.location||"—"}</TableCell>}
+              {columns.includes("amount")&&<TableCell className="text-right tabular-nums">{formatCents(row.amount)}</TableCell>}
+              <TableCell><ActionTooltip label={t("Ver factura","Open invoice")}><Button type="button" size="icon" variant="ghost" aria-label={t("Ver factura","Open invoice")+" "+row.number}
+                onClick={()=>void openInvoice(row.number)}><Eye/></Button></ActionTooltip></TableCell>
+            </TableRow>)}</TableBody></Table>
+            {documentError&&<p role="alert">{t("No se pudo abrir el documento autorizado.","Could not open the authorized document.")}</p>}
+            {openedDocument&&<ExactDocumentDialog companyId={companyId} document={openedDocument} reference={openedDocument.number} context="sales" allowNetSuite onClose={()=>setDocument(undefined)}/>}
+          </>}
+          <RecordPagination page={currentPage} hasNext={(currentPage+1)*pageSize<count} busy={detailLoading} onChange={setPage}/>
         </> : !loading && !detailLoading && !detailError && <p>{hasData ? "Sin facturas para estos filtros." : "No hay facturas guardadas en EVA para este período."}</p>}
-      </InvoicePanel>
+      </InvoicePanel>}
       </>}
     </>}
   </section></SalesCustomerProvider>;
+}
+
+function AnalysisFilter({label,value,choices,fixed,onChange}:{label:string;value:string;choices:string[];fixed:boolean;onChange:(value:string)=>void}) {
+  const [open,setOpen]=useState(false);
+  const t=usePortalText();
+  function choose(value:string) {onChange(value);setOpen(false);}
+  return <div className="grid min-w-0 gap-1 text-xs"><span>{label}</span>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild><Button variant="outline" className="min-w-0 justify-start" aria-label={label} disabled={fixed}>
+        <span className="truncate">{value||t("Todos","All")}</span>
+      </Button></PopoverTrigger>
+      <PopoverContent align="start" className="w-[min(17rem,calc(100vw-2rem))] p-0">
+        <Command><CommandInput placeholder={t("Buscar opciones","Find options")}/><CommandList>
+          <CommandEmpty>{t("Sin opciones","No options")}</CommandEmpty>
+          <CommandItem value={t("Todos","All")} onSelect={()=>choose("")}>{t("Todos","All")}</CommandItem>
+          {choices.map(option=><CommandItem key={option} value={option} onSelect={()=>choose(option)}>{option}</CommandItem>)}
+        </CommandList></Command>
+      </PopoverContent>
+    </Popover>
+  </div>;
+}
+
+function GeneralSelect({label,value,choices,onChange}:{label:string;value:string;choices:string[][];onChange:(value:string)=>void}) {
+  return <div className="grid gap-1 text-xs"><span>{label}</span>
+    <Select value={value||"*"} onValueChange={next=>onChange(next==="*"?"":next)}>
+      <SelectTrigger className="w-full" aria-label={label}><SelectValue/></SelectTrigger>
+      <SelectContent>{choices.map(([key,text])=><SelectItem key={key} value={key||"*"}>{text}</SelectItem>)}</SelectContent>
+    </Select>
+  </div>;
 }
 
 function SellerRanking({title,rows,format}: {title:string; rows:[string,number][]; format:(amount:number)=>string}) {

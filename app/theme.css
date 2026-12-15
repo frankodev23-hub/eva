@@ -226,7 +226,7 @@ html[data-theme="dark"] .billing-results tbody tr[data-route-added]:hover { back
 :root[data-palette]:not([data-palette="green"]) {
   --accent: var(--palette); --action: var(--palette); --on-action: #fff; --focus: var(--palette);
   --accent-soft: color-mix(in srgb, var(--palette) 16%, var(--surface)); --accent-ink: color-mix(in srgb, var(--palette) 72%, var(--ink));
-  --canvas: color-mix(in srgb, var(--palette) 5%, var(--soft));
+
 }
 :root[data-theme="dark"][data-palette]:not([data-palette="green"]) {
   --accent: color-mix(in srgb, var(--palette) 52%, white);
@@ -446,8 +446,8 @@ main :is(.card, .eva-dashboard) > h2 { margin-block: 0 .7rem; }
 .eva-purchase-filters input { min-width: 0; width: 100%; box-sizing: border-box; }
 .eva-purchase-filters button { padding-inline: .45rem; gap: .2rem; }
 
-:root[data-palette="custom"] { --palette: var(--eva-custom-palette); }
-:root[data-palette="custom"]:not([data-palette="green"]) { --on-action: var(--eva-custom-on-action); }
+:root[data-palette="custom"] { --palette: var(--eva-site-primary); }
+:root[data-palette="custom"]:not([data-palette="green"]) { --on-action: var(--eva-site-foreground); }
 .eva-install-app { margin-top: .45rem; }
 .eva-install-app button { width: 100%; justify-content: start; }
 .eva-install-app p { margin: .4rem 0 0; font-size: .78rem; }

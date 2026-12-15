@@ -16,7 +16,7 @@ export function appendRouteDocument<T extends RouteDocument>(rows: T[], document
 }
 
 export function routeDocumentPlacement(sheets: RouteSheet[], active: Pick<RouteSheet, "id" | "date">, document: RouteDocument) {
-  const containing = sheets.filter((sheet) => sheet.rows.some((row) => sameDocument(row, document)));
-  const current = containing.some((sheet) => sheet.id === active.id && sheet.date === active.date);
+  const containing = sheets.filter((sheet) => sheet.date === active.date && sheet.rows.some((row) => sameDocument(row, document)));
+  const current = containing.some((sheet) => sheet.id === active.id);
   return { status: current ? "current" : containing.length ? "elsewhere" : "available", sheets: containing } as const;
 }

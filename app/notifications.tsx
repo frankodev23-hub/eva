@@ -1,7 +1,10 @@
 "use client";
 
 import { usePortalText } from "./account-menu";
-import { NotificationCenter } from "./executive-components";
+import { Bell, BellRing, CircleAlert, CircleCheck, CircleDollarSign, Clock3, CreditCard, Ellipsis, Eye, MessageSquare, Package, Paperclip } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/shadcn/dropdown-menu";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/shadcn/table";
+import { SharedModal } from "./shared-modal";
 import { Icon } from "./eva-icon";
 import { Button } from "./ui/shadcn/button";
 import { Badge } from "./ui/shadcn/badge";
@@ -19,6 +22,33 @@ type Task = { id: string; customer_name: string; body: string; due_at: string | 
   created_at: string; completed_at: string | null; attachment_name: string | null; attachment_path: string | null;
   read_at?: string | null; sender?: string | null; customer_id?: string };
 type NotificationMetadata = { id: string; read_at: string | null; sender: string | null; customer_id: string };
+
+// Repair only the known double-decoded separator when rendering old notices.
+const bodyText = (value: string) => value.replaceAll("\u00c2\u00b7", "·");
+
+const noticeTypes={
+  delivered:[CircleCheck,"Entrega realizada","Delivered"], partial:[Package,"Entrega parcial","Partial delivery"],
+  payment:[CircleDollarSign,"Pago","Payment"], promise:[Clock3,"Promesa de pago","Payment promise"],
+  issue:[CircleAlert,"Incidencia","Issue"], comment:[MessageSquare,"Comentario","Comment"],
+  reminder:[BellRing,"Recordatorio","Reminder"], credit:[CreditCard,"Crédito o retorno","Credit or return"],
+  attachment:[Paperclip,"Adjunto","Attachment"], general:[Bell,"Aviso","Notice"],
+} as const;
+
+function NoticeType({task,showLabel=false}:{task:Task;showLabel?:boolean}) {
+  const t=usePortalText();
+  const primary=task.body.split("·")[0].normalize("NFD").replace(/\p{Diacritic}/gu,"").toLowerCase();
+  const body=task.body.normalize("NFD").replace(/\p{Diacritic}/gu,"").toLowerCase();
+  const type=/incidencia|no entreg|rechaz|fallid/.test(primary)||/^entrega.*no entreg/.test(body)?"issue":
+    /promesa/.test(primary)?"promise":/recordatorio/.test(primary)?"reminder":/credito|devolucion|retorno/.test(primary)?"credit":
+    /cobro|pago/.test(primary)?"payment":/parcial/.test(primary)||/^entrega.*[·:] *parcial/.test(body)?"partial":
+    /entregad[ao]|entrega realizada/.test(primary)||/^entrega.*[·:] *entregad/.test(body)?"delivered":
+    /comentario|mensaje|nota/.test(primary)?"comment":task.attachment_path?"attachment":"general";
+  const [Icon,es,en]=noticeTypes[type];const label=t(es,en);
+  return showLabel?<Badge variant="outline" data-notice-type={type}><Icon aria-hidden="true"/>{label}</Badge>
+    :<span data-notice-type={type} className="grid size-7 shrink-0 place-items-center rounded-md">
+      <Icon className="size-4" aria-hidden="true"/><span className="sr-only">{label}</span>
+    </span>;
+}
 
 function useNotificationRefresh(company: string, load: () => Promise<void>) {
   useEffect(() => {
@@ -96,11 +126,11 @@ export function NotificationBell({ company, onOpen }: { company: string; onOpen:
               : t("No hay avisos pendientes.", "No pending notifications.")}</p>
           : <ul className="divide-y px-3">
             {preview.rows.map((task) => <li key={task.id} className="flex items-start gap-2 py-2.5">
-              <Icon name={task.read_at === null ? "bell" : "message"}/>
+              <NoticeType task={task}/>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2 text-sm font-medium">{task.customer_name}
                   {task.read_at === null && <Badge variant="secondary">{t("Sin leer", "Unread")}</Badge>}</div>
-                <p className="line-clamp-2 text-xs text-muted-foreground">{task.body}</p>
+                <p className="line-clamp-2 text-xs text-muted-foreground">{bodyText(task.body)}</p>
                 <time className="text-xs text-muted-foreground" dateTime={task.created_at}>{new Date(task.created_at).toLocaleString(t("es-US", "en-US"))}</time>
               </div>
             </li>)}
@@ -110,7 +140,7 @@ export function NotificationBell({ company, onOpen }: { company: string; onOpen:
   </Popover>;
 }
 
-export function Notifications({ company, sellerAccount }: { company: string; sellerAccount?: string | null }) {
+export function Notifications({ company, sellerAccount, collections = false }: { company: string; sellerAccount?: string | null; collections?: boolean }) {
   const t = usePortalText();
   const [pending, setPending] = useState<Task[]>([]);
   const [history, setHistory] = useState<Task[]>([]);
@@ -132,7 +162,10 @@ export function Notifications({ company, sellerAccount }: { company: string; sel
       const metadata = new Map((response.data as NotificationMetadata[]).map((row) => [row.id, row]));
       return tasks.map((task) => ({ ...task, ...metadata.get(task.id) }));
     }
-    const response = await supabase!.rpc("customer_notifications_inbox", { target_company: company, show_completed: false });
+    const inbox = (showCompleted:boolean) => collections
+      ? supabase!.rpc("eva_receivables_notices",{c:company,completed:showCompleted})
+      : supabase!.rpc("customer_notifications_inbox",{target_company:company,show_completed:showCompleted});
+    const response = await inbox(false);
     if (request !== requestNumber.current) return;
     if (response.error) setError(response.error.message);
     else {
@@ -141,7 +174,7 @@ export function Notifications({ company, sellerAccount }: { company: string; sel
       setPending(tasks);
     }
     if (completed) {
-      const result = await supabase!.rpc("customer_notifications_inbox", { target_company: company, show_completed: true });
+      const result = await inbox(true);
       if (request !== requestNumber.current) return;
       if (result.error) setError(result.error.message);
       else {
@@ -149,7 +182,7 @@ export function Notifications({ company, sellerAccount }: { company: string; sel
         if (request === requestNumber.current) setHistory(tasks);
       }
     }
-  }, [company, completed]);
+  }, [company, completed, collections]);
 
   useEffect(() => () => { requestNumber.current++; }, [load]);
   useNotificationRefresh(company, load);
@@ -207,59 +240,83 @@ export function Notifications({ company, sellerAccount }: { company: string; sel
       setError(t("No se pudo consultar el documento.", "Could not load the document."));
     }
   }
-  return <NotificationCenter label={t("Notificaciones", "Notifications")}>
-    <div className="eva-dashboard-heading"><h2><Icon name="bell" /> {t("Notificaciones", "Notifications")}</h2>
-      <span className="notification-count">{pending.length}{pending.length === 100 ? "+" : ""} {t("pendientes", "pending")}</span>
-    </div>
-    <Tabs value={completed ? "completed" : "pending"} onValueChange={(value) => setCompleted(value === "completed")}>
-      <TabsList aria-label={t("Estado de la tarea", "Task status")}>
-        <TabsTrigger value="pending">{t("Pendientes", "Pending")}</TabsTrigger>
-        <TabsTrigger value="completed">{t("Completadas", "Completed")}</TabsTrigger>
+  const dateText=(date:string)=>new Date(date).toLocaleString(t("es-US","en-US"),{timeZone:"America/New_York"});
+  return <section data-shadcn-workspace className="grid min-w-0 gap-3" aria-label={t("Notificaciones","Notifications")}>
+    <header className="flex items-center gap-2">
+      <h2 className="m-0 flex items-center gap-2 text-base font-semibold"><Bell className="size-4"/>{t("Notificaciones","Notifications")}</h2>
+      <Badge variant="secondary">{pending.length}{pending.length===100?"+":""} {t("pendientes","pending")}</Badge>
+    </header>
+    <Tabs value={completed?"completed":"pending"} onValueChange={value=>setCompleted(value==="completed")}>
+      <TabsList aria-label={t("Estado de la tarea","Task status")}>
+        <TabsTrigger value="pending">{t("Pendientes","Pending")}</TabsTrigger>
+        <TabsTrigger value="completed">{t("Completadas","Completed")}</TabsTrigger>
       </TabsList>
-    <TabsContent value={completed ? "completed" : "pending"}>
-    {error && <p className="eva-feedback" role="alert">{error}</p>}
-    <div className={selected ? "eva-workbench-pair eva-workbench-directory" : undefined}>
-    <ul className="eva-seller-notices">
-      {!tasks.length && <li>{completed ? t("Sin tareas completadas.", "No completed tasks.") : t("Sin tareas pendientes.", "No pending tasks.")}</li>}
-      {tasks.map((task) => {
-        const tone = /incidencia|no entreg|rechaz/i.test(task.body) ? "error" :
-          /promesa|parcial|reprogram/i.test(task.body) ? "warning" : /entregad[ao]|cobro/i.test(task.body) ? "success" : "info";
-        const reference = task.body.match(/\b(?:INV|CM)\d+\b/i)?.[0];
-        return <li key={task.id} data-tone={tone}>
-          <header><Icon name={tone === "error" ? "alert" : tone === "success" ? "done" : "bell"}/>
-            <strong>{task.customer_name}</strong>
-            {task.read_at === null && <span className="eva-status-tag eva-tone" data-tone="info">{t("Sin leer", "Unread")}</span>}
-          </header>
-          <p className="preserve-lines">{task.body}</p>
-          <small>{task.sender || "—"} · <time dateTime={task.created_at}>{new Date(task.created_at).toLocaleString(t("es-US", "en-US"))}</time></small>
-          <div className="eva-button-group">
-            <Button type="button" size="sm" variant="ghost" onClick={() => selectTask(task.id)}>{t("Ver actividad", "Open activity")}</Button>
-            {seller && task.customer_id && <Button type="button" size="sm" variant="ghost" onClick={() => { selectTask(task.id); void openCustomer(task.customer_id!); }}>
-              <Icon name="store"/>{t("Cliente", "Customer")}</Button>}
-            {seller && reference && <Button type="button" size="sm" variant="ghost" onClick={() => { selectTask(task.id); void openDocument(reference); }}>
-              <Icon name="invoice"/>{reference}</Button>}
-          </div>
-        </li>;
-      })}
-    </ul>
-    {selected && <aside className="eva-record-detail" aria-label={t("Detalle del aviso", "Notification details")}>
-      <div className="eva-dashboard-heading"><h3>{selected.customer_name}</h3>
-        <button type="button" className="secondary" aria-label={t("Cerrar detalle", "Close details")} onClick={() => setSelectedId(undefined)}><Icon name="close" /></button>
-      </div>
-      <p className="preserve-lines">{selected.body}</p>
-      <p>{selected.sender || "—"} · <time dateTime={selected.created_at}>{new Date(selected.created_at).toLocaleString(t("es-US", "en-US"))}</time></p>
-      {selected.due_at && <p>{t("Vence el", "Due")} <time dateTime={selected.due_at}>{new Date(selected.due_at).toLocaleString(t("es-US", "en-US"))}</time></p>}
-      <div className="row">
-        {selected.attachment_path && <button type="button" className="secondary" onClick={() => void attachment(selected)}><Icon name="download" />{t("Descargar adjunto", "Download attachment")}</button>}
-        {!selected.completed_at && <button type="button" disabled={Boolean(busy)} onClick={() => void complete(selected.id)}><Icon name="done" />{t("Completar", "Complete")}</button>}
-      </div>
-    </aside>}
-    </div>
-    </TabsContent>
+      <TabsContent value={completed?"completed":"pending"} className="mt-2 rounded-md border border-border">
+        {error && <p className="p-2 text-sm" role="alert">{error}</p>}
+        <Table>
+          <TableHeader><TableRow>
+            <TableHead>{t("Actividad","Activity")}</TableHead>
+            <TableHead className="hidden md:table-cell">{t("Responsable","Responsible")}</TableHead>
+            <TableHead className="hidden md:table-cell">{t("Fecha y hora","Date and time")}</TableHead>
+            <TableHead className="w-12"><span className="sr-only">{t("Acciones","Actions")}</span></TableHead>
+          </TableRow></TableHeader>
+          <TableBody>
+            {!tasks.length && <TableRow><TableCell colSpan={4} className="whitespace-normal text-muted-foreground">{completed?t("Sin tareas completadas.","No completed tasks."):t("Sin tareas pendientes.","No pending tasks.")}</TableCell></TableRow>}
+            {tasks.map(task=>{
+              const body=bodyText(task.body);
+              const reference=body.match(/\b(?:INV|CM)\d+\b/i)?.[0];
+              return <TableRow key={task.id} className="cursor-pointer" onClick={()=>selectTask(task.id)}>
+                <TableCell className="min-w-0 whitespace-normal">
+                  <div className="flex items-start gap-2">
+                    <NoticeType task={task}/>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <Button variant="link" className="h-auto whitespace-normal px-0 text-left" onClick={event=>{event.stopPropagation();selectTask(task.id);}}>{task.customer_name || t("Aviso operativo","Operational notice")}</Button>
+                        {reference && <Badge variant="outline">{reference}</Badge>}
+                        {task.read_at===null && <Badge variant="secondary">{t("Sin leer","Unread")}</Badge>}
+                      </div>
+                      <p className="m-0 line-clamp-2 whitespace-pre-line break-words text-xs text-muted-foreground">{body}</p>
+                      <p className="m-0 text-xs text-muted-foreground md:hidden">{task.sender || "—"} · <time dateTime={task.created_at}>{dateText(task.created_at)}</time></p>
+                    </div>
+                  </div>
+                </TableCell>
+                <TableCell className="hidden md:table-cell">{task.sender || "—"}</TableCell>
+                <TableCell className="hidden md:table-cell"><time dateTime={task.created_at}>{dateText(task.created_at)}</time></TableCell>
+                <TableCell onClick={event=>event.stopPropagation()}>
+                  <DropdownMenu>
+                    <ActionTooltip label={t("Acciones","Actions")}><DropdownMenuTrigger asChild>
+                      <Button type="button" variant="ghost" size="icon" aria-label={t("Acciones del aviso","Notice actions")}><Ellipsis /></Button>
+                    </DropdownMenuTrigger></ActionTooltip>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={()=>selectTask(task.id)}><Eye />{t("Ver actividad","Open activity")}</DropdownMenuItem>
+                      {seller && task.customer_id && <DropdownMenuItem onSelect={()=>{selectTask(task.id);setSelectedId(undefined);void openCustomer(task.customer_id!);}}>{t("Cliente","Customer")}</DropdownMenuItem>}
+                      {task.attachment_path && <DropdownMenuItem onSelect={()=>void attachment(task)}>{t("Descargar adjunto","Download attachment")}</DropdownMenuItem>}
+                      {!task.completed_at && <DropdownMenuItem disabled={Boolean(busy)} onSelect={()=>void complete(task.id)}>{t("Completar","Complete")}</DropdownMenuItem>}
+                      {seller && reference && <DropdownMenuItem onSelect={()=>{selectTask(task.id);setSelectedId(undefined);void openDocument(reference);}}>{t("Abrir documento","Open document")}</DropdownMenuItem>}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </TableCell>
+              </TableRow>;
+            })}
+          </TableBody>
+        </Table>
+      </TabsContent>
     </Tabs>
+    {selected && <SharedModal title={selected.customer_name || t("Detalle del aviso","Notification details")} mobileSheet onClose={()=>setSelectedId(undefined)}>
+      <div className="grid gap-2 text-sm">
+        <NoticeType task={selected} showLabel/>
+        <p className="m-0 whitespace-pre-line break-words">{bodyText(selected.body)}</p>
+        <p className="m-0 text-xs text-muted-foreground">{selected.sender || "—"} · <time dateTime={selected.created_at}>{dateText(selected.created_at)}</time></p>
+        {selected.due_at && <p>{t("Vence el","Due")} <time dateTime={selected.due_at}>{dateText(selected.due_at)}</time></p>}
+        <div className="flex flex-wrap gap-2">
+          {selected.attachment_path && <Button type="button" variant="outline" onClick={()=>void attachment(selected)}>{t("Descargar adjunto","Download attachment")}</Button>}
+          {!selected.completed_at && <Button type="button" disabled={Boolean(busy)} onClick={()=>void complete(selected.id)}>{t("Completar","Complete")}</Button>}
+        </div>
+      </div>
+    </SharedModal>}
     {customer && <CustomerDialog customer={customer} companyId={company} account={sellerAccount ?? null}
       internalOnly showHistory onClose={() => setCustomer(undefined)} />}
     {selectedDocument && <ExactDocumentDialog companyId={company} document={selectedDocument} reference={selectedDocument.number}
       context="sales" onClose={() => setSelectedDocument(undefined)} />}
-  </NotificationCenter>;
+  </section>;
 }

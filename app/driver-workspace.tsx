@@ -4,10 +4,11 @@ import { usePortalText } from "./account-menu";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { supabase, message } from "./client";
 import { submitEvent } from "./retry-event";
-import { Bell, CalendarDays, Camera, ChevronDown, ChevronLeft, ChevronRight, Eye, LoaderCircle, MapPin, MessageCircle, PackageCheck, Paperclip, Phone, RefreshCw, Route, Store, Truck, X } from "lucide-react";
+import { Bell, CalendarDays, Camera, ChevronDown, ChevronLeft, ChevronRight, Eye, LoaderCircle, MapPin, MessageCircle, MessageSquare, PackageCheck, Paperclip, Phone, RefreshCw, Route, Store, Truck, X } from "lucide-react";
 import { enUS, es } from "react-day-picker/locale";
 import { DatePicker, DateTimePicker } from "./ui/date-picker";
 import { FinancialStatusBadge } from "./financial-status-badge";
+import { DeliveryStatus, useDeliveryStatusLabel } from "./delivery-status";
 import { ActionTooltip } from "./ui/action-tooltip";
 import { Button } from "./ui/shadcn/button";
 import { CustomerDialog, customerName, type Customer } from "./customer-catalog";
@@ -15,7 +16,6 @@ import { exactDocumentMoney, findExactDocuments, type ExactDocument } from "./ex
 import { creditAvailability, operationalCreditTotal, type CreditSnapshotDocument } from "./credit-availability";
 import { SharedModal } from "./shared-modal";
 import { Textarea } from "./ui/shadcn/textarea";
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "./ui/shadcn/accordion";
 import { Avatar, AvatarFallback } from "./ui/shadcn/avatar";
 import { Badge } from "./ui/shadcn/badge";
 import { Calendar } from "./ui/shadcn/calendar";
@@ -36,6 +36,7 @@ import { showOperationNotice } from "./operation-feedback";
 import { Icon } from "./eva-icon";
 import { WorkbenchChart } from "./workbench-chart";
 import { useRouteCatalog } from "./route-catalog";
+import { paymentStateLabel, ReviewBadge, RouteComments } from "./route-review";
 import routeStyles from "./driver-route.module.css";
 import styles from "./sales-visit-board.module.css";
 
@@ -78,8 +79,8 @@ function driverStatusTone(state: string) {
 const driverCloseStyle = "[&>[data-slot$='-close']]:size-9! [&>[data-slot$='-close']]:min-h-0! [&>[data-slot$='-close']]:border-0! [&>[data-slot$='-close']]:bg-transparent! [&>[data-slot$='-close']]:p-0! [&>[data-slot$='-close']]:shadow-none!";
 const driverControls = "[&_[data-variant=default]]:border-0 [&_[data-variant=ghost]]:border-0 [&_[data-variant=ghost]]:bg-transparent [&_[data-variant=ghost]:hover]:bg-accent [&_[data-variant=ghost]]:text-foreground [&_[data-variant=outline]]:border-border [&_a[data-slot=button]]:text-foreground [&_a[data-slot=button]]:no-underline";
 
-function DriverPanel({ title, description, onClose, children }: {
-  title: string; description?: ReactNode; onClose: () => void; children: ReactNode;
+function DriverPanel({ title, description, badge, onClose, children }: {
+  title: string; description?: ReactNode; badge?: ReactNode; onClose: () => void; children: ReactNode;
 }) {
   const t = usePortalText();
   const mobile = useIsMobile();
@@ -92,7 +93,7 @@ function DriverPanel({ title, description, onClose, children }: {
   return mobile ? <Sheet open onOpenChange={onOpenChange}>
     <SheetContent side="bottom" closeLabel={closeLabel} onCloseAutoFocus={restoreFocus} className={`max-h-[calc(100dvh-env(safe-area-inset-top)-.5rem)] gap-0 overflow-hidden rounded-t-xl ${driverCloseStyle} ${driverControls}`}>
       <SheetHeader className="shrink-0 border-b border-border py-3 pr-14 text-left">
-        <SheetTitle className="m-0 break-words text-base">{title}</SheetTitle>
+        <div className="flex min-w-0 items-center justify-between gap-2"><SheetTitle className="m-0 break-words text-base">{title}</SheetTitle>{badge}</div>
         <SheetDescription className={description ? "m-0 break-words" : "sr-only"}>{description || title}</SheetDescription>
       </SheetHeader>
       {children}
@@ -100,7 +101,7 @@ function DriverPanel({ title, description, onClose, children }: {
   </Sheet> : <Dialog open onOpenChange={onOpenChange}>
     <DialogContent closeLabel={closeLabel} onCloseAutoFocus={restoreFocus} className={`flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl ${driverCloseStyle} ${driverControls}`}>
       <DialogHeader className="shrink-0 border-b border-border px-4 py-3 pr-14">
-        <DialogTitle className="break-words text-base">{title}</DialogTitle>
+        <div className="flex min-w-0 items-center justify-between gap-2"><DialogTitle className="break-words text-base">{title}</DialogTitle>{badge}</div>
           <DialogDescription className={description ? "m-0 break-words" : "sr-only"}>{description || title}</DialogDescription>
       </DialogHeader>
       {children}
@@ -351,11 +352,13 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
             const next = index === nextStop;
             return <Card key={stop.row_key} data-next={next} className="min-w-0 gap-0 border-border py-2.5 shadow-none">
               <CardContent className="min-w-0 space-y-1.5 px-3">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {next && <><span aria-hidden="true" className="size-2 rounded-full bg-primary motion-safe:animate-pulse" /><Badge>{t("Próxima parada","Next stop")}</Badge></>}
-                  <Badge variant="outline" className={driverStatusTone(state)}>{status}</Badge>
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2">
+                  <div className="min-w-0">
+                    <h4 className="m-0 break-words text-sm font-semibold">{index + 1}. {name}</h4>
+                    {next && <Badge className="mt-1"><span aria-hidden="true" className="size-1.5 rounded-full bg-current motion-safe:animate-pulse" />{t("Próxima parada","Next stop")}</Badge>}
+                  </div>
+                  <DeliveryStatus state={state} label={status} />
                 </div>
-                <h4 className="m-0 break-words text-sm font-semibold">{index + 1}. {name}</h4>
                 <p className="m-0 break-words text-xs text-muted-foreground">{stop.invoice}</p>
                 <div className="flex flex-wrap items-center justify-between gap-x-2">
                   <p className="m-0 flex min-w-0 flex-1 items-start gap-1.5 break-words text-xs text-muted-foreground"><MapPin className="size-3.5 shrink-0" />{address || t("Dirección sin registrar","No address registered")}</p>
@@ -364,11 +367,11 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
                       <a aria-label={t("Navegar a", "Navigate to") + " " + name} href={navigationUrl(address)} target="_blank" rel="noreferrer"><MapPin /></a>
                     </Button></ActionTooltip> : <Button variant="ghost" size="icon" className="size-11" disabled aria-label={t("Dirección sin registrar","No address registered")}><MapPin /></Button>}
                     <ActionTooltip label={t("Ficha del cliente","Customer card")}><Button variant="ghost" size="icon" className="size-11" aria-label={t("Ficha del cliente", "Customer card") + " ? " + name} onClick={() => setCustomer(stop)}><Store /></Button></ActionTooltip>
-                    <ActionTooltip label={t("Entrega","Delivery")}><Button variant="outline" size="icon" className="size-11" data-register disabled={future}
+                    <ActionTooltip label={delivery?.outcome?t("Editar entrega","Edit delivery"):t("Entrega","Delivery")}><Button variant="outline" size="icon" className="size-11" data-register disabled={future}
                       aria-label={(delivery?.outcome ? t("Editar entrega de", "Edit delivery for") : t("Registrar entrega de", "Record delivery for")) + " " + name} onClick={() => setEditing(stop)}><PackageCheck /></Button></ActionTooltip>
                   </div>
                 </div>
-                {event && <p className="m-0 text-xs text-muted-foreground">{activityLabels[event.kind] ?? event.kind} ? {new Date(event.recorded_at).toLocaleString(locale)}</p>}
+                {event && <p className="m-0 text-xs text-muted-foreground">{activityLabels[event.kind] ?? event.kind} · {new Date(event.recorded_at).toLocaleString(locale)}</p>}
               </CardContent>
             </Card>;
           });
@@ -469,7 +472,7 @@ function DriverStopCard({ companyId, day, stop, defaultNANP, onClose }: {
     return () => controller.abort();
   }, [companyId,day,stop]);
   const card = result?.data;
-  const cod = /^(COD(?:HOT)?|CASHONDELIVERY)$/.test(card?.terms?.toUpperCase().replace(/[^A-Z0-9]/g,"") ?? "");
+  const cod = /^COD$/.test(card?.terms?.toUpperCase().replace(/[^A-Z0-9]/g,"") ?? "");
   const storePhone = card?.phone ? phoneNumber(card.phone, defaultNANP) : null;
   const value = (amount: number | null | undefined) => amount == null ? "—" : money.format(amount);
   const title = card?.customer || stop.customer || t("Ficha del cliente","Customer card");
@@ -496,9 +499,7 @@ function DriverStopCard({ companyId, day, stop, defaultNANP, onClose }: {
   };
   const contacts = [...new Set([card?.seller_phone, card?.seller_alternate_phone])].filter((phone): phone is string => Boolean(phone));
 
-  return <DriverPanel title={title} description={cod ? <Badge variant="outline" className={driverStatusTone("available")}>
-    {t("Cobrar al momento de la entrega","Collect on delivery")}
-  </Badge> : card?.terms || undefined} onClose={onClose}>
+  return <DriverPanel title={title} badge={card?.terms ? <Badge variant="outline" data-tone={cod?"success":undefined} className="shrink-0 whitespace-nowrap">{cod?"C.O.D.":card.terms}</Badge> : undefined} onClose={onClose}>
     {!card ? <div className="p-4 text-sm">
       {!result ? <p role="status">{t("Consultando parada…","Loading stop…")}</p> : <p role="alert">{t("Parada no disponible.","Stop unavailable.")}</p>}
     </div> : <Tabs defaultValue="summary" className="min-h-0 gap-0 overflow-hidden">
@@ -805,6 +806,11 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
   const result = useDeliveries(companyId, day, stop.sheet_id);
   const existing = result?.rows.find(({ row_key }) => row_key === stop.row_key);
   const [paymentChoice, choosePayment] = useState<string>();
+  const [paymentStatusChoice,setPaymentStatus]=useState<string>();
+  const [checkChoice,setCheck]=useState<string>();
+  const [promiseChoice,setPromise]=useState<string>();
+  const [failureChoice,setFailureReason]=useState<string>();
+  const [metadata,setMetadata]=useState<{version?:string;payment_state?:string;check_number?:string;promise_due?:string;failure_reason?:string;reference?:string;review_state?:string}|null>();
   const [outcomeChoice, setOutcome] = useState<string>();
   const [notesChoice, setNotes] = useState<string>();
   const [amountChoice, setAmount] = useState<string>();
@@ -824,15 +830,53 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
   const initialOutcome = existing?.outcome ?? "";
   const initialNotes = existing?.notes ?? "";
   const payment = paymentChoice ?? initialPayment;
-  const paid = !["pending","unpaid"].includes(payment);
+  const initialStatus=metadata?.payment_state??(["pending","unpaid"].includes(initialPayment)?initialPayment:"paid");
+  const paymentStatus=paymentStatusChoice??initialStatus;
+  const paid=metadata?["paid","part_paid"].includes(paymentStatus):!["pending","unpaid"].includes(payment);
+  const method=metadata&&!paid?paymentStatus:payment;
+  const missingMethod=paid&&(!method||["pending","unpaid"].includes(method));
+  const checkNumber=checkChoice??metadata?.check_number??"";
+  const promise=promiseChoice??metadata?.promise_due??"";
+  const failureReason=failureChoice??metadata?.failure_reason??(existing?.outcome==="failed"?initialNotes:"");
   const outcome = outcomeChoice ?? initialOutcome;
   const notes = notesChoice ?? initialNotes;
   const amount = amountChoice ?? initialAmount;
   const correction = Boolean(existing?.outcome);
-  const requiresCollections = correction && (paid || Number(existing?.amount ?? 0) > 0);
-  const deliveryEnabled = Boolean(result && !result.error && !requiresCollections);
-  const dirty = activityDirty || outcome !== initialOutcome || notes !== initialNotes ||
-    payment !== initialPayment || (paid && amount !== initialAmount) || Boolean(reason || attachment);
+  const [editState,setEditState]=useState<{updated_at?:string;reference?:string|null;editable:boolean;legacy?:boolean}>();
+  const [referenceChoice,setReference]=useState<string>();
+  useEffect(()=>{
+    const controller=new AbortController();
+    void supabase!.rpc("eva_route_driver_metadata",{c:companyId,d:day,s:stop.sheet_id,r:stop.row_key})
+      .abortSignal(controller.signal).then(({data,error})=>{
+        if(controller.signal.aborted)return;
+        if(error?.code==="PGRST202"){setMetadata(null);return;}
+        if(error||!data||typeof data!=="object"||Array.isArray(data)){
+          setError(error?.message??"No se pudo verificar la parada asignada.");
+          return;
+        }
+        setMetadata(data);
+      });
+    return ()=>controller.abort();
+  },[companyId,day,stop.sheet_id,stop.row_key]);
+  useEffect(()=>{
+    if(!correction)return;
+    const controller=new AbortController();
+    void supabase!.rpc("eva_delivery_edit_state",{c:companyId,d:day,s:stop.sheet_id,r:stop.row_key})
+      .abortSignal(controller.signal).then(({data,error})=>{
+        if(controller.signal.aborted)return;
+        if(error?.code==="PGRST202")setEditState({editable:false,legacy:true});
+        else setEditState(!error&&data?data:{editable:false});
+      });
+    return ()=>controller.abort();
+  },[companyId,day,stop.sheet_id,stop.row_key,correction]);
+  const reference=referenceChoice??metadata?.reference??editState?.reference??"";
+  const fullEdit=Boolean(editState?.editable&&editState.updated_at);
+  const requiresCollections=correction&&Boolean(editState?.legacy)&&(paid||Number(existing?.amount??0)>0);
+  const editBlocked=correction&&Boolean(editState)&&!fullEdit&&!editState?.legacy;
+  const deliveryEnabled=Boolean(result&&!result.error&&metadata!==undefined&&!requiresCollections&&!editBlocked&&(!correction||editState));
+  const dirty=activityDirty||outcome!==initialOutcome||notes!==initialNotes||payment!==initialPayment
+    ||(paid&&amount!==initialAmount)||reference!==(metadata?.reference??editState?.reference??"")||
+    Boolean(reason||attachment||paymentStatusChoice||checkChoice||promiseChoice||failureChoice);
   const methodOptions = { cash: payments.cash, check: payments.check, transfer: payments.transfer, invoice: payments.invoice, other: payments.other };
 
   useEffect(() => {
@@ -855,11 +899,32 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
   }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving.current || busy || !deliveryEnabled || !outcome || (!correction && paid && !payment)) return;
+    if (saving.current || busy || !deliveryEnabled || !outcome || ((!correction||fullEdit) && missingMethod)) return;
     saving.current = true;
     setError(""); setBusy(true);
     try {
-      if (correction) {
+      const evidence = attachment ? await deliveryEvidence(attachment) : undefined;
+      let content: string | null = null;
+      if (evidence) {
+        const bytes = new Uint8Array(await evidence.blob.arrayBuffer());
+        let binary = "";
+        for (let start = 0; start < bytes.length; start += 8192) binary += String.fromCharCode(...bytes.subarray(start,start+8192));
+        content = btoa(binary);
+      }
+      if(metadata){
+        const {error}=await submitEvent(supabase!,"eva_save_route_driver_report",{
+          c:companyId,d:day,s:stop.sheet_id,r:stop.row_key,expected:metadata.version??null,patch:{
+            outcome,payment:method,amount:paid?amount:null,payment_state:paymentStatus,
+            failure_reason:outcome==="failed"?failureReason:null,check_number:paid&&method==="check"?checkNumber:null,
+            promise_due:paymentStatus==="paid"?null:promise||null,reference,notes,reason,attachment:content,
+            attachment_type:evidence?.blob.type??null,attachment_name:evidence?.name??null,
+          },
+        });
+        if(error)throw new Error(error.message);
+        showOperationNotice(correction?"Entrega actualizada.":"Entrega guardada.");
+        onSave();return;
+      }
+      if (correction&&!fullEdit) {
         const {error} = await submitEvent(supabase!, "eva_correct_delivery", {
           c: companyId, d: day, s: stop.sheet_id, r: stop.row_key, new_outcome: outcome,
           new_notes: notes, reason,
@@ -869,13 +934,16 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
         onSave();
         return;
       }
-      const evidence = attachment ? await deliveryEvidence(attachment) : undefined;
-      let content: string | null = null;
-      if (evidence) {
-        const bytes = new Uint8Array(await evidence.blob.arrayBuffer());
-        let binary = "";
-        for (let start = 0; start < bytes.length; start += 8192) binary += String.fromCharCode(...bytes.subarray(start,start+8192));
-        content = btoa(binary);
+      if(fullEdit){
+        const {error}=await submitEvent(supabase!,"eva_edit_driver_delivery",{
+          c:companyId,d:day,s:stop.sheet_id,r:stop.row_key,expected:editState?.updated_at,
+          patch:{outcome,payment,amount:paid?Number(amount):null,notes,reason,reference,attachment:content,
+            attachment_type:evidence?.blob.type??null,attachment_name:evidence?.name??null},
+        });
+        if(error)throw new Error(error.message);
+        showOperationNotice("Entrega actualizada.");
+        onSave();
+        return;
       }
       const { data, error } = await submitEvent(supabase!, "eva_record_driver_delivery_once", {
         target_company: companyId, target_day: day, target_sheet: stop.sheet_id, target_row: stop.row_key,
@@ -893,24 +961,30 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
     <DriverPanel title={correction ? "Editar entrega" : "Registrar entrega"} description={[stop.customer,stop.invoice].filter(Boolean).join(" · ")} onClose={requestClose}>
       <Tabs value={mode} onValueChange={setMode} className="min-h-0 gap-0 overflow-hidden">
         <div className="shrink-0 px-3 py-2 sm:px-4"><TabsList className="grid h-11 w-full grid-cols-2">
-          <TabsTrigger value="delivery" disabled={busy}>Entrega y cobro</TabsTrigger>
-          <TabsTrigger value="activities" disabled={busy}>Otras actividades</TabsTrigger>
+          <TabsTrigger value="delivery" disabled={busy}><Truck/>Entrega y pago</TabsTrigger>
+          <TabsTrigger value="comments" disabled={busy}><MessageSquare/>Comentarios</TabsTrigger>
         </TabsList></div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2 sm:px-4">
           <TabsContent value="delivery" forceMount className="data-[state=inactive]:hidden">
             {!result ? <p role="status" className="text-sm">Cargando entrega…</p> : result.error ? <p role="alert" className="text-sm text-destructive">{result.error}</p> :
+            correction&&!editState ? <p role="status">Cargando opciones de edición…</p> :
+            editBlocked ? <p role="status">La entrega ya no está disponible para editar desde esta ruta y fecha.</p> :
             requiresCollections ? <p role="status" className="text-sm">Esta entrega tiene un cobro. Solicita a Cobranzas una corrección autorizada.</p> :
             <form id="driver-delivery-form" className="grid gap-3" onSubmit={save}>
               <Field><FieldLabel htmlFor="driver-outcome">Estado de entrega</FieldLabel>
-                <DriverSelect id="driver-outcome" required value={outcome} onChange={setOutcome} options={outcomes} placeholder="Seleccionar estado" />
+                <DriverSelect id="driver-outcome" required value={outcome} onChange={setOutcome}
+                  options={initialOutcome==="partial"?outcomes:{delivered:outcomes.delivered,failed:outcomes.failed}} placeholder="Seleccionar estado" />
               </Field>
+              {metadata?.review_state&&<ReviewBadge state={metadata.review_state}/>}
               {correction && <Field><FieldLabel htmlFor="driver-correction-reason">Motivo de la corrección</FieldLabel>
                 <Textarea id="driver-correction-reason" required minLength={3} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />
               </Field>}
-              {!correction && <>
+              {(!correction||fullEdit) && <>
                 <Field><FieldLabel htmlFor="driver-payment-status">Estado del pago</FieldLabel>
-                  <DriverSelect id="driver-payment-status" value={paid ? "paid" : payment} onChange={(next) => choosePayment(next === "paid" ? "" : next)}
-                    options={{ pending: payments.pending, unpaid: payments.unpaid, paid: "Cobro recibido" }} placeholder="Seleccionar estado" />
+                  <DriverSelect id="driver-payment-status" value={metadata?paymentStatus:paid?"paid":payment}
+                    onChange={next=>metadata?setPaymentStatus(next):choosePayment(next==="paid"?"":next)}
+                    options={metadata?{pending:"Pendiente de registrar",paid:"Pagado",part_paid:"Pago parcial",unpaid:"Sin pago"}:
+                      {pending:payments.pending,unpaid:payments.unpaid,paid:"Cobro recibido"}} placeholder="Seleccionar estado" />
                 </Field>
                 {paid && <div className="grid gap-3 sm:grid-cols-2">
                   <Field><FieldLabel htmlFor="driver-payment-method">Método de pago</FieldLabel>
@@ -921,6 +995,12 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
                       onChange={(event) => setAmount(event.target.value)} required />
                   </Field>
                 </div>}
+                {(fullEdit||metadata&&paid) && <Field><FieldLabel htmlFor="driver-payment-reference">Referencia</FieldLabel>
+                  <Input id="driver-payment-reference" required={!!metadata&&paid&&method==="transfer"} value={reference} maxLength={200} onChange={event=>setReference(event.target.value)}/>
+                </Field>}
+                {metadata&&paid&&method==="check"&&<Field><FieldLabel htmlFor="driver-check-number">Número de cheque</FieldLabel>
+                  <Input required id="driver-check-number" maxLength={100} value={checkNumber} onChange={event=>setCheck(event.target.value)}/></Field>}
+                {metadata&&paymentStatus!=="paid"&&<DatePicker label="Promesa de pago" value={promise} min={day} clearable onChange={setPromise}/>}
                 <Field>
                   <span className="text-sm font-medium">Comprobante</span>
                   <div className="flex flex-wrap gap-2">
@@ -938,23 +1018,28 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
                 </Field>
               </>}
               {existing?.receipt_name && <p className="m-0 break-all text-xs text-muted-foreground">Adjunto actual: {existing.receipt_name}</p>}
-              <Field><FieldLabel htmlFor="driver-delivery-notes">Comentarios</FieldLabel>
-                <Textarea id="driver-delivery-notes" className="min-h-16 resize-y" maxLength={2000} value={notes} onChange={(event) => setNotes(event.target.value)} />
-              </Field>
+              {outcome==="failed"&&<Field><FieldLabel htmlFor="driver-failure-reason">Motivo de no entrega</FieldLabel>
+                <Textarea id="driver-failure-reason" className="min-h-16 resize-y" required minLength={3} maxLength={metadata?500:2000}
+                  value={metadata?failureReason:notes} onChange={event=>metadata?setFailureReason(event.target.value):setNotes(event.target.value)}/>
+              </Field>}
               {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             </form>}
           </TabsContent>
-          <TabsContent value="activities" forceMount className="data-[state=inactive]:hidden">
-            <DriverEventForm companyId={companyId} day={day} stop={stop} onSave={onSave} pending={busy} onPending={setBusy} onDirty={setActivityDirty} />
+          <TabsContent value="comments" forceMount className="data-[state=inactive]:hidden">
+            {correction?<><p className="m-0 whitespace-pre-wrap break-words text-xs text-muted-foreground">{initialNotes}</p>
+              <RouteComments companyId={companyId} day={day} sheet={stop.sheet_id} row={stop.row_key} canAdd={day===today()} dirty={setActivityDirty}/>
+            </>:<Field><FieldLabel htmlFor="driver-delivery-notes">Comentario inicial de la entrega</FieldLabel>
+              <Textarea id="driver-delivery-notes" className="min-h-16 resize-y" maxLength={2000} value={notes} onChange={event=>setNotes(event.target.value)}/>
+            </Field>}
           </TabsContent>
         </div>
         <footer className="flex shrink-0 justify-end gap-2 border-t border-border bg-background px-3 pt-3 pb-[max(.75rem,env(safe-area-inset-bottom))] sm:px-4">
           <Button variant="outline" type="button" disabled={busy} onClick={requestClose}>Cancelar</Button>
-          <Button type="submit" form={mode === "delivery" ? "driver-delivery-form" : "driver-event-form"}
-            disabled={busy || (mode === "delivery" ? !deliveryEnabled || !outcome || (paid && !payment) : !activityDirty)}>
+          {(mode==="delivery"||!correction)&&<Button type="submit" form="driver-delivery-form"
+            disabled={busy || !deliveryEnabled || !outcome || missingMethod}>
             {busy && <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" />}
-            {busy ? "Guardando…" : mode === "activities" ? "Registrar actividad" : correction ? "Guardar corrección" : "Guardar entrega"}
-          </Button>
+            {busy ? "Guardando…" : correction ? "Guardar corrección" : "Guardar entrega"}
+          </Button>}
         </footer>
       </Tabs>
     </DriverPanel>
@@ -975,37 +1060,23 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
 
 export function DeliveryTable({ companyId, day, sheet = null, logistics = false }: { companyId: string; day: string; sheet?: string | null; logistics?: boolean }) {
   const result = useDeliveries(companyId, day, sheet, 0, logistics);
-  const [error, setError] = useState("");
-  async function download(row: Delivery) {
-    setError("");
-    const request = logistics ? supabase!.rpc("eva_logistics_receipt", { c: companyId, d: day, s: row.sheet_id, row_id: row.row_key })
-      : supabase!.rpc("eva_delivery_receipt", {
-      target_company: companyId,target_day: day,target_sheet: row.sheet_id,target_row: row.row_key,
-    });
-    const { data, error } = await request.maybeSingle<{ content: string; mime: string; name: string }>();
-    if (error || !data) { setError(error?.message || "Comprobante no disponible."); return; }
-    const bytes = Uint8Array.from(atob(data.content), (char) => char.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes], { type: data.mime }));
-    const link = document.createElement("a");
-    link.href=url; link.download=data.name; link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
   if (!result) return <p role="status">Cargando entregas…</p>;
   if (result.error) return <p role="alert">{result.error}</p>;
   if (!result.rows.length) return <p>Sin entregas asignadas para esta fecha.</p>;
-  return <>
-    {error && <p role="alert">{error}</p>}
-    <div className="table-scroll"><table className="eva-mobile-records">
-      <thead><tr><th>Factura</th><th>Cliente</th><th>Ruta</th><th>Entrega</th><th>Pago</th><th>Comentario</th><th>Comprobante</th></tr></thead>
-      <tbody>{result.rows.map((row) => <tr key={JSON.stringify([row.sheet_id,row.row_key])}>
-        <td data-label="Factura">{row.invoice}</td><td data-label="Cliente">{row.customer}</td><td data-label="Ruta">{row.route}</td>
-        <td data-label="Entrega">{outcomes[row.outcome as keyof typeof outcomes] ?? "Sin registrar"}</td>
-        <td data-label="Pago">{payments[row.payment as keyof typeof payments] ?? "—"}{row.amount != null && ` · ${money.format(Number(row.amount))}`}</td>
-        <td data-label="Comentario">{row.notes || "—"}</td>
-        <td data-label="Comprobante">{row.receipt_name ? <button type="button" className="secondary" onClick={() => void download(row)}>{row.receipt_name}</button> : "—"}</td>
-      </tr>)}</tbody>
-    </table></div>
-  </>;
+  const groups=new Map<string,Delivery[]>();
+  for(const row of result.rows){
+    const group=groups.get(row.sheet_id);
+    if(group)group.push(row);
+    else groups.set(row.sheet_id,[row]);
+  }
+  return <div className="space-y-2">{[...groups].map(([sheet,rows])=>
+    <Card key={sheet} className="gap-0 py-2 shadow-none">
+      <h3 className="m-0 px-3 text-sm font-semibold">{rows[0].route || "Hoja de ruta"}</h3>
+      <ul className="m-0 list-none divide-y divide-border p-0">{rows.map(row=>
+        <DeliverySummaryRow key={row.row_key} companyId={companyId} day={day} customer={row.customer} sheet={sheet}
+          status={row.outcome??"pending"} documents={[{number:row.invoice,type:"INVOICE"}]} reports={[row]}
+          context="collections" knownAttachments={row.receipt_name?[row]:undefined} logistics={logistics}/>)}</ul>
+    </Card>)}</div>;
 }
 
 export function SellerDeliveries({ companyId, account }: { companyId: string; account?: string | null }) {
@@ -1087,29 +1158,14 @@ export function SellerDeliveries({ companyId, account }: { companyId: string; ac
               <span className="text-xs text-muted-foreground tabular-nums">{completed}/{rows.length}</span>
             </div>
           </header>
-          <ul className="m-0 list-none divide-y divide-border border-t border-border p-0">{rows.map((row,index) => <li key={row.document+index} className="space-y-1 px-3 py-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <Button type="button" variant="link" className="h-auto min-h-9 min-w-0 whitespace-normal border-0 bg-transparent px-0 text-left text-foreground" onClick={()=>void openCustomer(row.customer)}><Store />{row.customer}</Button>
-              <Badge variant="outline" className={driverStatusTone(row.outcome ?? "pending")}>{outcomes[row.outcome as keyof typeof outcomes] ?? t("Pendiente","Pending")}</Badge>
-              {row.next_stop && <Badge variant="secondary"><span aria-hidden="true" className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse" />{t("Próxima parada","Next stop")}</Badge>}
-            </div>
-            <SellerDeliveryDocuments key={day+":"+row.document} companyId={companyId}
-              documents={row.related_documents?.length ? row.related_documents : [{number:row.document,type:""}]} />
-            {(row.event || row.amount != null || row.notes || row.promise_due) && <Accordion type="single" collapsible>
-              <AccordionItem value="activity" className="border-0">
-                <AccordionTrigger className="min-h-9 appearance-none border-0 bg-transparent py-1 text-xs text-foreground">{t("Detalle de actividad","Activity detail")}</AccordionTrigger>
-                <AccordionContent>
-              <div className="space-y-1 break-words text-sm">
-                {row.event && <p className="m-0">{activityLabels[row.event] ?? t("Actividad registrada","Recorded activity")}</p>}
-                {row.last_activity && <small className="text-muted-foreground">{new Date(row.last_activity).toLocaleString(t("es","en"),{timeZone:"America/New_York"})}</small>}
-                {row.amount != null && <p className="m-0">{t("Cobro informado","Reported payment")} · {money.format(Number(row.amount))}</p>}
-                {row.notes && <p className="m-0">{row.notes}</p>}
-                {row.promise_due && <p className="m-0">{t("Promesa de pago","Payment promise")} · {new Date(row.promise_due).toLocaleString(t("es","en"),{timeZone:"America/New_York"})}</p>}
-              </div>
-                </AccordionContent>
-              </AccordionItem>
-            </Accordion>}
-          </li>)}</ul>
+          <ul className="m-0 list-none divide-y divide-border border-t border-border p-0">{rows.map((row,index)=>
+            <DeliverySummaryRow key={row.document+index} companyId={companyId} day={day} customer={row.customer}
+              driver={row.driver} vehicle={row.vehicle} status={row.outcome??"pending"} next={row.next_stop}
+              onCustomer={()=>void openCustomer(row.customer)} sheet={row.sheet_id}
+              documents={row.related_documents?.length?row.related_documents:[{number:row.document,type:""}]}
+              reports={[{notes:row.notes,amount:row.amount,payment:row.payment,updated_at:row.last_activity,
+                activity:row.event?activityLabels[row.event]:null,promise_due:row.promise_due}]} context="sales" />)}
+          </ul>
         </Card>;
       })}</div>}
     {customerError && <p role="alert">{t("No se pudo identificar una ficha única y autorizada para ese cliente.","Could not identify a unique authorized card for this customer.")}</p>}
@@ -1118,9 +1174,9 @@ export function SellerDeliveries({ companyId, account }: { companyId: string; ac
   </section>;
 }
 
-function SellerDeliveryDocuments({companyId,documents}: {companyId:string;documents:{number:string;type:string}[]}) {
+function SellerDeliveryDocuments({companyId,documents,context="sales",initiallyOpen=false}: {companyId:string;documents:{number:string;type:string}[];context?:"sales"|"collections";initiallyOpen?:boolean}) {
   const t=usePortalText();
-  const [open,setOpen]=useState(false);
+  const [open,setOpen]=useState(initiallyOpen);
   const [attempt,setAttempt]=useState(0);
   const [resolved,setResolved]=useState<Record<string,ExactDocument|null>>({});
   const cache=useRef<Record<string,ExactDocument|null>>({});
@@ -1134,7 +1190,7 @@ function SellerDeliveryDocuments({companyId,documents}: {companyId:string;docume
         if(Object.hasOwn(cache.current,number)) continue;
         let match:ExactDocument|null=null;
         try {
-          const rows=await findExactDocuments(companyId,number,"sales",controller.signal);
+          const rows=await findExactDocuments(companyId,number,context,controller.signal);
           if (rows.length===1) match=rows[0];
         } catch { /* The authorized lookup can be retried from the document row. */ }
         if (controller.signal.aborted) return;
@@ -1143,7 +1199,7 @@ function SellerDeliveryDocuments({companyId,documents}: {companyId:string;docume
       }
     })();
     return ()=>controller.abort();
-  },[companyId,key,open,attempt]);
+  },[companyId,key,open,attempt,context]);
   const unique=[...new Map(documents.filter(({number})=>Boolean(number)).map((document)=>[document.number,document])).values()];
   if(!unique.length) return null;
   return <Collapsible open={open} onOpenChange={setOpen}>
@@ -1234,35 +1290,196 @@ export function DriverRouteHistory({ companyId, initialDriver = "" }: { companyI
   </section>;
 }
 
+type PlannedDelivery = {
+  sheet_id: string; route: string | null; driver: string | null; vehicle: string | null;
+  customer_id: string; customer: string; outcome: string; documents: {number:string;type:string}[];
+  reports: {payment:string|null; amount:number|null; notes:string|null; returned:boolean; complaint:boolean}[];
+};
+
 export function DeliveryResults({ companyId }: { companyId: string }) {
   const t = usePortalText();
-  const [day, setDay] = useState(today);
-  const [stops, setStops] = useState<(Stop & { driver_id: string })[]>();
-  const [error, setError] = useState("");
+  const [day,setDay] = useState(today);
+  const [result,setResult] = useState<{key:string;rows?:PlannedDelivery[];error?:boolean}>();
+  const key = companyId + ":" + day;
+  const current = result?.key === key ? result : undefined;
   useEffect(() => {
-    let active = true;
-    void supabase!.rpc("receivables_delivery_results", { target_company: companyId, target_day: day }).then(({ data, error }) => {
-      if (!active) return;
-      if (error) setError(error.message);
-      else setStops(data);
-    });
-    return () => { active = false; };
-  }, [companyId, day]);
-  return <section className={styles.board}>
-    <header className={styles.toolbar}><h2><Icon name="truck" /> Entregas reportadas</h2>
-      <DatePicker label={t("Fecha","Date")} value={day} onChange={(value)=>{
-        if (!value) return;
-        setStops(undefined);setError("");setDay(value);
-      }} />
+    const controller = new AbortController();
+    void supabase!.rpc("eva_receivables_delivery_plan", { c: companyId, d: day })
+      .abortSignal(controller.signal).then(({data,error})=>{
+        if(!controller.signal.aborted) setResult({key,rows:error?undefined:data,error:Boolean(error)});
+      });
+    return ()=>controller.abort();
+  },[companyId,day,key]);
+  const sheets=new Map<string,PlannedDelivery[]>();
+  for(const row of current?.rows ?? []) {
+    const rows=sheets.get(row.sheet_id);
+    if (rows) rows.push(row);
+    else sheets.set(row.sheet_id,[row]);
+  }
+  return <section className="grid min-w-0 gap-3" aria-label={t("Entregas","Deliveries")}>
+    <header className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+      <h2 className="m-0 text-base font-semibold">{t("Entregas","Deliveries")}</h2>
+      <DatePicker label={t("Fecha","Date")} value={day} onChange={value=>{if(value)setDay(value);}} />
     </header>
-    {error ? <p role="alert">{error}</p> : !stops ? <p role="status">Cargando entregas…</p> :
-      stops.length === 0 ? <p>Sin resultados para esta fecha.</p> :
-      <div className={styles.days}>{stops.map((stop) => <article className={styles.day} key={JSON.stringify([stop.driver_id, stop.sheet_id, stop.row_key])}>
-        <h3>{stop.customer}</h3>
-        <p>{[stop.invoice, stop.route, outcomes[stop.outcome as keyof typeof outcomes]].filter(Boolean).join(" · ")}</p>
-        <p>{payments[stop.payment as keyof typeof payments]}{stop.amount != null && ` · $${Number(stop.amount).toFixed(2)}`}</p>
-        {(stop.returned || stop.complaint) && <p className={styles.followup}>{[stop.returned && "Devolución", stop.complaint && "Queja"].filter(Boolean).join(" · ")}</p>}
-        {stop.notes && <p>{stop.notes}</p>}
-      </article>)}</div>}
+    {!current ? <p role="status">{t("Cargando entregas…","Loading deliveries…")}</p>
+      : current.error ? <p role="alert">{t("No se pudieron consultar las entregas de esta fecha.","Could not load deliveries for this date.")}</p>
+      : !sheets.size ? <p role="status">{t("Sin entregas autorizadas para esta fecha.","No authorized deliveries for this date.")}</p>
+      : [...sheets.entries()].map(([sheet,rows])=>{
+        const first=rows[0];
+        const completed=rows.filter(row=>row.outcome==="delivered").length;
+        const cancelled=rows.every(row=>row.outcome==="cancelled");
+        const hasExceptions=rows.some(row=>["failed","issue","partial"].includes(row.outcome));
+        const routeState=cancelled?"cancelled":completed===rows.length?"delivered":hasExceptions?"issue":
+          rows.some(row=>row.outcome!=="pending")?"en_route":day>today()?"scheduled":"pending";
+        return <Card key={sheet} className="min-w-0 gap-2 py-3 shadow-none">
+          <CardContent className="grid min-w-0 gap-2 px-3">
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+              <div className="min-w-0"><h3 className="m-0 break-words text-sm font-semibold">{first.route || t("Hoja de ruta","Route sheet")}</h3>
+                <p className="m-0 break-words text-xs text-muted-foreground">{[first.driver,first.vehicle].filter(Boolean).join(" · ") || "—"}</p></div>
+              <DeliveryStatus state={routeState}/>
+            </div>
+            {!cancelled && <Progress aria-label={t("Entregas completadas","Completed deliveries")} value={100*completed/rows.length} aria-valuetext={completed+" / "+rows.length}/>}
+            <ul className="m-0 list-none divide-y divide-border border-t border-border p-0">{rows.map(row=>
+              <DeliverySummaryRow key={row.customer_id} companyId={companyId} day={day} customer={row.customer}
+                driver={row.driver} vehicle={row.vehicle} status={row.outcome==="pending"&&day>today()?"scheduled":row.outcome}
+                sheet={row.sheet_id} documents={row.documents} reports={row.reports??[]} context="collections" />)}
+            </ul>
+          </CardContent>
+        </Card>;
+      })}
   </section>;
+}
+
+type DeliveryReport = {
+  payment:string|null;amount:number|null;notes:string|null;returned?:boolean|null;complaint?:boolean|null;
+  updated_at?:string|null; recorded_at?:string|null;reference?:string|null;activity?:string|null;promise_due?:string|null;
+};
+function DeliverySummaryRow({companyId,day,customer,driver,vehicle,status,next,sheet,documents,reports,context,onCustomer,knownAttachments,logistics}: {
+  companyId:string;day:string;customer:string;driver?:string|null;vehicle?:string|null;status:string;next?:boolean;
+  sheet?:string;documents:{number:string;type:string}[];reports:DeliveryReport[];
+  context:"sales"|"collections";onCustomer?:()=>void;knownAttachments?:Delivery[];logistics?:boolean;
+}) {
+  const t=usePortalText();
+  const statusLabel=useDeliveryStatusLabel(status);
+  const [tab,setTab]=useState<"detail"|"comments">();
+  const [attachments,setAttachments]=useState<Delivery[]>([]);
+  const [reviews,setReviews]=useState<{row_key:string;invoice:string;state:string|null;checked_amount:number|null;
+    payment_state?:string|null;payment?:string|null;amount?:number|null;failure_reason?:string|null;promise_due?:string|null}[]>([]);
+  const [receiptError,setReceiptError]=useState(false);
+  const [image,setImage]=useState<string>();
+  const numbers=[...new Set(documents.map(({number})=>number))];
+  const key=JSON.stringify(numbers);
+  const opened=Boolean(tab);
+  const commented=reports.some(report=>report.notes?.trim());
+  const amount=reports.length===1?reports[0].amount:null;
+  const dateTime=(value:string)=>new Date(value).toLocaleString(t("es","en"),{timeZone:"America/New_York"});
+  useEffect(()=>{
+    if(!opened||logistics)return;
+    const controller=new AbortController();
+    const references=JSON.parse(key) as string[];
+    void supabase!.rpc("eva_delivery_detail",{target_company:companyId,target_day:day,target_sheet:sheet??null})
+      .abortSignal(controller.signal).then(({data,error})=>{
+        if(!controller.signal.aborted&&!error)setAttachments((data as Delivery[]??[]).filter(row=>row.receipt_name&&references.includes(row.invoice)));
+      });
+    return ()=>controller.abort();
+  },[companyId,day,sheet,key,opened,logistics]);
+  useEffect(()=>()=>{if(image)URL.revokeObjectURL(image);},[image]);
+  useEffect(()=>{
+    if(!opened||!sheet||!supabase)return;
+    const controller=new AbortController();
+    void supabase.rpc("eva_route_review_customer",{c:companyId,d:day,s:sheet,documents:JSON.parse(key)})
+      .abortSignal(controller.signal).then(({data,error})=>{if(!controller.signal.aborted)setReviews(error?[]:data??[]);});
+    return ()=>controller.abort();
+  },[opened,companyId,day,sheet,key]);
+  async function openReceipt(row:Delivery) {
+    setReceiptError(false);
+    const request=logistics?supabase!.rpc("eva_logistics_receipt",{c:companyId,d:day,s:row.sheet_id,row_id:row.row_key}):
+      supabase!.rpc("eva_delivery_receipt",{target_company:companyId,target_day:day,target_sheet:row.sheet_id,target_row:row.row_key});
+    const {data,error}=await request.maybeSingle<{content:string;mime:string;name:string}>();
+    if(error||!data){setReceiptError(true);return;}
+    try {
+      const bytes=Uint8Array.from(atob(data.content),value=>value.charCodeAt(0));
+      const url=URL.createObjectURL(new Blob([bytes],{type:data.mime}));
+      if (["image/jpeg","image/png"].includes(data.mime)) setImage(url);
+      else {
+        const link=document.createElement("a");link.href=url;link.download=data.name;link.click();
+        setTimeout(()=>URL.revokeObjectURL(url),1000);
+      }
+    } catch {setReceiptError(true);}
+  }
+  function close() {setTab(undefined);setImage(undefined);setReceiptError(false);setAttachments([]);setReviews([]);}
+  const stateTone = status==="delivered"?"success":status==="partial"?"info":
+    ["failed","issue","rejected"].includes(status)?"danger":status==="pending"?"warning":"neutral";
+  return <li data-shadcn-workspace className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 px-2 py-1">
+    <div className="min-w-0">
+      {onCustomer?<Button type="button" variant="link" className="h-auto min-h-0 max-w-full whitespace-normal break-words border-0 bg-transparent px-0 text-left text-foreground shadow-none" onClick={onCustomer}>{customer}</Button>
+        :<h4 className="m-0 break-words text-sm font-medium">{customer}</h4>}
+      <p className="m-0 text-xs text-muted-foreground">{numbers.length} {numbers.length===1?t("documento","document"):t("documentos","documents")}
+        {amount!=null&&" · "+t("Cobro informado","Reported payment")+" "+money.format(Number(amount))}
+        {next&&<Badge variant="secondary" className="ml-1">{t("Próxima parada","Next stop")}</Badge>}</p>
+    </div>
+    <div className="flex shrink-0 items-center">
+      {commented&&<ActionTooltip label={t("Ver comentarios","View comments")}><Button type="button" variant="ghost" size="icon"
+        className="text-violet-700 dark:text-violet-300" aria-label={t("Comentarios de","Comments for")+" "+customer} onClick={()=>setTab("comments")}><MessageSquare/></Button></ActionTooltip>}
+      <ActionTooltip label={t("Ver detalle","View details")}><Button type="button" variant="ghost" size="icon"
+        aria-label={t("Ver entrega de","View delivery for")+" "+customer} onClick={()=>setTab("detail")}><Eye/></Button></ActionTooltip>
+      <DeliveryStatus state={status}/>
+    </div>
+    {tab&&<DriverPanel title={t("Detalle de entrega","Delivery details")} onClose={close}
+      badge={<Badge variant="outline" data-tone={stateTone}>{statusLabel}</Badge>}
+      description={<><strong className="block break-words text-foreground">{customer}</strong>
+        {[driver,vehicle].filter(Boolean).join(" · ")}</>}>
+      <div className="min-h-0 space-y-2 overflow-auto px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] text-sm">
+        <Tabs value={tab} onValueChange={value=>setTab(value as typeof tab)}>
+          <TabsList><TabsTrigger value="detail"><PackageCheck/>{t("Detalle","Details")}</TabsTrigger><TabsTrigger value="comments"><MessageSquare/>{t("Comentarios","Comments")}</TabsTrigger></TabsList>
+          <TabsContent value="detail" className="grid gap-3">
+            {reviews.filter(review=>review.state).map(review=><div key={review.row_key} className="flex flex-wrap items-center gap-2 text-xs">
+              <span>{review.invoice}</span><ReviewBadge state={review.state}/>
+              {review.checked_amount!=null&&<span>Comprobado: {money.format(review.checked_amount)}</span>}
+              {review.payment_state&&<span>{paymentStateLabel(review.payment_state)}</span>}
+              {review.payment&&<span>{payments[review.payment as keyof typeof payments]??review.payment}</span>}
+              {review.amount!=null&&<span>Reportado: {money.format(review.amount)}</span>}
+              {review.failure_reason&&<span>{review.failure_reason}</span>}
+              {review.promise_due&&<span>Promesa: {review.promise_due}</span>}
+            </div>)}
+            <Card className="gap-2 p-3 shadow-none"><h3 className="m-0 text-sm font-semibold">{t("Documentos asociados","Associated documents")}</h3>
+              <SellerDeliveryDocuments companyId={companyId} documents={documents} context={context} initiallyOpen/></Card>
+            {reports.some(report=>report.payment||report.amount!=null||report.reference)&&
+              <Card className="gap-2 p-3 shadow-none"><h3 className="m-0 text-sm font-semibold">{t("Información de cobro","Payment information")}</h3>
+              {reports.map((report,index)=><div key={index} className="space-y-1 text-xs">
+              {report.payment&&<p className="m-0">{t("Pago","Payment")}: {payments[report.payment as keyof typeof payments]??report.payment}
+              </p>}
+              {report.amount!=null&&<p className="m-0">{t("Importe reportado","Reported amount")}: {money.format(Number(report.amount))}</p>}
+              {report.reference&&<p className="m-0">{t("Referencia","Reference")}: {report.reference}</p>}
+            </div>)}</Card>}
+            {reports.some(report=>report.recorded_at||report.updated_at||report.activity||report.promise_due||report.returned||report.complaint)&&
+              <Card className="gap-2 p-3 shadow-none"><h3 className="m-0 text-sm font-semibold">{t("Información de registro","Record information")}</h3>
+              {reports.map((report,index)=><div key={index} className="space-y-1 text-xs">
+              {report.recorded_at&&<p className="m-0">{t("Registro","Recorded")}: {dateTime(report.recorded_at)}</p>}
+              {report.updated_at&&<p className="m-0">{t("Última actividad","Last activity")}: {dateTime(report.updated_at)}</p>}
+              {report.activity&&<p className="m-0">{report.activity}</p>}
+              {report.promise_due&&<p className="m-0">{t("Promesa","Promise")}: {dateTime(report.promise_due)}</p>}
+              {report.returned&&<Badge variant="outline">{t("Devolución","Return")}</Badge>}
+              {report.complaint&&<Badge variant="outline">{t("Queja","Complaint")}</Badge>}
+            </div>)}</Card>}
+            {((knownAttachments??attachments).length>0||receiptError)&&<Card className="gap-2 p-3 shadow-none">
+            <h3 className="m-0 text-sm font-semibold">{t("Evidencias","Evidence")}</h3>
+            {(knownAttachments??attachments).map(row=><Button key={row.row_key} type="button" variant="outline" className="h-auto whitespace-normal break-all" onClick={()=>void openReceipt(row)}>
+              <Paperclip/>{row.receipt_name}</Button>)}
+            {image&&<img src={image} alt={t("Fotografía de la entrega","Delivery photo")} className="max-h-64 max-w-full object-contain"/>}
+            {receiptError&&<p role="alert">{t("El comprobante no está disponible para esta cuenta.","The receipt is unavailable to this account.")}</p>}</Card>}
+          </TabsContent>
+          <TabsContent value="comments" className="space-y-2">
+            {sheet&&reviews.map(review=><RouteComments key={review.row_key} companyId={companyId} day={day} sheet={sheet} row={review.row_key}/>)}
+            {commented?reports.map((report,index)=>report.notes&&<Card key={index} className="gap-2 border-border bg-muted/35 p-3 shadow-none">
+              <div className="flex items-center gap-2"><Avatar className="size-7"><AvatarFallback><MessageSquare className="size-3.5"/></AvatarFallback></Avatar>
+                <Badge variant="secondary">{t("Comentario de entrega","Delivery comment")}</Badge>
+                {report.recorded_at&&<time className="text-xs text-muted-foreground" dateTime={report.recorded_at}>{dateTime(report.recorded_at)}</time>}
+              </div><p className="m-0 whitespace-pre-wrap break-words text-sm">{report.notes}</p></Card>)
+              :<p className="m-0 text-muted-foreground">{t("Sin comentarios registrados.","No recorded comments.")}</p>}
+          </TabsContent>
+        </Tabs>
+      </div>
+    </DriverPanel>}
+  </li>;
 }
