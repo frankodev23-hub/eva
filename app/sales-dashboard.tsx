@@ -1,5 +1,8 @@
 "use client";
 
+import { CommercialBadge, CommercialMethodology } from "./commercial-methodology";
+import { useCommercial } from "./commercial-reader";
+
 import { Archive, ArrowDown, ArrowDownUp, ArrowUp, Calculator, ChartNoAxesCombined, ChartPie, DollarSign, Download, Eye, LayoutDashboard, Package, Percent, ReceiptText, SlidersHorizontal, TrendingUp, UsersRound, X } from "lucide-react";
 import { ActionTooltip } from "./ui/action-tooltip";
 import { usePortalText } from "./account-menu";
@@ -170,6 +173,8 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const lastDetailQuery = useRef("");
   const [salesSync, setSalesSync] = useState<{ companyId: string; status: SalesSync }>();
   const [visible, setVisible] = useState<Invoice[]>([]);
+  const commercial=useCommercial(companyId,general?
+    [...new Set(visible.flatMap(row=>typeof row.customerId==="string"&&row.customerId?[row.customerId]:[]))]:[]);
   const [detailError, setDetailError] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -486,7 +491,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const InvoicePanel = personal || general ? Card : "section";
   return <SalesCustomerProvider companyId={companyId} account={account ?? (cad ? "5616726" : null)} personal={personal}><section data-shadcn-workspace={general?"":undefined} className={`eva-dashboard eva-sales-pro${personal ? " eva-personal-sales" : ""}`}>
     <PageHeader title={personal ? t("Mis ventas", "My sales") : t("Ventas General", "Company sales")}
-      actions={general&&<div className="flex flex-wrap justify-end gap-2"><SalesReportControls storageKey={viewKey} filters={{from:firstMonth,to:lastDate,seller,location,route,customer,payment,query,minimum,maximum}}
+      actions={general&&<div className="flex flex-wrap justify-end gap-2"><CommercialMethodology/><SalesReportControls storageKey={viewKey} filters={{from:firstMonth,to:lastDate,seller,location,route,customer,payment,query,minimum,maximum}}
         onRestore={view=>{setCross({});restoreView(view);}} datasets={reportData} documentCsv={()=>void exportSales()} documentCsvDisabled={exporting||loading||Boolean(error)||!count}/>
         {showDiagnostics&&<ActionTooltip label={tab==="history"?t("Volver a ventas","Back to sales"):t("Histórico compacto","Compact history")}>
           <Button variant="ghost" size="icon" aria-label={tab==="history"?t("Volver a ventas","Back to sales"):t("Histórico compacto","Compact history")}
@@ -788,7 +793,9 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
             </TableRow></TableHeader><TableBody>{visible.map(row=><TableRow key={row.id??JSON.stringify([row.number,row.date,row.customer])}>
               {columns.includes("number")&&<TableCell><Button type="button" variant="link" size="sm" className="px-0" onClick={()=>void openInvoice(row.number)}>{row.number}</Button></TableCell>}
               {columns.includes("date")&&<TableCell>{row.date}</TableCell>}
-              {columns.includes("customer")&&<TableCell className="whitespace-normal"><SalesCustomerLink name={row.customer}/></TableCell>}
+              {columns.includes("customer")&&<TableCell className="whitespace-normal"><SalesCustomerLink name={row.customer}/>
+                {row.customerId&&commercial?.rows?.has(row.customerId)&&<CommercialBadge score={commercial.rows.get(row.customerId)?.score??null}/>}
+              </TableCell>}
               {columns.includes("seller")&&<TableCell><ActionTooltip label={row.seller}><span tabIndex={row.seller?0:undefined}>{row.seller.trim().split(/\s+/)[0]||"—"}</span></ActionTooltip><span className="block text-xs text-muted-foreground">{saleRoute(row)||"—"}</span></TableCell>}
               {columns.includes("location")&&<TableCell>{row.location||"—"}</TableCell>}
               {columns.includes("amount")&&<TableCell className="text-right tabular-nums">{formatCents(row.amount)}</TableCell>}

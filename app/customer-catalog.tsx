@@ -2,6 +2,8 @@
 
 
 import { CustomerStatusFilter, matchesCustomerStatus, type CustomerStatus } from "./customer-status";
+import { CommercialBadge, CommercialMethodology } from "./commercial-methodology";
+import { useCommercial } from "./commercial-reader";
 import { CustomerProductSales } from "./customer-product-sales";
 import { CustomerCommercialActivity } from "./customer-commercial-activity";
 
@@ -106,6 +108,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
 
   const [customerStatus,setCustomerStatus]=useState<CustomerStatus>("active");
   const filterStatus = mode==="business" || mode==="sales";
+  const commercial=useCommercial(id,filterStatus?customers.map(customer=>customer.internal_id):[]);
   const loadCustomers = useCallback(async (signal: AbortSignal) => {
     const generic = (pageNumber:number) => supabase!.rpc("filtered_customer_catalog", {
       target_company: id, query_text: search, page_number: pageNumber, shared_catalog: shared,
@@ -251,6 +254,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
   <CatalogPanel data-shadcn-workspace={mode==="business" ? "" : undefined} className={mode==="sales" || mode==="business" ? "min-w-0 gap-3 border-border p-3 shadow-none" : "card"} aria-labelledby="customer-heading">
     <div className={mode==="sales" ? "flex flex-wrap items-center justify-between gap-2" : "row followup-heading"}>
       <h2 id="customer-heading" className={mode==="sales" ? "m-0 text-base font-semibold" : undefined}>{mode === "business" ? t("Catálogo de clientes", "Customer catalog") : shared ? t("Clientes de la empresa", "Company customers") : mode === "sales" ? t("Mis clientes", "My customers") : t("Clientes de mi ubicación", "Customers in my location")}</h2>
+      {filterStatus&&<CommercialMethodology/>}
       {mode==="sales" && metrics && <div className="flex flex-wrap gap-1">
         <Badge variant="outline" className="border-border">{metrics.customers.toLocaleString(t("es","en"))} {metrics.customers===1?t("cliente","customer"):t("clientes","customers")}</Badge>
         <Badge variant="outline" className="border-border">{metrics.routes.toLocaleString(t("es","en"))} {metrics.routes===1?t("ruta","route"):t("rutas","routes")}</Badge>
@@ -363,6 +367,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
             <Collapsible className="min-w-0">
               <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 sm:items-center">
                 <Button type="button" variant="link" className="h-auto min-h-7! min-w-0 justify-start whitespace-normal break-words border-0 bg-transparent p-0 text-left text-foreground" onClick={open}>{customerName(customer)}</Button>
+                {commercial?.rows?.has(customer.internal_id)&&<CommercialBadge score={commercial.rows.get(customer.internal_id)?.score??null}/>}
                 {terms !== "—" ? <Badge variant="outline" className="mt-0.5 max-w-28 whitespace-normal sm:max-w-40" data-tone={/^COD(?:\s*-?\s*HOT)?$/i.test(terms)?"success":"neutral"}>{terms}</Badge> : <span />}
               </div>
               <div className="flex min-w-0 flex-wrap items-center gap-x-2">
@@ -405,7 +410,9 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
         <TableHead>{t("Acciones","Actions")}</TableHead>
       </TableRow></TableHeader>
       <TableBody>{sortedCustomers.map(customer=><TableRow key={customer.internal_id}>
-        <TableCell className="min-w-36 whitespace-normal"><Button type="button" variant="link" className="h-auto whitespace-normal px-0 text-left" onClick={()=>setDetail(customer)}>{customerName(customer)}</Button></TableCell>
+        <TableCell className="min-w-36 whitespace-normal"><Button type="button" variant="link" className="h-auto whitespace-normal px-0 text-left" onClick={()=>setDetail(customer)}>{customerName(customer)}</Button>
+          {commercial?.rows?.has(customer.internal_id)&&<CommercialBadge score={commercial.rows.get(customer.internal_id)?.score??null}/>}
+        </TableCell>
         {(["CAD Territory","Customer Location","Phone","Terms","Sales Rep"] as const).map(field=><TableCell key={field}>
           {field==="Terms" && fieldValue(customer,field)!=="?" ? <Badge variant="outline">{fieldValue(customer,field)}</Badge> : fieldValue(customer,field)}
         </TableCell>)}
