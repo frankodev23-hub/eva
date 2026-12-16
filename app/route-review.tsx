@@ -1,5 +1,7 @@
 "use client";
 
+import {ExtraReceiptsReview} from "./driver-extra-receipts";
+
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowDownUp, ClipboardCheck, Download, Eye, History, Paperclip } from "lucide-react";
 import { flexRender, getCoreRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
@@ -57,11 +59,12 @@ export function ReviewBadge({state}:{state:string|null}) {
 export function ReceivablesRouteWorkspace({companyId,deliveries}:{companyId:string;deliveries:React.ReactNode}) {
   return <Tabs defaultValue="tracking" className="min-w-0">
     <div className="min-w-0 max-w-full overflow-x-auto" style={{contain:"inline-size"}}><TabsList className="w-max">
-      <TabsTrigger value="tracking">Entregas</TabsTrigger><TabsTrigger value="sheets">Hojas de ruta</TabsTrigger><TabsTrigger value="review">Pendientes de revisión</TabsTrigger>
+      <TabsTrigger value="tracking">Entregas</TabsTrigger><TabsTrigger value="sheets">Hojas de ruta</TabsTrigger><TabsTrigger value="review">Pendientes de revisión</TabsTrigger><TabsTrigger value="extraReceipts">Cobros adicionales</TabsTrigger>
     </TabsList></div>
     <TabsContent value="tracking">{deliveries}</TabsContent>
     <TabsContent value="sheets"><RouteReviewTable companyId={companyId}/></TabsContent>
     <TabsContent value="review"><RouteReviewTable companyId={companyId} outstanding/></TabsContent>
+    <TabsContent value="extraReceipts"><ExtraReceiptsReview companyId={companyId}/></TabsContent>
   </Tabs>;
 }
 

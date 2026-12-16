@@ -20,6 +20,7 @@ export type ExactDocument = {
   customer: string; seller?: string | null; territory?: string | null; location?: string | null;
   status?: string | null; currency?: string | null; amount?: number | null; balance?: number | null;
   observedAppliedPayments?: number | null; observedPaymentApplications?: number | null;
+  verifiedSettlementDay?: string | null; verifiedDaysLate?: number | null;
   source?: string | null; terms?: string | null; created?: string | null; modified?: string | null; routeEligible: boolean; memo?: string | null;
 };
 type Detail = {

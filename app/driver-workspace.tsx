@@ -4,6 +4,7 @@ import { usePortalText } from "./account-menu";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { supabase, message } from "./client";
 import { submitEvent } from "./retry-event";
+import { ExtraReceiptForm, ExtraReceiptRouteSummary } from "./driver-extra-receipts";
 import { Bell, CalendarDays, Camera, ChevronDown, ChevronLeft, ChevronRight, Eye, LoaderCircle, MapPin, MessageCircle, MessageSquare, PackageCheck, Paperclip, Phone, RefreshCw, Route, Store, Truck, X } from "lucide-react";
 import { enUS, es } from "react-day-picker/locale";
 import { DatePicker, DateTimePicker } from "./ui/date-picker";
@@ -395,6 +396,13 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
       const pending = renderStops(false);
       return <section key={sheet} className="min-w-0 space-y-2">
         <h3 className="m-0 flex items-center gap-2 text-sm font-semibold"><Route className="size-4" />{stops[0].route || t("Hoja de ruta", "Route sheet")} <Badge variant="secondary">{stops.length}</Badge></h3>
+        {!future&&<ExtraReceiptRouteSummary key={day+":"+sheet} companyId={companyId} day={day} sheet={sheet} revision={revision}
+          methods={payments} routePayments={stops.reduce<Record<string,number>>((byMethod,stop)=>{
+            const report=deliveries.get(JSON.stringify([sheet,stop.row_key]));
+            if(report?.payment&&report.amount!=null&&Number(report.amount)>0)
+              byMethod[report.payment]=(byMethod[report.payment]??0)+Math.round(Number(report.amount)*100);
+            return byMethod;
+          },{})}/>}
         <div className="grid min-w-0 gap-2 lg:grid-cols-2">{pending}</div>
         {completed.length > 0 && <DriverStopGroup label={`${t("Entregas completadas","Completed deliveries")} · ${groups.filter((group) => group.completed).reduce((count, group) => count + group.indexes.length,0)}`}>
           {completed}
@@ -402,7 +410,7 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
       </section>;
     })}
     {!future && editing && <DeliveryEditor key={JSON.stringify([day,editing.sheet_id,editing.row_key])} companyId={companyId} day={day} stop={editing}
-      onClose={() => setEditing(undefined)} onSave={() => { setEditing(undefined); setRevision((value) => value + 1); }} />}
+      onClose={() => setEditing(undefined)} onExtraSaved={() => setRevision(value=>value+1)} onSave={() => { setEditing(undefined); setRevision((value) => value + 1); }} />}
     {customer && <DriverStopCard companyId={companyId} day={day} stop={customer} defaultNANP={account === "5616726"} onClose={() => setCustomer(undefined)} />}
   </section>;
 
@@ -800,8 +808,8 @@ async function deliveryEvidence(file: File): Promise<{ blob: Blob; name: string 
   } finally { image.close(); }
 }
 
-function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
-  companyId: string; day: string; stop: RouteStop; onClose: () => void; onSave: () => void;
+function DeliveryEditor({ companyId, day, stop, onClose, onSave, onExtraSaved }: {
+  companyId: string; day: string; stop: RouteStop; onClose: () => void; onSave: () => void; onExtraSaved: () => void;
 }) {
   const result = useDeliveries(companyId, day, stop.sheet_id);
   const existing = result?.rows.find(({ row_key }) => row_key === stop.row_key);
@@ -821,6 +829,7 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState("delivery");
   const [activityDirty, setActivityDirty] = useState(false);
+  const [extraDirty,setExtraDirty]=useState(false);
   const [confirming, setConfirming] = useState(false);
   const camera = useRef<HTMLInputElement>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -874,7 +883,7 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
   const requiresCollections=correction&&Boolean(editState?.legacy)&&(paid||Number(existing?.amount??0)>0);
   const editBlocked=correction&&Boolean(editState)&&!fullEdit&&!editState?.legacy;
   const deliveryEnabled=Boolean(result&&!result.error&&metadata!==undefined&&!requiresCollections&&!editBlocked&&(!correction||editState));
-  const dirty=activityDirty||outcome!==initialOutcome||notes!==initialNotes||payment!==initialPayment
+  const dirty=activityDirty||extraDirty||outcome!==initialOutcome||notes!==initialNotes||payment!==initialPayment
     ||(paid&&amount!==initialAmount)||reference!==(metadata?.reference??editState?.reference??"")||
     Boolean(reason||attachment||paymentStatusChoice||checkChoice||promiseChoice||failureChoice);
   const methodOptions = { cash: payments.cash, check: payments.check, transfer: payments.transfer, invoice: payments.invoice, other: payments.other };
@@ -1024,6 +1033,8 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave }: {
               </Field>}
               {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             </form>}
+            {day===today()&&result&&!result.error&&<ExtraReceiptForm companyId={companyId} day={day} sheet={stop.sheet_id} row={stop.row_key}
+              methods={methodOptions} prepareEvidence={deliveryEvidence} onSaved={onExtraSaved} onDirty={setExtraDirty}/>}
           </TabsContent>
           <TabsContent value="comments" forceMount className="data-[state=inactive]:hidden">
             {correction?<><p className="m-0 whitespace-pre-wrap break-words text-xs text-muted-foreground">{initialNotes}</p>

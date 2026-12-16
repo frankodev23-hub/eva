@@ -41,6 +41,12 @@ const value=(v:number|null|undefined,suffix="")=>v==null?"—":String(v)+suffix;
 const currency=(v:number|null|undefined)=>v==null?"—":money.format(v);
 const bandOf=(score:number|null|undefined,policy:Policy|null|undefined)=>score==null?undefined:policy?.settings.bands.find(([min])=>score>=min);
 const date=(v:string|null|undefined)=>v?new Intl.DateTimeFormat("es-US",{timeZone:"America/New_York",dateStyle:"medium"}).format(new Date(v)):"—";
+const evaluationDay = (v:string) => {
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(v))return "—";
+  const day=new Date(v+"T00:00:00Z");
+  return Number.isFinite(day.getTime())?new Intl.DateTimeFormat("es",{dateStyle:"medium",timeZone:"UTC"}).format(day):"—";
+};
+
 
 async function readObservations(companyId:string,customers:string[],signal?:AbortSignal) {
   if(!supabase||!customers.length)return {};
@@ -232,8 +238,16 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
         {policy.settings.factors.filter(([id])=>observed&&metrics?.factors[id]!=null).length} de {policy.settings.factors.length} factores con evidencia en la evaluación registrada.
       </span>
     </div>
-    <p className="m-0 text-xs text-muted-foreground">Política v{policy.version} · Evaluación {date(row?.evaluated_at)}
-      {metrics&&" · "+metrics.period_start+" – "+metrics.period_end}</p>
+    <dl className="m-0 grid gap-1 text-xs text-muted-foreground">
+      <div><dt className="inline font-medium">Período evaluado </dt><dd className="m-0 inline">
+        {metrics?.period_start&&metrics.period_end?`${evaluationDay(metrics.period_start)} – ${evaluationDay(metrics.period_end)}`:"Sin período registrado"}
+      </dd></div>
+      <div><dt className="inline font-medium">Última evaluación </dt><dd className="m-0 inline">{date(row?.evaluated_at)} · Política v{policy.version}</dd></div>
+      <div><dt className="inline font-medium">Documentos evaluables </dt><dd className="m-0 inline">{value(metrics?.documents??documents)}</dd></div>
+      <div><dt className="inline font-medium">Cobertura </dt><dd className="m-0 inline">
+        {row?.points!=null?"Evaluación registrada":documents!=null&&minimum!=null&&documents<minimum?"Documentación insuficiente":"Sin evaluación registrada"}
+      </dd></div>
+    </dl>
     <details><summary className="cursor-pointer text-sm font-medium">Factores financieros</summary>
       <ul className="m-0 list-none divide-y divide-border p-0">{policy.settings.factors.map(([id,label,weight,description])=>{
         const points=observed?metrics?.factors[id]:null;
@@ -441,7 +455,7 @@ export function FinancialScoreDashboard({companyId,onOpenCustomer}:{companyId:st
     if(!supabase||!data||exporting)return;
     setExporting(true);setExportError(false);
     try {
-      const rows=[["Cliente","EVA Score","Clasificación","EVA Confidence (%)","Saldo abierto","Saldo corriente","Saldo vencido","Porcentaje vencido","Antigüedad ponderada","Facturas evaluables","Fecha de referencia","Confiabilidad de la fuente","Vendedor","Ruta","Locación","Política"]];
+      const rows=[["Cliente","EVA Score","Clasificación","EVA Confidence (%)","Saldo abierto","Saldo corriente","Saldo vencido","Porcentaje vencido","Antigüedad ponderada","Facturas evaluables","Fecha de referencia","Confiabilidad de la fuente","Vendedor","Ruta","Locación","Política","Inicio del período","Fin del período"]];
       const typed:(string|number|null)[][]=[...rows];
       const filtered=await readAllFilteredRows();
       for(let offset=0;offset<filtered.length;offset+=100){
@@ -452,7 +466,7 @@ export function FinancialScoreDashboard({companyId,onOpenCustomer}:{companyId:st
         typed.push([row.name,row.points,bandOf(row.points,row.evaluated_policy)?.[1]??"Información insuficiente",
           row.metrics?.confidence??null,exposure?.open??null,exposure?.current??null,exposure?.overdue??null,
           exposure?.overduePercent??null,exposure?.age??null,exposure?.documents??null,exposure?.reference??null,
-          exposure?.source??null,row.seller,row.route,row.location,row.evaluated_policy?.version??null]);
+          exposure?.source??null,row.seller,row.route,row.location,row.evaluated_policy?.version??null,row.metrics?.period_start??null,row.metrics?.period_end??null]);
       }
       }
       const workbook=await tableWorkbook([{title:"Salud financiera",rows:typed}]);

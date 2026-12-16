@@ -107,6 +107,7 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
           {credit ? <TableHead className="hidden sm:table-cell text-right">{t("Aplicado","Applied")}</TableHead>
             : <TableHead className="hidden sm:table-cell text-right">{t("Aplicaciones de pago observadas","Observed payment applications")}</TableHead>}
           <TableHead className="text-right">{t("Saldo","Balance")}</TableHead>
+          {!credit && <TableHead className="hidden sm:table-cell">{t("Liquidación verificada","Verified settlement")}</TableHead>}
           <TableHead className="hidden sm:table-cell">{t("Estado","Status")}</TableHead>
           <TableHead><span className="sr-only">{t("Detalle","Details")}</span></TableHead>
         </TableRow></TableHeader>
@@ -129,6 +130,9 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
               <small className="block sm:hidden">{date}</small>
               <div className="sm:hidden">{state}</div>
               {!credit && <small className="block text-muted-foreground sm:hidden">{t("Vencimiento","Due date")}: {due}</small>}
+              {!credit && doc.verifiedSettlementDay&&<small className="block sm:hidden">
+                {t("Liquidación","Settlement")}: {doc.verifiedSettlementDay} · {doc.verifiedDaysLate===0?t("Puntual","On time"):`+${doc.verifiedDaysLate} ${t("días","days")}`}
+              </small>}
               {historical && <small className="block text-muted-foreground">{t("Historial comercial · saldo sin verificar","Sales history · balance unverified")}</small>}
               {operational && doc.status && <small className="block">NetSuite · {doc.status}</small>}
             </TableCell>
@@ -141,6 +145,11 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
               {credit && <small className="block sm:hidden">{t("Aplicado","Applied")} {money(applied)}</small>}
               {!credit && doc.observedAppliedPayments!=null && <small className="block sm:hidden">{t("Aplicaciones de pago observadas","Observed payment applications")} {money(doc.observedAppliedPayments)}</small>}
             </TableCell>
+            {!credit && <TableCell className="hidden sm:table-cell">
+              {doc.verifiedSettlementDay??"—"}{doc.verifiedSettlementDay&&<small className="block text-muted-foreground">
+                {doc.verifiedDaysLate===0?t("Puntual","On time"):`+${doc.verifiedDaysLate} ${t("días de atraso","days late")}`}
+              </small>}
+            </TableCell>}
             <TableCell className="hidden sm:table-cell">{state}</TableCell>
             <TableCell><Button variant="ghost" size="icon-sm" aria-label={`${t("Abrir","Open")} ${doc.number}`} onClick={()=>setDetail(doc)}><Eye/></Button></TableCell>
           </TableRow>;

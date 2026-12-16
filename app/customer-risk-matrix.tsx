@@ -34,10 +34,10 @@ export function CustomerRiskMatrix({points,onOpen,loadAll,filter,setFilter,obser
       const rowsWithEvidence=filterMatrixPoints(all,filter);
       const base=matrixExportRows(all,filter);
       const sheets=[{title:"Matriz de importancia y riesgo",rows:base.map((row,index)=>{
-        if(index===0)return [...row,"EVA Confidence (%)","Vendedor","Ruta","Locación","Evaluado","Confiabilidad"];
+        if(index===0)return [...row,"EVA Confidence (%)","Vendedor","Ruta","Locación","Evaluado","Inicio del período","Fin del período","Confiabilidad"];
         const item=rowsWithEvidence[index-1];
         return [...row,item.confidence??null,item.seller??null,item.route??null,item.location??null,
-          item.evaluated_at??null,item.reliability??null];
+          item.evaluated_at??null,item.period_start??null,item.period_end??null,item.reliability??null];
       })}];
       if(loadExposure){
         const rows:(string|number|null)[][]=[["Cliente","Saldo abierto observado","Saldo corriente","Saldo vencido","% vencido","Antiguedad","Facturas evaluables","Referencia","Fuente"]];
