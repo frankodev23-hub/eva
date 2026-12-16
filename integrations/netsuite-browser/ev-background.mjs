@@ -103,6 +103,15 @@ export function installBackground(download, probeSession) {
  waitUntil=0;
  const renewLease=()=>{if(!renewing)renewing=rpc(a,'ev_background_lease',{...base,holder,renew_only:true},10000).then(ok=>{if(!ok)leaseLost=true;}).catch(()=>{leaseLost=true;}).finally(()=>{renewing=null;});return renewing;};
  let lastGuard=0;const guard=async()=>{if(Date.now()-lastGuard>=5000){await renewLease();lastGuard=Date.now();}if(leaseLost)throw Error('Turno perdido; publicación cancelada');};
+ const refreshPreview=async()=>{
+  try{
+   await guard();
+   const changed=await rpc(a,'eva_score_preview_refresh',{c:a.company,h:holder},15000);
+   if(changed>0)await mutate(v=>({...v,log:[...v.log.slice(-999),new Date().toISOString()+' EVA Score · fichas actualizadas '+changed]}));
+  }catch{
+   await mutate(v=>({...v,log:[...v.log.slice(-999),new Date().toISOString()+' EVA Score · proyección pendiente, se reintentará en la siguiente rotación']}));
+  }
+ };
  if(source==='openCertificationScore'){
   const processed=await rpc(a,'eva_documentary_score_cycle',{c:a.company,h:holder,take:35},10000);
   scoreProbeDue=Date.now()+60000;
@@ -287,7 +296,11 @@ export function installBackground(download, probeSession) {
   if(!pendingCertification){
    certificationProbeDue=Date.now()+300000;
    const attempt=await rpc(a,'eva_open_cert_claim',{c:a.company,h:holder},2500);
-   if(!attempt){completed=true;return;}
+   if(!attempt){
+    await mutate(v=>({...v,financialProgress:{...v.financialProgress,company:a.company,probeAfter:certificationProbeDue}}));
+    await refreshPreview();
+    completed=true;return;
+   }
    pendingCertification={attempt,holder,started:Date.now(),captures:[]};
   }
   const {attempt,captures}=pendingCertification;
@@ -370,6 +383,7 @@ export function installBackground(download, probeSession) {
    pendingCertification=null;
    await clearBookmark();
    completed=true;
+   await refreshPreview();
   }catch(error){
    if(error!==deferred){
     const record=rejection??{attempt,rejectedAt:new Date().toISOString(),message:String(error.message).slice(0,300),
@@ -484,7 +498,7 @@ export function installBackground(download, probeSession) {
    if(leased&&!leaseLost&&a.company===cadOpenInvoicePolicy.companyId&&reconciliationSources.includes(source)){
     await mutate(v=>{
      const progress=v.financialProgress?.company===a.company?v.financialProgress:{company:a.company};
-     return {...v,financialProgress:{...progress,completed:{...progress.completed,[source]:completed?Date.now():0}}};
+     return {...v,financialProgress:{...progress,serverProbe:completed,completed:{...progress.completed,[source]:completed?Date.now():0}}};
     });
    }
    if(leased&&!leaseLost&&financialSources.includes(source)&&Object.keys(metrics).length){

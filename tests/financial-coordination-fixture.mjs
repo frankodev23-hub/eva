@@ -112,6 +112,19 @@ export async function coordinatedRecovery(db,read,c,h,zeroRun,balanceRun){
  assert.ok((await one("select count(*)::int n from private.eva_intelligence_snapshots where customer_id='20' and score is not null")).n>0);
  console.log({fixturePublicationMs:published-start});
  await zeroCohort(db,c,balanceRun,claim,publish,step);
+ await sql(`alter table eva_sync.document_exclusions add document_type text,add internal_id text;
+   create table eva_sync.open_balance_seen(company_id uuid,source text,last_seen_run uuid,internal_id text,amount_remaining text);`);
+ await sql(await read("supabase/migrations/20261216214000_eva_score_payment_behavior.sql"));
+ await sql(await read("supabase/migrations/20261216215000_eva_score_settled_behavior.sql"));
+ await sql(`update eva_sync.invoices set payload=payload||'{"terms":"Net 7"}' where payload->>'customer_id'='Z100';
+   update private.eva_open_cert_schedule set seeded_day=current_date-1;`);
+ await next();
+ for(let i=0;i<25;i++)if(await step()<35)break;
+ const adjusted=(await one("select metrics from private.eva_score_current where customer_id='Z100'")).metrics;
+ assert.equal(adjusted.payment_behavior_version,4);
+ assert.equal(adjusted.factors.timeliness,89);
+ assert.equal(adjusted.score,95);
+ assert.equal((await one("select metrics from private.eva_score_current where customer_id='Z101'")).metrics.factors.timeliness,undefined);
  await sql(await read("diagnostics/eva-financial-coordination-revert.sql"));
 }
 

@@ -680,7 +680,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
         <p>{t("La integración de NetSuite se administra en su propio apartado.", "Manage NetSuite in its own section.")}</p>
         <button type="button" className="secondary" onClick={() => setSettingsPane("netsuite")}>NetSuite</button>
       </Section>}
-      {settingsPane === "system" && <Section title={t("Sistema", "System")}><p>EVA 2.0.3</p></Section>}
+      {settingsPane === "system" && <Section title={t("Sistema", "System")}><p>EVA 2.0.4</p></Section>}
     </>}
     {panel === "route-catalog" && <RouteCatalogAdmin key={company.id} companyId={company.id} />}
     {isAdmin && panel === "presence" && <OnlineUsers key={id} companyId={id}/> }
