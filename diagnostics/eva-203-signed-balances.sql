@@ -1,8 +1,11 @@
 -- Use the exact financial snapshot and staged lots from the paired comparison.
 begin read only;
 set local statement_timeout='8s';
-with old_zero as (select v.customer_id k,v.company_id from private.eva_intelligence_snapshots v where company_id='32a84624-e9e4-45da-af42-e9446f8f45a9' and basis->>'zero_balance_confirmed'='true' and model='financial' and policy_version=2 and score is not null and source_run_id='9cc0945b-57d3-46b0-a860-f8848843029a'),
- cohort as (select k,company_id,(s.payload->>'balance')::numeric bal from old_zero z join eva_sync.staging_rows s using(company_id) where s.run_id='0631859f-0636-4167-a36e-e8e58e93da89' and s.row_key=jsonb_build_array(k) and (s.payload->>'balance')::numeric<>0) , lots as (select distinct on (source) source,run_id from eva_sync.publication_history where company_id='32a84624-e9e4-45da-af42-e9446f8f45a9' and source in ('creditMemos','payments','invoices','paymentApplications','customerBalances','unappliedPayments') and published_at<='2026-12-16 18:19:14.902723+00' order by source,published_at desc),
+with cad_company as materialized (
+ select id from public.companies
+ where netsuite_account='5616726' and lower(btrim(name))='cad import inc'
+), old_zero as (select v.customer_id k,v.company_id from private.eva_intelligence_snapshots v where company_id=(select id from cad_company) and basis->>'zero_balance_confirmed'='true' and model='financial' and policy_version=2 and score is not null and source_run_id='9cc0945b-57d3-46b0-a860-f8848843029a'),
+ cohort as (select k,company_id,(s.payload->>'balance')::numeric bal from old_zero z join eva_sync.staging_rows s using(company_id) where s.run_id='0631859f-0636-4167-a36e-e8e58e93da89' and s.row_key=jsonb_build_array(k) and (s.payload->>'balance')::numeric<>0) , lots as (select distinct on (source) source,run_id from eva_sync.publication_history where company_id=(select id from cad_company) and source in ('creditMemos','payments','invoices','paymentApplications','customerBalances','unappliedPayments') and published_at<='2026-12-16 18:19:14.902723+00' order by source,published_at desc),
 docs as (select k,bal,source,payload from cohort join eva_sync.staging_rows s using(company_id) join lots using(run_id) where payload->>'customer_id'=k)
 , checked as (
  select k,bal,

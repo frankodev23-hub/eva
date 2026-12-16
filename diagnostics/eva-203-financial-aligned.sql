@@ -1,9 +1,12 @@
 -- Run only for an ordinary aligned receipt. A blocked row has no simulation results.
 -- Historical recovery is null if the original staged cohort has expired.
 begin read only; set local enable_nestloop=off; set local datestyle='ISO, MDY';
-with receipt as materialized (
+with cad_company as materialized (
+ select id from public.companies
+ where netsuite_account='5616726' and lower(btrim(name))='cad import inc'
+), receipt as materialized (
  select a.evidence,a.run_id,a.published_at from public.companies c join private.eva_open_cert_attempts a on a.company_id=c.id join eva_sync.publication_history p on (p.company_id,p.source,p.run_id,p.published_at)=(c.id,'openInvoices',a.run_id,a.published_at) where c.netsuite_account='5616726' and lower(btrim(c.name))='cad import inc' and a.finished_at is not null
- and c.id='32a84624-e9e4-45da-af42-e9446f8f45a9'
+ and c.id=(select id from cad_company)
  and exists(select from eva_sync.publication_pilot op
     where (op.company_id,op.source,op.run_id,op.published_at)=(c.id,'openInvoices',a.run_id,a.published_at)
       and op.result=p.result)
@@ -13,7 +16,7 @@ with receipt as materialized (
    join eva_sync.sync_runs r on (r.company_id,r.source,r.id)=(p.company_id,p.source,p.run_id)
    join eva_sync.publication_history ph on (ph.company_id,ph.source,ph.run_id,ph.published_at)=
      (p.company_id,p.source,p.run_id,p.published_at)
-   where p.company_id='32a84624-e9e4-45da-af42-e9446f8f45a9' and p.source in ('customerBalances','invoices','creditMemos','payments',
+   where p.company_id=(select id from cad_company) and p.source in ('customerBalances','invoices','creditMemos','payments',
       'paymentApplications','openInvoices','openCreditMemos','unappliedPayments')
      and p.published_at between now()-interval '48 hours' and a.published_at
      and r.finished_at between now()-interval '48 hours' and now()
@@ -54,12 +57,12 @@ with receipt as materialized (
         and (e.company_id,e.document_type,e.internal_id)=(c.id,'invoice',d->>'internal_id')
         and e.origin='netsuite_saved_search_2890' and e.decision='confirmed'
         and e.effective_at<=a.published_at and e.last_review_at<=a.published_at))))
-), old_zero as (select v.customer_id k,v.company_id from private.eva_intelligence_snapshots v where company_id='32a84624-e9e4-45da-af42-e9446f8f45a9' and basis->>'zero_balance_confirmed'='true' and model='financial' and policy_version=2 and score is not null and source_run_id='9cc0945b-57d3-46b0-a860-f8848843029a'), cohort as (select k,company_id,(s.payload->>'balance')::numeric bal from old_zero z join eva_sync.staging_rows s using(company_id) where s.run_id='0631859f-0636-4167-a36e-e8e58e93da89' and s.row_key=jsonb_build_array(k) and (s.payload->>'balance')::numeric=0 and (s.payload->>'current_balance')::numeric=0 and (s.payload->>'overdue_balance')::numeric=0
+), old_zero as (select v.customer_id k,v.company_id from private.eva_intelligence_snapshots v where company_id=(select id from cad_company) and basis->>'zero_balance_confirmed'='true' and model='financial' and policy_version=2 and score is not null and source_run_id='9cc0945b-57d3-46b0-a860-f8848843029a'), cohort as (select k,company_id,(s.payload->>'balance')::numeric bal from old_zero z join eva_sync.staging_rows s using(company_id) where s.run_id='0631859f-0636-4167-a36e-e8e58e93da89' and s.row_key=jsonb_build_array(k) and (s.payload->>'balance')::numeric=0 and (s.payload->>'current_balance')::numeric=0 and (s.payload->>'overdue_balance')::numeric=0
 ), opened as materialized (
  select item->>0 id,item->>7 k,(case when btrim(item->>8) ~ '^(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4})$' and pg_input_is_valid(btrim(item->>8),'date') then btrim(item->>8)::date end) due,
  (case when btrim(item->>9) ~ '^(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4})$' and pg_input_is_valid(btrim(item->>9),'date') then btrim(item->>9)::date end) issued,(item->>5)::numeric/100 balance
  from receipt,jsonb_array_elements(evidence#>'{1,documents}') item
- where not exists(select from eva_sync.document_exclusions ex where ex.company_id='32a84624-e9e4-45da-af42-e9446f8f45a9' and ex.document_type='invoice' and ex.internal_id=item->>0)
+ where not exists(select from eva_sync.document_exclusions ex where ex.company_id=(select id from cad_company) and ex.document_type='invoice' and ex.internal_id=item->>0)
 ), inv as materialized (
  select i.internal_id id,i.payload->>'customer_id' k,i.payload->>'document_number' number,
  i.payload->>'currency' currency,(case when btrim(i.payload->>'transaction_date') ~ '^(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4})$' and pg_input_is_valid(btrim(i.payload->>'transaction_date'),'date') then btrim(i.payload->>'transaction_date')::date end) issued,
@@ -68,8 +71,8 @@ with receipt as materialized (
     and replace(btrim((i.payload->>'amount')),',','') ~ '^[+-]?([0-9]{1,14}(\.[0-9]{1,2})?|\.[0-9]{1,2})$'
     then replace(btrim((i.payload->>'amount')),',','')::numeric end) original,
  lower(btrim(i.payload->>'status'))='paid in full' and (i.payload->>'amount_remaining') ~ '^\+?(0+(\.0+)?|\.0+)$' paid
- from eva_sync.invoices i where exists(select from receipt) and i.company_id='32a84624-e9e4-45da-af42-e9446f8f45a9' and lower(btrim(i.payload->>'status')) in ('paid in full','open')
- and not exists(select from eva_sync.document_exclusions ex where ex.company_id='32a84624-e9e4-45da-af42-e9446f8f45a9' and ex.document_type='invoice' and ex.internal_id=i.internal_id)
+ from eva_sync.invoices i where exists(select from receipt) and i.company_id=(select id from cad_company) and lower(btrim(i.payload->>'status')) in ('paid in full','open')
+ and not exists(select from eva_sync.document_exclusions ex where ex.company_id=(select id from cad_company) and ex.document_type='invoice' and ex.internal_id=i.internal_id)
 ), days as (
  select k,issued from inv where original>0 union select k,issued from opened
 ), timeline as (
@@ -97,11 +100,11 @@ with receipt as materialized (
         and a.payload->>'transaction_type'='Payment' and a.applied_link_type='Payment' and a.payload->>'is_posting'='Yes'
         and a.payload->>'exchange_rate' ~ '^1(\.0+)?$' and nullif(a.line_unique_key,'') is not null
         and (case when btrim(a.payload->>'payment_date') ~ '^(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4})$' and pg_input_is_valid(btrim(a.payload->>'payment_date'),'date') then btrim(a.payload->>'payment_date')::date end)=(case when btrim(p.payload->>'transaction_date') ~ '^(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4})$' and pg_input_is_valid(btrim(p.payload->>'transaction_date'),'date') then btrim(p.payload->>'transaction_date')::date end)
-        and not exists(select from eva_sync.document_exclusions ex where ex.company_id='32a84624-e9e4-45da-af42-e9446f8f45a9' and ex.document_type='payment' and ex.internal_id=a.payment_id)
+        and not exists(select from eva_sync.document_exclusions ex where ex.company_id=(select id from cad_company) and ex.document_type='payment' and ex.internal_id=a.payment_id)
       ) is true admissible
     from docs d
-    join eva_sync.payment_applications a on (a.company_id,a.applied_transaction_id)=('32a84624-e9e4-45da-af42-e9446f8f45a9',d.id)
-    left join eva_sync.payments p on (p.company_id,p.internal_id)=('32a84624-e9e4-45da-af42-e9446f8f45a9',a.payment_id)
+    join eva_sync.payment_applications a on (a.company_id,a.applied_transaction_id)=((select id from cad_company),d.id)
+    left join eva_sync.payments p on (p.company_id,p.internal_id)=((select id from cad_company),a.payment_id)
     where d.issued between ((now() at time zone 'America/New_York')::date-interval '12 months')::date and (now() at time zone 'America/New_York')::date and d.due>=d.issued and d.original>0
   )
   , settled as (select a.id,a.issued,a.due,max(a.payment_day) paid
@@ -135,7 +138,7 @@ with receipt as materialized (
     join eva_sync.sync_runs br on (br.company_id,br.source,br.id)=(bp.company_id,bp.source,bp.run_id)
     join eva_sync.customer_balances b on (b.company_id,b.customer_id)=(bp.company_id,b.customer_id)
     left join eva_sync.staging_rows st on (st.company_id,st.run_id,st.row_key)=(bp.company_id,bp.run_id,jsonb_build_array(b.customer_id))
- where op.company_id='32a84624-e9e4-45da-af42-e9446f8f45a9' and op.source='openInvoices'
+ where op.company_id=(select id from cad_company) and op.source='openInvoices'
 ), policies(version,minimum) as (values (2,5),(3,3)
 ), hist as (
  select d.k,version,count(*) h,count(*) filter(where s.paid<=s.due) punctual from settled s join docs d using(id) cross join policies
@@ -157,9 +160,9 @@ with receipt as materialized (
  case when valid>0 and open_amount>0 and missing_due=0 then round(greatest(0,least(100,100*(1-age/120))),2)
  when open_amount is null and h>=minimum and z.aligned and z.fresh and z.zero_ok then 100 end aging,
  coalesce(missing_due,0)=0 and (version=2 or coalesce(state,'insufficient') not in ('inactive','insufficient')) ok
- from (select internal_id k from public.customers where company_id='32a84624-e9e4-45da-af42-e9446f8f45a9') customers
+ from (select internal_id k from public.customers where company_id=(select id from cad_company)) customers
  left join activity using(k) cross join policies left join hist using(k,version) left join exposure using(k,version)
- left join balances z using(k) left join private.eva_score_current v on v.company_id='32a84624-e9e4-45da-af42-e9446f8f45a9' and v.customer_id=customers.k
+ left join balances z using(k) left join private.eva_score_current v on v.company_id=(select id from cad_company) and v.customer_id=customers.k
  where exists(select from receipt)
 ), weighted as (
  select *,case when ok then (ratio is not null)::int*20+(aging is not null)::int*15+(timely is not null)::int*30 else 0 end confidence from basis
@@ -197,7 +200,7 @@ select now() evaluated_at,case when exists(select from receipt) then 'aligned' e
  (select count(*) from pairs where old_score is not null and score is null and a_score is not null and a_n<5) outside_window,
  (select jsonb_agg(t) from (select state,reason,sign(amount) balance_sign,count(*) n from pairs where prior_zero and old_score is not null group by 1,2,3)t) overlap,
  (select jsonb_agg(t) from (select version,count(*) filter(where score is null and state<>'inactive' and open_amount is null and h>=minimum and (aligned and fresh and zero_ok) is not true) needs_proof from proposed group by 1)t) awaiting,
- (select jsonb_object_agg(source,jsonb_build_array(run_id,published_at)) from eva_sync.publication_pilot where company_id='32a84624-e9e4-45da-af42-e9446f8f45a9' and source in ('invoices','payments','paymentApplications','openInvoices','customerBalances','creditMemos','unappliedPayments','openCreditMemos')) publications,
+ (select jsonb_object_agg(source,jsonb_build_array(run_id,published_at)) from eva_sync.publication_pilot where company_id=(select id from cad_company) and source in ('invoices','payments','paymentApplications','openInvoices','customerBalances','creditMemos','unappliedPayments','openCreditMemos')) publications,
  (select jsonb_agg(s order by stage) from summary s) comparison,
  (select jsonb_agg(t) from (select state,count(*) total,count(old_score) prior,count(a_score) a,count(score) b,
  count(*) filter(where score is null and old_score is not null and reason='exposure') pending from pairs group by state)t) activity,

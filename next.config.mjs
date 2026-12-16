@@ -21,6 +21,7 @@ export default function config(phase) {
     : undefined;
   return {
     turbopack: { root },
+    ...(!development ? { typescript: { tsconfigPath: "tsconfig.build.json" } } : {}),
     ...(localIdentity ? { distDir: ".next-eva-dev", env: { EVA_LOCAL_IDENTITY: localIdentity } } : {}),
     async headers() {
       const headers = [{ key: "Permissions-Policy", value: "camera=(self)" }];
