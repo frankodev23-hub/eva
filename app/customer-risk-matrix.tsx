@@ -85,7 +85,7 @@ export function CustomerRiskMatrix({points,onOpen,loadAll,filter,setFilter,obser
           {point.activity_state&&<span className="block text-xs text-muted-foreground">{financialActivityLabels[point.activity_state]}</span>}
           {exposure&&<span className="block text-xs text-muted-foreground">{money.format(exposure.open)} observado ? {exposure.source}</span>}
           <span className="block text-xs text-muted-foreground sm:hidden">{point.score==null?point.segment:`EVA Score ${point.score} · ${point.segment}`}</span>
-        </TableCell><TableCell><CommercialBadge score={point.commercial}/></TableCell><TableCell className="hidden sm:table-cell">{point.score??"Información insuficiente"}</TableCell><TableCell className="hidden sm:table-cell">{point.segment}</TableCell>
+        </TableCell><TableCell><CommercialBadge score={point.commercial}/></TableCell><TableCell className="hidden sm:table-cell">{point.score??(point.pending?"Pendiente de actualización":"Información insuficiente")}</TableCell><TableCell className="hidden sm:table-cell">{point.segment}</TableCell>
           <TableCell><Button variant="ghost" size="icon" onClick={()=>onOpen(point.id)} aria-label={"Abrir ficha de "+point.name}><Eye/></Button></TableCell>
         </TableRow>;})}</TableBody>
       </Table>

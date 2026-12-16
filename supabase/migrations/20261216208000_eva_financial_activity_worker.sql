@@ -29,6 +29,7 @@ declare
   factors text:=pg_get_functiondef('private.eva_score_attach_timeliness(jsonb,integer,integer,integer,jsonb)'::regprocedure);
   zero_base text:=pg_get_functiondef('private.eva_score_zero_base(jsonb,integer,boolean)'::regprocedure);
   anchor text;
+  guarded_v2 text;
 begin
   if strpos(factors,'greatest(5,')=0 then raise exception 'Expected existing document thresholds'; end if;
   if strpos(zero_base,'verified_history>=5')=0 then raise exception 'Expected zero exposure evidence threshold'; end if;
@@ -51,6 +52,17 @@ begin
 
   if strpos(worker,activation_guard)=0 then raise exception 'Missing score authorization guard'; end if;
   insert into private.eva_financial_activity_rollback values(worker);
+  -- Do not consume queue entries while an ordinary publication has overtaken
+  -- the receipt. A later matched receipt will enqueue its own evaluation.
+  anchor:='reliability:=case when evidence.certified_at';
+  if strpos(worker,anchor)=0 then raise exception 'Missing receipt boundary'; end if;
+  worker:=replace(worker,anchor,$sql$
+ if not exists(select from eva_sync.publication_pilot op
+   where (op.company_id,op.source,op.run_id,op.published_at)=
+     (c,'openInvoices',evidence.run_id,evidence.published_at)) then return 0; end if;
+ $sql$||anchor);
+  -- Keep the same publication guard on the v2 dispatch path.
+  guarded_v2:=worker;
   worker:=replace(worker,'public.eva_score_v2_step(','private.eva_score_activity_step(');
   worker:=replace(worker,'count_processed int:=0;', 'activity record; cycle_start date; count_processed int:=0;');
   worker:=replace(worker,'minimum_doc:=greatest(5,','minimum_doc:=greatest(3,');
@@ -109,8 +121,7 @@ begin
    on conflict do nothing;
 $sql$||anchor);
   execute worker;
-  select definition into strict worker from private.eva_financial_activity_rollback;
-  execute replace(worker,activation_guard,activation_guard||$sql$
+  execute replace(guarded_v2,activation_guard,activation_guard||$sql$
  if exists(select from private.eva_intelligence_policies p
    where (p.company_id,p.model,p.version)=(c,'financial',3) and p.approved_at<=now())
    and exists(select from private.eva_201_release_gates g

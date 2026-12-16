@@ -20,7 +20,8 @@ export function activeBillingResources(resources: readonly LogisticsResource[]):
 }
 
 export function billingLocationKey(location: string | null) {
-  return (location ?? "").split(":").at(-1)!.trim().toLowerCase().replace(/\s+/g, " ").replace(/\s*-\s*/g, "-");
+  return (location ?? "").normalize("NFKC").split(":").at(-1)!.trim().toLowerCase()
+    .replace(/\s+/g, " ").replace(/\s*[-‐‑–—]\s*/g, "-");
 }
 
 const names = new Intl.Collator("es", { sensitivity: "base", numeric: true });
@@ -29,6 +30,14 @@ export function driverLocationPriority(location: string | null, selectedLocation
   const key = billingLocationKey(location);
   if (!key) return 2;
   return selectedLocations.some((selected) => billingLocationKey(selected) === key) ? 0 : 1;
+}
+
+export function groupBillingDrivers(drivers: readonly BillingResource[], location: string) {
+  const groups: BillingResource[][] = [[], [], []];
+  for (const driver of billingResourceOptions(drivers, "driver", [location])) {
+    groups[driverLocationPriority(driver.territory, [location])].push(driver);
+  }
+  return groups.map((drivers, priority) => ({priority, drivers})).filter(group => group.drivers.length);
 }
 
 export function billingResourceOptions(

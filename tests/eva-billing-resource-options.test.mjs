@@ -1,6 +1,27 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {activeBillingResources,billingResourceOptions} from "../app/billing-resource-options.ts";
+import {activeBillingResources,billingResourceOptions,billingLocationKey,groupBillingDrivers} from "../app/billing-resource-options.ts";
+
+test("location keys normalize prefixes, spaces, case and typographic hyphens without merging site IDs",()=>{
+  assert.equal(billingLocationKey(" CAD LOCATIONS : 009 ‑ Nj "), "009-nj");
+  assert.notEqual(billingLocationKey("109-NJ"),billingLocationKey("009-NJ"));
+  assert.equal(billingLocationKey(null),"");
+});
+
+test("NJ drivers move together when NC is selected, keeping real locations and hiding empty groups",()=>{
+  const nj=["Luis","Francisco","JonCarlos","Rafaelito"].map(label=>({
+    label,display_name:label,kind:"driver",territory:"CAD LOCATIONS : 009-NJ",
+  }));
+  for(const [selection,priority] of [["011-NC",1],["009 - nj",0]]){
+    const groups=groupBillingDrivers([...nj,nj[0]],selection);
+    assert.deepEqual(groups.map(g=>g.priority),[priority]);
+    assert.equal(groups[0].drivers.length,4);
+    assert.ok(groups[0].drivers.every(d=>d.territory==="CAD LOCATIONS : 009-NJ"));
+  }
+  const mixed=groupBillingDrivers([...nj,{...nj[0],label:"NC",territory:"011-NC"},
+    {...nj[0],label:"unassigned",territory:null}],"011-NC");
+  assert.deepEqual(mixed.map(g=>[g.priority,g.drivers.length]),[[0,1],[1,4],[2,1]]);
+});
 
 test("billing keeps active drivers from the logistics catalog across locations", () => {
   const driver = (name, location, active = true) => ({kind:"driver",name,location,label:name,active});

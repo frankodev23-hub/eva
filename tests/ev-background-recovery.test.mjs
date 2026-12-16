@@ -2,11 +2,48 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installBackground} from '../integrations/netsuite-browser/ev-background.mjs';
 import {withAbort} from '../integrations/netsuite-browser/ev-session.mjs';
-import {financialSources} from '../integrations/netsuite-browser/ev-scheduler.mjs';
+import {financialSources,financialTurn,reconciliationSources} from '../integrations/netsuite-browser/ev-scheduler.mjs';
 import {reports} from '../integrations/netsuite-browser/ev-csv.mjs';
 
 const pilot='ev-sync-pilot', retry='ev-sync-retry';
 const response=(body,status=200)=>new Response(JSON.stringify(body),{status});
+
+test('a complete financial rotation gets a turn despite ordinary backlog, without bypassing intensive mode or cadence',()=>{
+ const now=Date.now(),ordinary='salesDetails';
+ const completed=Object.fromEntries(reconciliationSources.map(source=>[source,now]));
+ const state={mode:'normal',financialProgress:{completed}};
+ assert.equal(financialTurn(state,ordinary,now,0),'openCertificationCapture');
+ assert.equal(financialTurn(state,ordinary,now,now+1),ordinary);
+ assert.equal(financialTurn(state,'deletedRecords',now,0),'deletedRecords');
+ assert.equal(financialTurn({...state,mode:'intensive'},ordinary,now,0),ordinary);
+ for(const name of reconciliationSources){
+  completed[name]=0;
+  assert.equal(financialTurn(state,ordinary,now,0),ordinary);
+  completed[name]=now;
+ }
+});
+
+test('financial batches resume under the same scheduler after restart and stop on the last partial batch',async t=>{
+ const {cadOpenInvoicePolicy:{companyId:company}}=await import('../integrations/netsuite-browser/ev-open-invoice-certification.mjs');
+ const h=harness(t,{company,invoiceDue:true});
+ h.data.evBackground.financialProgress={company,drainUntil:Date.now()+300000};
+ let calls=0;
+ globalThis.fetch=async(url,opts)=>{
+  const rpc=url.split('/').at(-1);
+  if(rpc==='eva_documentary_score_cycle'){
+   assert.equal(JSON.parse(opts.body).take,35);
+   return response(++calls===1?35:4);
+  }
+  return response(true);
+ };
+ h.install(async()=>true);
+ await h.fire(pilot);
+ assert.ok(h.data.evBackground.financialProgress.drainUntil>Date.now());
+ h.install(async()=>true);
+ await h.fire(pilot);
+ assert.equal(calls,2);
+ assert.equal(h.data.evBackground.financialProgress.drainUntil,0);
+});
 
 function harness(t,{expired=false,invoiceDue=false,documentsDue=false,company="11111111-1111-4111-8111-111111111111"}={}){
  let now=Date.now();
@@ -356,6 +393,9 @@ test('a restarted documentary worker closes the same unbound attempt with its la
 test('four completed documentary captures bind before yielding to a newly due ordinary source',async t=>{
  const {cadOpenInvoicePolicy}=await import('../integrations/netsuite-browser/ev-open-invoice-certification.mjs');
  const h=harness(t,{company:cadOpenInvoicePolicy.companyId});
+ h.data.evBackground.financialProgress={company:cadOpenInvoicePolicy.companyId,
+  completed:Object.fromEntries(reconciliationSources.map(source=>[source,Date.now()]))};
+ h.data.evBackground.due.invoices=Date.now();
  const attempt='00000000-0000-4000-8000-000000000043';
  let downloads=0,publication;
  globalThis.fetch=async(url,options)=>{
@@ -380,6 +420,7 @@ test('four completed documentary captures bind before yielding to a newly due or
  await h.fire(pilot);
  assert.equal(downloads,4);
  assert.equal(publication?.attempt,attempt);
+ assert.ok(h.data.evBackground.financialProgress.drainUntil>Date.now());
  assert.deepEqual(publication.manifests.map(({report})=>report),[2895,2883,2883,2895]);
  assert.equal(h.data.evDocumentaryAttempt,undefined);
 });

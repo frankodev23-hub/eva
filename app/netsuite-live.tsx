@@ -8,7 +8,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { message, supabase } from "./client";
 import type { Transaction } from "./transaction-csv";
 import { catalogTerritories, useRouteCatalog } from "./route-catalog";
-import { billingResourceOptions, driverLocationPriority, type BillingResource } from "./billing-resource-options";
+import { billingResourceOptions, groupBillingDrivers, type BillingResource } from "./billing-resource-options";
 import { confirmOperation } from "./operation-feedback";
 import { InternalTab } from "./internal-tab";
 import { defaultSheetTitle, displayRouteDate, exportDocumentNumber, missingRouteFields, nextRouteDate, sheetDateSerial, routeAssignments, trailingInvoiceWeek } from "./route-export";
@@ -149,6 +149,12 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   const [sorting, setSorting] = useState(false);
   const [sortMessage, setSortMessage] = useState("");
   const [sortLocation, setSortLocation] = useState("");
+  const [previousTerritory, setPreviousTerritory] = useState(territory);
+  if (previousTerritory !== territory) {
+    setPreviousTerritory(territory);
+    setInvoiceTerritory(territory || "");
+    setSortLocation("");
+  }
   const zipStorageKey = `eva:route-zip:v1:${companyId}:${user}`;
   const [zipByLocation, setZipByLocation] = useState<Record<string, string>>({});
   const [zipInput, setZipInput] = useState("");
@@ -244,7 +250,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
   const { rows, header } = draft;
   const routeLocations = [...new Set([...invoiceTerritories, ...rows.flatMap((row) =>
     row.assignment?.location ? [row.assignment.location] : [])])];
-  const selectedLocation = sortLocation || territory || routeLocations[0] || "";
+  const selectedLocation = sortLocation || invoiceTerritory || territory || routeLocations[0] || "";
   const referenceZip = zipByLocation[key(selectedLocation)] ?? "";
 
   function saveReferenceZip(event: FormEvent<HTMLFormElement>) {
@@ -519,19 +525,20 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
 
   const { locations, routes, sellers } = routeAssignments(rows.map((row) => row.assignment));
   const resourceTerritories = locations.length ? locations : invoiceTerritory ? [invoiceTerritory] : [];
-  const driverTerritories = invoiceTerritory ? [invoiceTerritory] : resourceTerritories;
+  const groupLabels = [
+    t("Conductores de esta locación", "Drivers at this location"),
+    t("Conductores de otras locaciones", "Drivers at other locations"),
+    t("Conductores sin locación", "Drivers without a location"),
+  ];
+  const driverGroups = groupBillingDrivers(entries, selectedLocation)
+    .map(({priority, drivers}) => ({label: groupLabels[priority], drivers}));
   const resourceOptions = {
-    driver: billingResourceOptions(entries, "driver", driverTerritories),
+    driver: driverGroups.flatMap(group => group.drivers),
     vehicle: billingResourceOptions(entries, "vehicle", resourceTerritories),
   };
   const resourceName = (name: string, location: string | null) => `${name} — ${location?.trim() || t("Sin locación", "No location")}`;
   const resourceOption = (entry: BillingResource) =>
     <option key={entry.label} value={entry.label}>{resourceName(entry.display_name, entry.territory)}</option>;
-  const driverGroups = [
-    t("Locación seleccionada", "Selected location"), t("Otras locaciones", "Other locations"), t("Sin locación", "No location"),
-  ].map((label, priority) => ({
-    label, drivers: resourceOptions.driver.filter((entry) => driverLocationPriority(entry.territory, driverTerritories) === priority),
-  }));
   const routeHeader = {
     ...header, territory: locations.join(", "), route: header.route || routes.join(", "), sellers: header.sellers || sellers.join(", "),
   };
@@ -614,7 +621,10 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
           <option value="INVOICE">{t("Facturas", "Invoices")}</option>
           <option value="CREDIT">{t("Créditos", "Credits")}</option>
         </select></label>
-        <label>{t("Territorio", "Territory")}<select value={invoiceTerritory} onChange={(event) => setInvoiceTerritory(event.target.value)}>
+        <label>{t("Territorio", "Territory")}<select value={invoiceTerritory} onChange={(event) => {
+          setInvoiceTerritory(event.target.value);
+          setSortLocation("");
+        }}>
           <option value="">{t("Todos los territorios", "All territories")}</option>
           {invoiceTerritories.map((name) => <option key={name}>{name}</option>)}
         </select></label>

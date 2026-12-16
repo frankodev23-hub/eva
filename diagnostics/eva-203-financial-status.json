@@ -1,0 +1,64 @@
+{
+  "alignedCheck": {
+    "evaluated_at": "2026-12-16 18:44:07.974878+00",
+    "status": "blocked",
+    "matched": null,
+    "retained_cohort": 708,
+    "recovered_zero": null,
+    "unscored_noninactive": 0,
+    "unscored_inactive": 0,
+    "outside_window": 0,
+    "overlap": null,
+    "awaiting": null,
+    "publications": {
+      "invoices": [
+        "50be3b63-eb3f-4ba0-bdd6-4a62835a0562",
+        "2026-12-16T18:28:07.027008+00:00"
+      ],
+      "payments": [
+        "db892ae1-2075-4351-9086-e50535f013a4",
+        "2026-12-16T18:28:11.149108+00:00"
+      ],
+      "creditMemos": [
+        "d1b3f099-83d3-4945-b29e-a4e557eaf89d",
+        "2026-12-16T18:28:09.156047+00:00"
+      ],
+      "openInvoices": [
+        "0ae29a99-d248-4823-bada-0f96827fcb3b",
+        "2026-12-16T18:28:48.187819+00:00"
+      ],
+      "openCreditMemos": [
+        "d767e8e8-d8db-4ff3-98b6-c78656d80438",
+        "2026-12-16T18:29:14.532437+00:00"
+      ],
+      "customerBalances": [
+        "8de43e4a-4468-4aa1-affd-91c9e93c81ff",
+        "2026-12-16T18:28:03.034304+00:00"
+      ],
+      "unappliedPayments": [
+        "3d5a2471-ff7c-4410-bf4a-00131c65b7f1",
+        "2026-12-16T18:28:54.592211+00:00"
+      ],
+      "paymentApplications": [
+        "71586592-6903-4ae7-9730-a860a7371887",
+        "2026-12-16T18:28:13.580498+00:00"
+      ]
+    },
+    "comparison": null,
+    "activity": null,
+    "losses": null,
+    "balances": null,
+    "confidence": null
+  },
+  "balances": [
+    {
+      "original": 708,
+      "zero": 707,
+      "positive": 1,
+      "negative": 0,
+      "linked": 708,
+      "matching_invoice": 1,
+      "balance_at": "2026-12-16 18:28:03.034304+00"
+    }
+  ]
+}

@@ -1,0 +1,291 @@
+{
+  "evaluated_at": "2026-12-16 18:19:14.902723+00",
+  "unscored_noninactive": 2560,
+  "unscored_inactive": 280,
+  "outside_window": 0,
+  "overlap": [
+    {
+      "n": 26,
+      "state": "reactivated",
+      "reason": "restart",
+      "balance_sign": 0
+    },
+    {
+      "n": 4,
+      "state": "active",
+      "reason": "exposure",
+      "balance_sign": -1
+    },
+    {
+      "n": 11,
+      "state": "active",
+      "reason": "exposure",
+      "balance_sign": 1
+    },
+    {
+      "n": 610,
+      "state": "active",
+      "reason": "exposure",
+      "balance_sign": 0
+    },
+    {
+      "n": 32,
+      "state": "reactivated",
+      "reason": "exposure",
+      "balance_sign": 0
+    },
+    {
+      "n": 39,
+      "state": "inactive",
+      "reason": "inactive",
+      "balance_sign": 0
+    },
+    {
+      "n": 1,
+      "state": "new",
+      "reason": "exposure",
+      "balance_sign": 0
+    }
+  ],
+  "awaiting": [
+    {
+      "version": 3,
+      "needs_proof": 913
+    },
+    {
+      "version": 2,
+      "needs_proof": 829
+    }
+  ],
+  "publications": {
+    "invoices": [
+      "77d0d4de-1b56-44a9-82dd-5ff553ee2de8",
+      "2026-12-16T18:15:41.709742+00:00"
+    ],
+    "payments": [
+      "688aa757-e565-48c7-80df-d08fff234adf",
+      "2026-12-16T18:15:46.21755+00:00"
+    ],
+    "openInvoices": [
+      "47616a9e-1796-4964-86f5-41fb5ac9ab0e",
+      "2026-12-16T18:15:39.510992+00:00"
+    ],
+    "customerBalances": [
+      "0631859f-0636-4167-a36e-e8e58e93da89",
+      "2026-12-16T18:14:57.976031+00:00"
+    ],
+    "paymentApplications": [
+      "046c308d-2a23-45c3-a68f-30f93e6affb2",
+      "2026-12-16T18:15:48.42072+00:00"
+    ]
+  },
+  "comparison": [
+    {
+      "up": 0,
+      "c35": 81,
+      "c65": 915,
+      "low": 495,
+      "mid": 222,
+      "down": 0,
+      "high": 279,
+      "lost": 723,
+      "same": 996,
+      "stage": "A",
+      "total": 4632,
+      "gained": 0,
+      "evaluated": 996
+    },
+    {
+      "up": 11,
+      "c35": 52,
+      "c65": 1002,
+      "low": 545,
+      "mid": 225,
+      "down": 60,
+      "high": 284,
+      "lost": 15,
+      "same": 910,
+      "stage": "B",
+      "total": 4632,
+      "gained": 73,
+      "evaluated": 1054
+    },
+    {
+      "up": 0,
+      "c35": 81,
+      "c65": 1638,
+      "low": 972,
+      "mid": 376,
+      "down": 0,
+      "high": 371,
+      "lost": 0,
+      "same": 1719,
+      "stage": "H",
+      "total": 4632,
+      "gained": 0,
+      "evaluated": 1719
+    },
+    {
+      "up": 11,
+      "c35": 52,
+      "c65": 1002,
+      "low": 545,
+      "mid": 225,
+      "down": 60,
+      "high": 284,
+      "lost": 738,
+      "same": 910,
+      "stage": "HB",
+      "total": 4632,
+      "gained": 73,
+      "evaluated": 1054
+    }
+  ],
+  "activity": [
+    {
+      "a": 5,
+      "b": 0,
+      "prior": 44,
+      "state": "inactive",
+      "total": 324,
+      "pending": 0
+    },
+    {
+      "a": 961,
+      "b": 1021,
+      "prior": 1586,
+      "state": "active",
+      "total": 1936,
+      "pending": 625
+    },
+    {
+      "a": 0,
+      "b": 0,
+      "prior": 0,
+      "state": "insufficient",
+      "total": 2029,
+      "pending": 0
+    },
+    {
+      "a": 1,
+      "b": 10,
+      "prior": 2,
+      "state": "new",
+      "total": 86,
+      "pending": 1
+    },
+    {
+      "a": 29,
+      "b": 23,
+      "prior": 87,
+      "state": "reactivated",
+      "total": 257,
+      "pending": 32
+    }
+  ],
+  "losses": [
+    {
+      "a": 5,
+      "total": 5,
+      "annual": 5,
+      "reason": "inactive",
+      "prior_zero": false
+    },
+    {
+      "a": 0,
+      "total": 39,
+      "annual": 39,
+      "reason": "inactive",
+      "prior_zero": true
+    },
+    {
+      "a": 0,
+      "total": 26,
+      "annual": 26,
+      "reason": "restart",
+      "prior_zero": true
+    },
+    {
+      "a": 0,
+      "total": 658,
+      "annual": 658,
+      "reason": "exposure",
+      "prior_zero": true
+    },
+    {
+      "a": 10,
+      "total": 10,
+      "annual": 10,
+      "reason": "restart",
+      "prior_zero": false
+    }
+  ],
+  "balances": [
+    {
+      "n": 4,
+      "sign": -1,
+      "fresh": true,
+      "linked": true,
+      "aligned": false,
+      "zero_ok": false
+    },
+    {
+      "n": 11,
+      "sign": 1,
+      "fresh": true,
+      "linked": true,
+      "aligned": false,
+      "zero_ok": false
+    },
+    {
+      "n": 708,
+      "sign": 0,
+      "fresh": true,
+      "linked": true,
+      "aligned": false,
+      "zero_ok": true
+    }
+  ],
+  "confidence": [
+    {
+      "total": 876,
+      "version": 2,
+      "confidence": 30
+    },
+    {
+      "total": 2586,
+      "version": 3,
+      "confidence": 0
+    },
+    {
+      "total": 2618,
+      "version": 2,
+      "confidence": 0
+    },
+    {
+      "total": 1002,
+      "version": 3,
+      "confidence": 65
+    },
+    {
+      "total": 913,
+      "version": 3,
+      "confidence": 30
+    },
+    {
+      "total": 223,
+      "version": 2,
+      "confidence": 35
+    },
+    {
+      "total": 131,
+      "version": 3,
+      "confidence": 35
+    },
+    {
+      "total": 915,
+      "version": 2,
+      "confidence": 65
+    }
+  ]
+}

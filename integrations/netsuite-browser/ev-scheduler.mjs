@@ -1,6 +1,17 @@
 export const intervals = Object.freeze({openInvoices:5,openCreditMemos:5,unappliedPayments:5,customers:30,invoices:5,creditMemos:5,payments:5,salesDetails:2,items:30,inventory:5,customerBalances:5,paymentApplications:5,salesOrders:5,fulfillments:5});
 export const financialSources = Object.freeze(["customerBalances","customers","invoices","creditMemos","payments","paymentApplications","unappliedPayments","openInvoices","openCreditMemos"]);
 export const backgroundSources = Object.freeze([...financialSources,"items","inventory","salesDetails"]);
+// A completed rotation is a scheduling hint only. The database checks each receipt.
+export const reconciliationSources = financialSources.filter(name=>name!=="customers");
+export function financialTurn(state, ordinary, now, probeDue) {
+ const progress=state.financialProgress;
+ if(ordinary==="deletedRecords" || state.mode==="intensive" || !progress) return ordinary;
+ if(progress.drainUntil>now && (progress.retryAt??0)<=now) return "openCertificationScore";
+ if(now>=probeDue && now>=(progress.probeAfter??0) &&
+   reconciliationSources.every(name=>progress.completed?.[name]>now-2*intervals[name]*60000))
+   return "openCertificationCapture";
+ return ordinary;
+}
 const incremental = new Set(["invoices","creditMemos","payments","paymentApplications","salesDetails"]);
 export function nextBackgroundSource(state, now) {
  const due=state.due??{};
