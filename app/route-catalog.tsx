@@ -17,8 +17,11 @@ export type CatalogEntry = {
 export function useRouteCatalog(companyId: string) {
   const [entries, setEntries] = useState<CatalogEntry[]>([]);
   const [error, setError] = useState("");
+  const request = useRef(0);
   const reload = useCallback(async () => {
+    const id = ++request.current;
     const result = await supabase!.rpc("eva_logistics_picker", { c: companyId });
+    if (request.current !== id) return;
     if (result.error) setError(result.error.message);
     else {
       setEntries((result.data as CatalogEntry[]).filter((entry) =>
@@ -26,7 +29,19 @@ export function useRouteCatalog(companyId: string) {
       setError("");
     }
   }, [companyId]);
-  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === "visible") void reload(); };
+    void reload();
+    const timer = window.setInterval(refresh, 20_000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      ++request.current;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [reload]);
   return { entries, error, reload };
 }
 

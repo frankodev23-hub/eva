@@ -190,9 +190,13 @@ export function matrixSegment(commercial:number|null,score:number|null):"Estrat√
   return "Seguimiento";
 }
 
+export const financialActivityLabels:Record<string,string>={new:"Cliente nuevo",active:"Cliente activo",
+  reactivated:"Cliente reactivado",inactive:"Cliente inactivo",insufficient:"Informaci?n insuficiente"};
+
 export type MatrixPoint={id:string;name:string;score:number|null;commercial:number;
   confidence?:number|null;seller?:string|null;route?:string|null;location?:string|null;
-  evaluated_at?:string|null;reliability?:string|null;period_start?:string|null;period_end?:string|null};
+  evaluated_at?:string|null;reliability?:string|null;period_start?:string|null;period_end?:string|null;
+  activity_state?:string|null;first_purchase?:string|null;last_purchase?:string|null};
 export const unknownFinancialRisk="Pendiente de evaluaci√≥n financiera";
 
 export function filterMatrixPoints(points:MatrixPoint[],filter:string){

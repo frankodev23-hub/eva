@@ -10,7 +10,7 @@ import styles from "./credit-workspace.module.css";
 type Cell = string | number | null;
 type PhMovement = "all" | "credit" | "return";
 type Category = "PH" | "GNA" | "Mix";
-export type MonthlyReportLine = { key: string; category: Category; cells: Cell[]; read_only?: boolean };
+export type MonthlyReportLine = { key: string; category: Category; cells: Cell[]; read_only?: boolean; netsuite?: { location?: string | null } };
 type ReferenceRow = { key: string; category: Category; product: string; upc: string; quantity: number; lot: string; expiry: string | null };
 type AuditRow = { key: string; category: Category; product: string; expiry: string | null; lot: string | null; day: string | null; document: string | null; location: string | null; source: string };
 type MonthlyReport = { credits: number; locations: string[]; rows: MonthlyReportLine[] };
@@ -77,7 +77,13 @@ export function CreditMonthlyReports({ companyId, token, dashboard, userLocation
       .then(({data,error}) => {
         if (ctrl.signal.aborted) return;
         if (error) setError(error.message);
-        else setCurrent({month,location,data});
+        else {
+          const report = data as MonthlyReport;
+          setCurrent({month,location,data:{...report, rows:report.rows.map(row =>
+            midway(row.category) && row.cells.length===8
+              ? {...row,cells:[...row.cells.slice(0,7),row.netsuite?.location??null,row.cells[7]]}
+              : row)}});
+        }
       });
     return () => ctrl.abort();
   },[companyId,month,targetMonth,location,revision]);
@@ -289,7 +295,7 @@ export function CreditMonthlyReports({ companyId, token, dashboard, userLocation
       {rows.length ? <div className="table-scroll"><table>
         <thead><tr>{headings[category].map((label) => <th scope="col" key={label}>{label}</th>)}<th>Acción</th></tr></thead>
         <tbody>{rows.map((row) => <tr key={row.key}>
-          {(midway(row.category) && row.cells.length === 8 ? [...row.cells.slice(0,7), null, row.cells[7]] : row.cells).map((cell,index) => <td key={index}>{cell ?? "—"}</td>)}
+          {row.cells.map((cell,index) => <td key={index}>{cell ?? "—"}</td>)}
           <td><ActionTooltip label={row.read_only ? "Editar en el crédito original; fila consolidada" : undefined}><button type="button" className="secondary" aria-label="Editar vencimiento o lote"
             disabled={row.read_only} onClick={() => { setError(""); setEditing(row); }}><Icon name="edit" /></button></ActionTooltip></td>
         </tr>)}</tbody>

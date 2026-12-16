@@ -134,9 +134,12 @@ export function GlobalSearch({ company, sellerOnly = false, context = "general",
     "--search-viewport-height": `${viewport.height}px`,
   } as React.CSSProperties : undefined;
   return <>
-    <Button type="button" variant="ghost" className="w-9 justify-start gap-2 px-2 text-muted-foreground md:h-8 md:w-full md:bg-muted"
+    <Button type="button" variant="ghost" className="w-full min-w-0 justify-start gap-1.5 bg-muted px-2 text-muted-foreground md:h-8 md:gap-2"
       aria-haspopup="dialog" aria-label={t("Buscar en EVA", "Search EVA")} onClick={() => setOpen(true)}>
-      <Icon name="search"/><span className="hidden truncate text-xs md:inline">{t("Buscar clientes, INV o CM", "Search customers, INV or CM")}</span>
+      <Icon name="search"/><span className="min-w-0 truncate text-xs">
+        <span className="md:hidden">{t("Buscar facturas, clientes…", "Search invoices, customers…")}</span>
+        <span className="hidden md:inline">{t("Buscar clientes, INV o CM", "Search customers, INV or CM")}</span>
+      </span>
     </Button>
     <CommandDialog title={t("Buscar en EVA", "Search EVA")} description={t("Busca clientes, facturas y créditos.", "Search customers, invoices and credits.")}
       open={open} onOpenChange={setOpen} shouldFilter={false} contentStyle={viewportStyle} className="eva-command sm:max-w-[48rem]">

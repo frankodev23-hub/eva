@@ -69,9 +69,9 @@ function Header({ authenticated, search, account }: { authenticated: boolean; se
     {authenticated && <ActionTooltip label={menuLabel}><SidebarTrigger ref={sidebarTrigger} type="button"
       aria-expanded={isMobile ? openMobile : open}
       aria-label={menuLabel}/></ActionTooltip>}
-    {(!authenticated || isMobile) && <PortalBrand/>}
-    <div className="eva-chrome-search ml-auto min-w-0 md:ml-0 md:flex-1 md:max-w-[27rem]">{search}</div>
-    <div className="flex min-w-0 items-center gap-1 md:ml-auto">
+    {!authenticated && <PortalBrand/>}
+    <div className="eva-chrome-search min-w-0 flex-1 md:max-w-[27rem]">{search}</div>
+    <div className="flex shrink-0 items-center gap-1 md:ml-auto">
       {account}
     </div>
   </header>;
