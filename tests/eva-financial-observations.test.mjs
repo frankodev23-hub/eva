@@ -1,4 +1,4 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {test} from "node:test";
 import {PGlite} from "@electric-sql/pglite";
@@ -9,7 +9,7 @@ test("fresh provisional observations are scoped and available without a score po
   const run="00000000-0000-4000-8000-000000000002";
   try{
     await db.exec(`
-      create role authenticated;create role anon;
+      create role authenticated;create role anon;create role service_role;
       create schema private;create schema eva_sync;
       create table eva_sync.publication_pilot(company_id uuid,source text,run_id uuid,published_at timestamptz,result jsonb);
       create table private.eva_open_cert_attempts(company_id uuid,run_id uuid,published_at timestamptz,certified_at timestamptz,attestation jsonb,finished_at timestamptz,reasons text[]);
@@ -43,6 +43,18 @@ test("fresh provisional observations are scoped and available without a score po
     assert.equal(result["10"].reliability,"provisional");
     assert.equal(result["10"].observed_only,true);
     assert.deepEqual(await observe(run),{});
+    await db.exec(await readFile(new URL("../supabase/migrations/20261216198000_eva_observed_debt_aging.sql",import.meta.url),"utf8"));
+    const aging=(await observe())["10"];
+    assert.deepEqual(aging.aging,[0,50.5,0,0,0,0,0]);
+    assert.equal(aging.open_count,1);
+    assert.equal(aging.overdue_count,1);
+    await db.exec(`update eva_sync.invoices set payload=payload-'due_date' where internal_id='11'`);
+    const unknown=(await observe())["10"];
+    assert.deepEqual(unknown.aging,[0,0,0,0,0,0,50.5]);
+    assert.equal(unknown.overdue,null);
+    assert.deepEqual(await observe(run),{});
+    await db.exec(await readFile(new URL("../diagnostics/eva-observed-debt-aging-revert.sql",import.meta.url),"utf8"));
+    assert.equal((await observe())["10"].aging,undefined);
     await db.exec("set test.role='driver'");
     await assert.rejects(observe(),error=>error.code==="42501");
     await db.exec("reset test.role; update eva_sync.publication_pilot set published_at=now()-interval '49 hours'");

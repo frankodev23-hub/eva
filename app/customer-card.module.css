@@ -95,3 +95,18 @@
   .tabList button[data-slot="tabs-trigger"] { min-width: 0; min-height: 2rem; height: auto; padding: .25rem .2rem; font-size: .72rem; line-height: 1.15; white-space: normal; }
   .tabList button[data-slot="tabs-trigger"] span { min-width: 0; overflow-wrap: anywhere; }
 }
+
+.assessmentGrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; align-items: start; min-width: 0; }
+.assessmentFull { grid-column: 1 / -1; }
+.assessmentGauge { width: min(100%, 14rem); margin: .2rem auto; display: grid; gap: .15rem; text-align: center; }
+.assessmentGauge > svg, .assessmentHistory > svg { display: block; width: 100%; height: auto; }
+.assessmentCaption { display: grid; gap: .2rem; }
+.assessmentPoints { font-size: 2rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.assessmentHistory { margin: .45rem 0 0; max-width: 25rem; display: grid; gap: .3rem; }
+@media (min-width: 900px) {
+  .assessmentGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .assessmentGauge svg { animation: assessment-appear .2s ease-out; }
+}
+@keyframes assessment-appear { from { opacity: .65; } to { opacity: 1; } }

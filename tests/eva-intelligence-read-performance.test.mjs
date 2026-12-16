@@ -68,11 +68,17 @@ test("financial read preserves its contract and commercial matrix reads persiste
     assert.deepEqual(await score(),before);
     await db.exec("reset role");
     await db.exec(await read("supabase/migrations/20261216177000_eva_score_v2_read.sql"));
+    await db.exec(await read("supabase/migrations/20261216199000_eva_matrix_combined_filters.sql"));
     await db.exec("set role authenticated");
     assert.deepEqual(await score(),before);
 
     assert.equal((await score('1')).evaluated,1);
     assert.equal((await matrix()).matched,107);
+    const filtered=(c,opts)=>value("select eva_commercial_matrix_filtered($1,'all','',0,'Todos',$2)",[c,opts]);
+    assert.equal((await filtered(company,{seller:"asignado",route:"paterson",location:"jersey",commercialMin:75})).matched,106);
+    assert.equal((await filtered(company,{scoreMin:75})).matched,1);
+    assert.equal((await filtered(company,{scoreMin:75,location:"nueva york"})).matched,0);
+    await assert.rejects(filtered(other,{}),{code:"42501"});
     assert.equal((await matrix()).rows.length,100);
     assert.equal((await matrix(1)).rows.length,7);
     assert.equal((await matrix(0,'nueva york')).matched,0);
@@ -96,9 +102,11 @@ test("financial read preserves its contract and commercial matrix reads persiste
     await assert.rejects(value("select eva_commercial_matrix($1,'all','',0,'Todos')",[other]),{code:"42501"});
     await login(1);
     await assert.rejects(matrix(),{code:"42501"});
+    await assert.rejects(filtered(company,{}),{code:"42501"});
     await assert.rejects(score(),{code:"42501"});
     await assert.rejects(factors("1"),{code:"42501"});
     await db.exec("reset role;");
+    await db.exec(await read("diagnostics/eva-matrix-combined-filters-revert.sql"));
     await db.exec(await read("diagnostics/eva-score-v2-read-revert.sql"));
     await db.exec(await read("diagnostics/eva-commercial-factors-read-revert.sql"));
     await db.exec(await read("diagnostics/eva-intelligence-read-performance-revert.sql"));

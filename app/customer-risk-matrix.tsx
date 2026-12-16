@@ -31,12 +31,19 @@ export function CustomerRiskMatrix({points,onOpen,loadAll,filter,setFilter,obser
     setExporting(true);setError(false);
     try{
       const all=await loadAll();
-      const sheets=[{title:"Matriz de importancia y riesgo",rows:matrixExportRows(all,filter)}];
+      const rowsWithEvidence=filterMatrixPoints(all,filter);
+      const base=matrixExportRows(all,filter);
+      const sheets=[{title:"Matriz de importancia y riesgo",rows:base.map((row,index)=>{
+        if(index===0)return [...row,"EVA Confidence (%)","Vendedor","Ruta","Locación","Evaluado","Confiabilidad"];
+        const item=rowsWithEvidence[index-1];
+        return [...row,item.confidence??null,item.seller??null,item.route??null,item.location??null,
+          item.evaluated_at??null,item.reliability??null];
+      })}];
       if(loadExposure){
         const rows:(string|number|null)[][]=[["Cliente","Saldo abierto observado","Saldo corriente","Saldo vencido","% vencido","Antiguedad","Facturas evaluables","Referencia","Fuente"]];
         try{
-          const observed=await loadExposure(all.map(point=>point.id));
-          for(const point of all){
+          const observed=await loadExposure(rowsWithEvidence.map(point=>point.id));
+          for(const point of rowsWithEvidence){
             const item=financialExposure(observed[point.id]);
             if(item)rows.push([point.name,item.open,item.current,item.overdue,item.overduePercent,item.age,item.documents,item.reference,item.source]);
           }

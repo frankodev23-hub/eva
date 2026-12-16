@@ -4,11 +4,12 @@ import { useEffect, useState } from "react";
 import { ChartNoAxesCombined, Download, Eye, HeartPulse, Info } from "lucide-react";
 import { Cell, Pie, PieChart } from "recharts";
 import { supabase } from "./client";
-import { financialExposure, type FinancialObservation } from "./financial-exposure";
+import { financialExposure, observedDebtAging, type FinancialObservation } from "./financial-exposure";
 import { CustomerStatusFilter, type CustomerStatus } from "./customer-status";
 import { CustomerRiskMatrix, type MatrixPoint } from "./customer-risk-matrix";
-import { CommercialBadge, CommercialMethodology, commercialFactors } from "./commercial-methodology";
-import { commercialProposal } from "./customer-financial-intelligence";
+import { CommercialMethodology, commercialFactors } from "./commercial-methodology";
+import { AssessmentFactor, AssessmentHistory, ScoreGauge } from "./customer-assessment-gauge";
+import { commercialBands, commercialProposal } from "./customer-financial-intelligence";
 import { readCommercialFactors, readCommercialHistory, useCommercial } from "./commercial-reader";
 import { downloadChartFile, tableWorkbook } from "./sales-chart-export";
 import { SharedModal } from "./shared-modal";
@@ -19,6 +20,7 @@ import { Card, CardContent } from "./ui/shadcn/card";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "./ui/shadcn/chart";
 import { Input } from "./ui/shadcn/input";
 import { Progress } from "./ui/shadcn/progress";
+import styles from "./customer-card.module.css";
 import { Skeleton } from "./ui/shadcn/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/shadcn/table";
 
@@ -161,27 +163,32 @@ function CommercialAssessment({companyId,customerId}:{companyId:string;customerI
       EVA Commercial — Importancia comercial</h3>
     <div className="flex flex-wrap items-center gap-2">
       {!commercial?<span role="status">Consultando EVA Commercial…</span>:commercial.error?<span role="alert">No se pudo consultar EVA Commercial.</span>:
-        <CommercialBadge score={evaluation?.score??null}/>}<CommercialMethodology/>
+        null}<CommercialMethodology/>
       {evaluation&&<Button type="button" size="sm" variant="outline"
         disabled={!!visibleHistory&&!visibleHistory.rows&&!visibleHistory.error}
         onClick={()=>void showCommercialHistory()}>Histórico comercial</Button>}
     </div>
+    {commercial&&!commercial.error&&<ScoreGauge label="Importancia comercial" score={evaluation?.score} bands={commercialBands}/>}
     {evaluation&&<>
       <p className="m-0 text-xs text-muted-foreground">Evaluado {date(evaluation.evaluated_at)} · v{evaluation.policy_version}
         {" · Período "}{evaluation.period_start} a {evaluation.period_end} (excluido)</p>
       {!currentDetails?<p role="status" className="text-sm">Consultando factores comerciales…</p>:
         currentDetails.error?<p role="alert" className="text-sm">No se pudieron consultar los factores comerciales.</p>:
-        currentDetails.data?<Table><TableHeader><TableRow><TableHead>Factor comercial</TableHead><TableHead>Peso</TableHead><TableHead>Puntos</TableHead></TableRow></TableHeader>
-          <TableBody>{commercialFactors.map(([id,label])=><TableRow key={id}><TableCell>{label}</TableCell>
-            <TableCell>{currentDetails.data?.policy_version===1?commercialProposal.weights[id]+"%":"—"}</TableCell>
-            <TableCell>{currentDetails.data?.factors[id]?.toLocaleString("es",{maximumFractionDigits:2})??"—"}</TableCell></TableRow>)}</TableBody>
-        </Table>:<p className="text-sm text-muted-foreground">El detalle de los factores comerciales aún no está disponible.</p>}
+        currentDetails.data?<details>
+          <summary className="cursor-pointer text-sm font-medium">Factores comerciales</summary>
+          <ul className="m-0 list-none divide-y divide-border p-0">
+            {commercialFactors.map(([id,label])=>{
+              const points=currentDetails.data?.factors[id];
+              const weight=currentDetails.data?.policy_version===1?commercialProposal.weights[id]:undefined;
+              return <AssessmentFactor key={id} name={label} points={points} weight={weight}
+                contribution={points!=null&&weight!=null?points*weight/100:undefined}/>;
+            })}
+          </ul>
+        </details>:<p className="text-sm text-muted-foreground">El detalle de los factores comerciales aún no está disponible.</p>}
     </>}
     {visibleHistory?.error&&<p role="alert" className="m-0 text-sm">No se pudo consultar el histórico comercial.</p>}
-    {!!visibleHistory?.rows?.length&&<Table><TableHeader><TableRow><TableHead>Período comercial</TableHead><TableHead>Puntaje</TableHead><TableHead>Política</TableHead></TableRow></TableHeader>
-      <TableBody>{visibleHistory.rows.map(row=><TableRow key={JSON.stringify([row.period_end,row.evaluated_at,row.policy_version])}>
-        <TableCell>{row.period_start} a {row.period_end} (excluido)</TableCell><TableCell>{row.score}</TableCell><TableCell>v{row.policy_version}</TableCell>
-      </TableRow>)}</TableBody></Table>}
+    {visibleHistory?.rows&&<AssessmentHistory label="Histórico comercial"
+      values={visibleHistory.rows.map(item=>({day:item.period_end,score:item.score}))}/>}
   </Card>;
 }
 
@@ -194,42 +201,99 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
   const observation=useObservations(companyId,[customerId]);
   const observed=Boolean(metrics?.fresh&&metrics.verified);
   const factorWeights=policy?.settings.factors.reduce((sum,[id,,weight])=>sum+(observed&&metrics?.factors[id]!=null?weight:0),0)??0;
-  return <div className="grid min-w-0 gap-4">
+  const exposure:FinancialObservation|null|undefined=observation?.rows?.[customerId]??metrics;
+  const documents=exposure?.documents;
+  const minimum=policy?.settings.minimum_documents;
+  const confidence=metrics?.confidence;
+  const facts=financialExposure(exposure);
+  const aging=observedDebtAging(exposure);
+  return <div className={styles.assessmentGrid}>
     <CommercialAssessment companyId={companyId} customerId={customerId}/>
     <Card className="min-w-0 gap-3 p-3 shadow-none">
     <h3 className="flex items-center gap-2 font-semibold"><HeartPulse className="size-4 shrink-0" aria-hidden="true"/>
       EVA Score — Salud financiera</h3>
     <QueryMessage query={query}/>
-    {data&&!row&&<p className="m-0 text-sm">Evaluación financiera pendiente</p>}
-    {data&&row&&policy&&<>
-    <div className="flex flex-wrap items-center gap-2"><ScoreBadge row={row}/><ScorePolicyDialog policy={policy}/></div>
-    {row.points==null&&<p className="m-0 text-sm text-muted-foreground">Evaluación financiera pendiente</p>}
-    <div className="grid grid-cols-2 gap-2">{[["EVA Score",row.points==null?"Sin evaluación":value(row.points)],["EVA Confidence",value(metrics?.confidence,"%")]].map(([label,number])=>
-      <Card key={label} className="gap-1 p-2 shadow-none"><span className="break-words text-xs text-muted-foreground">{label}</span><strong className="tabular-nums">{number}</strong></Card>)}</div>
-    <FinancialExposure metrics={observation?.rows?.[customerId]??metrics} limited={row.points==null}/>
-    {observation?.error&&!financialExposure(metrics)&&<p role="status" className="text-sm text-muted-foreground">Exposicion observada no disponible.</p>}
-    {metrics&&<Progress value={metrics.confidence} aria-label="Cobertura verificada"/>}
-    <p className="m-0 text-xs text-muted-foreground">Política aplicada v{policy.version} · Evaluación {date(row.evaluated_at)}{metrics&&" · "+metrics.period_start+" – "+metrics.period_end}</p>
-    <Table><TableHeader><TableRow><TableHead>Factor</TableHead><TableHead>Peso</TableHead><TableHead>Puntos</TableHead><TableHead>Peso efectivo</TableHead></TableRow></TableHeader>
-      <TableBody>{policy.settings.factors.map(([id,label,weight])=>{const points=observed?metrics?.factors[id]:null;
-        return <TableRow key={id}><TableCell className="whitespace-normal">{label}</TableCell><TableCell>{weight}%</TableCell><TableCell>{value(points)}</TableCell>
-          <TableCell>{points!=null&&factorWeights>0&&row.points!=null?((100*weight/factorWeights).toFixed(1)+"%"):"—"}</TableCell></TableRow>;
-      })}</TableBody></Table>
-    <p className="m-0 text-sm">{metrics?.verified===false?"La captura requiere reconciliación o contiene documentos sin vencimiento verificable. ":""}{
-      metrics?.fresh===false?"Se requiere una captura reciente. ":""}{metrics?.overdue!=null&&metrics.overdue>0?"Revisar las facturas vencidas y confirmar las aplicaciones disponibles.":"Consultar las fuentes pendientes antes de utilizar la evaluación."}</p>
-    {!!data.history?.length&&<details><summary className="cursor-pointer text-sm font-medium">Evaluaciones registradas</summary><ul className="text-sm">
-      {[...data.history].reverse().map(item=><li key={item.business_day+"-"+item.policy_version}>{item.business_day} · v{item.policy_version} · {value(item.score)}</li>)}
-    </ul></details>}
+    {data&&policy&&<>
+    <div className="flex flex-wrap items-center gap-2"><ScorePolicyDialog policy={policy}/>
+      {row?.points!=null&&metrics?.reliability==="reconciled"&&<Badge variant="outline">Evaluación provisional</Badge>}
+    </div>
+    <ScoreGauge label="Salud financiera" score={row?.points} bands={policy.settings.bands}/>
+    {row?.points==null&&<p className="m-0 text-sm text-muted-foreground">
+      {documents!=null&&minimum!=null&&documents<minimum
+        ? `Hay ${documents} de ${minimum} documentos evaluables requeridos.`
+        : "Todavía no hay una evaluación registrada para la evidencia disponible."}
+      {metrics?.fresh===false&&" Hace falta una captura reciente."}
+      {metrics?.verified===false&&" Falta verificar la conciliación o el vencimiento de los documentos."}
+    </p>}
+    <div className="grid gap-1 text-sm">
+      <span className="font-medium">EVA Confidence <strong className="tabular-nums">{value(confidence,"%")}</strong></span>
+      {confidence!=null&&<Progress value={confidence} aria-label="Cobertura de factores financieros"/>}
+      <span className="text-xs text-muted-foreground">
+        {policy.settings.factors.filter(([id])=>observed&&metrics?.factors[id]!=null).length} de {policy.settings.factors.length} factores con evidencia en la evaluación registrada.
+      </span>
+    </div>
+    <p className="m-0 text-xs text-muted-foreground">Política v{policy.version} · Evaluación {date(row?.evaluated_at)}
+      {metrics&&" · "+metrics.period_start+" – "+metrics.period_end}</p>
+    <details><summary className="cursor-pointer text-sm font-medium">Factores financieros</summary>
+      <ul className="m-0 list-none divide-y divide-border p-0">{policy.settings.factors.map(([id,label,weight,description])=>{
+        const points=observed?metrics?.factors[id]:null;
+        return <AssessmentFactor key={id} name={label} points={points} weight={weight} description={description}
+          contribution={points!=null&&factorWeights>0&&row?.points!=null?points*weight/factorWeights:undefined}/>;
+      })}</ul>
+    </details>
+    {!!data.history?.length&&<details>
+      <summary className="cursor-pointer text-sm font-medium">Histórico financiero</summary>
+      <AssessmentHistory label="Histórico financiero" values={data.history.map(item=>({day:item.business_day,score:item.score}))}/>
+    </details>}
     </>}
     </Card>
+    <Card className={`min-w-0 gap-3 p-3 shadow-none ${styles.assessmentFull}`}>
+      <h3 className="font-semibold">Exposición financiera observada</h3>
+      <FinancialExposure metrics={exposure} limited={row?.points==null}/>
+      {exposure?.open_count!=null&&<p className="m-0 text-xs text-muted-foreground">
+        Facturas abiertas {exposure.open_count} · Facturas vencidas confirmadas {exposure.overdue_count??"—"}
+      </p>}
+      {aging&&facts&&<figure className="m-0 grid gap-2">
+        <figcaption className="text-sm font-medium">Antigüedad del saldo abierto</figcaption>
+        <ol className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2">
+          {aging.map(({label,amount},index)=><li className="grid gap-1" key={label}>
+            <div className="flex justify-between gap-2 text-xs"><span>{label}</span>
+              <span className="tabular-nums">{currency(amount)}</span></div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+              <div className={index===0?"h-full bg-blue-500":index===6?"h-full bg-muted-foreground":"h-full bg-red-500"}
+                style={{width:`${facts.open>0?100*amount/facts.open:0}%`}}/>
+            </div>
+          </li>)}
+        </ol>
+      </figure>}
+
+      {observation?.error&&!financialExposure(metrics)&&<p role="status" className="text-sm text-muted-foreground">Exposición observada no disponible.</p>}
+    </Card>
+    {facts&&<Card className={`min-w-0 gap-2 p-3 shadow-none ${styles.assessmentFull}`}>
+      <h3 className="font-semibold">Análisis EVA</h3>
+      <div className="grid gap-2 text-sm sm:grid-cols-2">
+        <div><h4 className="text-xs font-medium text-muted-foreground">Hechos observados</h4>
+          <p>Saldo abierto de {currency(facts.open)}.
+            {facts.overdue==null ? " El vencimiento del saldo no está confirmado."
+              : facts.overdue>0 ? ` ${currency(facts.overdue)} vencidos${facts.overduePercent!=null?` (${facts.overduePercent}%)`:""}${facts.age!=null?`, con ${facts.age} días de atraso ponderado`:""}.`
+                : " No hay saldo vencido en la captura."}</p>
+        </div>
+        <div><h4 className="text-xs font-medium text-muted-foreground">Acción sugerida</h4>
+          <p>{facts.overdue!=null&&facts.overdue>0 ? "Revisar las facturas vencidas y confirmar las aplicaciones registradas."
+            : facts.overdue==null ? "Consultar las fechas de vencimiento que faltan antes de interpretar la exposición."
+              : "Consultar el detalle de las facturas y las aplicaciones disponibles."}</p>
+        </div>
+      </div>
+    </Card>}
   </div>;
 }
 
 type MatrixPage={matched:number;rows:MatrixPoint[]};
 
-async function readMatrix(companyId:string,state:CustomerStatus,search:string,page:number,filter:string,signal?:AbortSignal){
+type MatrixFilters=Record<string,string|number>;
+async function readMatrix(companyId:string,state:CustomerStatus,search:string,page:number,filter:string,opts:MatrixFilters,signal?:AbortSignal){
   if(!supabase)throw new Error("La consulta no está disponible.");
-  const request=supabase.rpc("eva_commercial_matrix",{c:companyId,state,search,page,risk_filter:filter});
+  const request=supabase.rpc("eva_commercial_matrix_filtered",{c:companyId,state,search,page,risk_filter:filter,opts});
   const {data,error}=await (signal?request.abortSignal(signal):request);
   if(error)throw error;
   return data as MatrixPage;
@@ -237,13 +301,14 @@ async function readMatrix(companyId:string,state:CustomerStatus,search:string,pa
 
 function CommercialMatrixPanel({companyId,state,search,onOpen}:{companyId:string;state:CustomerStatus;search:string;onOpen:(id:string)=>void}){
   const [filter,setFilter]=useState("Todos");
+  const [opts,setOpts]=useState<MatrixFilters>({});
   const [page,setPage]=useState(0);
   const [commercialTotal,setCommercialTotal]=useState<number>();
   const [result,setResult]=useState<{key:string;data?:MatrixPage;error?:boolean}>();
-  const key=JSON.stringify([companyId,state,search,page,filter]);
+  const key=JSON.stringify([companyId,state,search,page,filter,opts]);
   useEffect(()=>{
     const controller=new AbortController();
-    void readMatrix(companyId,state,search,page,filter,controller.signal)
+    void readMatrix(companyId,state,search,page,filter,opts,controller.signal)
       .then(data=>{
         if(controller.signal.aborted)return;
         setResult({key,data});
@@ -251,7 +316,7 @@ function CommercialMatrixPanel({companyId,state,search,onOpen}:{companyId:string
       })
       .catch(()=>{if(!controller.signal.aborted)setResult({key,error:true});});
     return ()=>controller.abort();
-  },[companyId,state,search,page,filter,key]);
+  },[companyId,state,search,page,filter,opts,key]);
   const current=result?.key===key?result:undefined;
   const data=current?.data;
   const observations=useObservations(companyId,data?.rows.map(point=>point.id)??[]);
@@ -266,7 +331,7 @@ function CommercialMatrixPanel({companyId,state,search,onOpen}:{companyId:string
     if(!data)throw new Error("La matriz no está disponible.");
     const rows=new Map<string,MatrixPoint>();
     for(let index=0;index<Math.ceil(data.matched/100);index++){
-      const batch=await readMatrix(companyId,state,search,index,filter);
+      const batch=await readMatrix(companyId,state,search,index,filter,opts);
       if(batch.matched!==data.matched)throw new Error("La matriz cambió durante la exportación.");
       for(const row of batch.rows)rows.set(row.id,row);
     }
@@ -279,6 +344,33 @@ function CommercialMatrixPanel({companyId,state,search,onOpen}:{companyId:string
       <span className="text-xs text-muted-foreground">Clientes con evaluación comercial en el filtro</span>
       <strong className="tabular-nums">{commercialTotal??"—"}</strong>
     </Card>
+    <details className="rounded-md border border-border px-3 py-2">
+      <summary className="cursor-pointer text-sm font-medium">Filtros de la matriz{Object.keys(opts).length>0&&" · Activos"}</summary>
+      <form className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3" onSubmit={event=>{
+        event.preventDefault();
+        const form=new FormData(event.currentTarget);
+        const next:MatrixFilters={};
+        for(const name of ["seller","route","location"]){
+          const value=String(form.get(name)??"").trim();
+          if(value)next[name]=value;
+        }
+        for(const name of ["commercialMin","commercialMax","scoreMin","scoreMax","confidenceMin"]){
+          const value=String(form.get(name)??"").trim();
+          if(value&&Number.isInteger(Number(value))) next[name]=Number(value);
+        }
+        setOpts(next);setPage(0);
+      }} onReset={()=>{setOpts({});setPage(0);}}>
+        {([["seller","Vendedor"],["route","Ruta"],["location","Locación"]] as const).map(([name,label])=>
+          <label key={name} className="grid gap-1 text-xs">{label}<Input name={name} maxLength={120}/></label>)}
+        {([["commercialMin","EVA Commercial mínimo"],["commercialMax","EVA Commercial máximo"],
+          ["scoreMin","EVA Score mínimo"],["scoreMax","EVA Score máximo"],["confidenceMin","Confianza mínima (%)"]] as const).map(([name,label])=>
+          <label key={name} className="grid gap-1 text-xs">{label}<Input name={name} type="number" min="0" max="100" step="1"/></label>)}
+        <div className="flex flex-wrap gap-2 sm:col-span-2">
+          <Button type="submit" size="sm">Aplicar filtros</Button>
+          <Button type="reset" size="sm" variant="outline">Restablecer</Button>
+        </div>
+      </form>
+    </details>
     {!current&&<p role="status">Consultando matriz comercial…</p>}
     {current?.error&&<p role="alert">No se pudo consultar la matriz comercial.</p>}
     {data&&<CustomerRiskMatrix points={data.rows} onOpen={onOpen} loadAll={loadAll} filter={filter}
