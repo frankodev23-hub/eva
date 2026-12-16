@@ -412,7 +412,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
           entry.reason === "expired" ? "Inventory Expired" : "Inventory Damaged",-preview.pieces,
           preview.description,entry.expiry ?? "",preview.rateCents / 100,-preview.totalCents / 100,
         ] : [product?.upc_code || midway.find((item) => item.code === catalogKey(entry.code))?.upc || "",
-          (midwayItem(entry.code, product)?.fixed_report_price ? product?.display_name : null) || preview.description,preview.pieces,"PIEZAS",entry.lot!.trim(),entry.expiry ?? "",preview.rateCents / 100,preview.totalCents / 100]});
+          (midwayItem(entry.code, product)?.fixed_report_price ? product?.display_name : null) || preview.description,preview.pieces,"PIEZAS",entry.lot!.trim(),entry.expiry ?? "",preview.rateCents / 100,location || null,preview.totalCents / 100]});
       }
       const details: DraftDetails = { previouslySent, submission, reportLines, shops, entries: lineEntries, history: snapshot,
         products: Object.fromEntries(lineEntries.flatMap(({ code }) => products[catalogKey(code)] ? [[catalogKey(code), products[catalogKey(code)]]] : [])) };
