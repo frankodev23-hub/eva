@@ -1,30 +1,39 @@
-# EVA 2.0.3 — validación y publicación futura
+# EVA 2.0.3 · Informe de validación y publicación futura
 
-La autorización vigente permite desarrollo local, pruebas aisladas y consultas autorizadas de solo lectura en producción. El procedimiento de publicación permanece suspendido.
+**Publicación suspendida.** El alcance vigente es desarrollo local, pruebas aisladas y consultas autorizadas de solo lectura. Producción permanece en EVA 2.0.2.
 
-## Antes de proponer una publicación
+## Base y entorno
 
-1. Reconciliar la rama local con el objeto exacto del merge del PR #72 desde una conexión Git autorizada. La base local es el head verificado del PR, `e6c90a5`. Revisar las diferencias con la rama de producción y conservar las correcciones operativas de 2.0.2.
-2. Aplicar las migraciones en un entorno aislado con las definiciones reales de 2.0.2 y probar sus verificadores, sus reversiones y una segunda ejecución de la cola. Probar empleado convertido, conductor inactivo, historial, RLS y alcance por empresa.
-3. Obtener una conciliación documental vigente, vinculada a su publicación, con las ausencias resueltas mediante el verificador oficial. Simular la política de actividad sobre la cartera completa y comparar con las 1.719 evaluaciones de referencia. Documentar cambios, exclusiones y casos anómalos.
-4. Completar la aceptación en navegador para captura y edición de créditos. Comparar cada reporte y su XLSX con el resultado autorizado, incluyendo líneas repetidas de Mix/GNA, unidades, distintos lotes y vencimientos desconocidos.
-5. Ejecutar `npm test` con la ruta autorizada de Playwright y `EVA_ACTIVATION_TEST_URL` apuntando al servidor local construido con un endpoint simulado. Ejecutar `python -m unittest backend.test_credit_reports`, `npm run build` y `git diff --check`. Medir rendimiento con un volumen representativo.
+La equivalencia de la base de desarrollo quedó confirmada. El administrador verificó que el merge productivo del PR #72, `4b004130`, y `e6c90a5` tienen el mismo árbol. En la copia local se comprobó que `e6c90a5^{tree}` es `c786d8d2fdd5051614d7ef456bc8d578691c5108`. La comparación de contenido queda cerrada aunque el objeto del merge no esté presente en esta copia.
 
-## Tras autorización expresa de publicación
+La candidata funcional revisada es `fcb2337` en `fix/eva-203`. Frontend local en `http://localhost:3203` y API en el puerto 8000. Mantener `.env.local` fuera de Git y trabajar en `.eva-203`.
 
-1. Verificar que el commit autorizado incorpore las migraciones y las reversiones. Hacer push del commit a la rama aprobada y abrir el PR a la rama de producción correspondiente. Comprobar CI y vista previa del SHA exacto.
-2. Capturar definiciones y mediciones de referencia. Aplicar, en orden, `20261216206000`, `20261216207000`, `20261216208000`, `20261216209000`, `20261216210000` y `20261216211000` solo después de aprobar las preverificaciones. Verificar COMMIT, firma y permisos de las RPC, RLS y estado de borrador de la política de actividad.
-3. Coordinar el merge con un único despliegue de Netlify. Verificar en producción el catálogo de conductores, encabezado y créditos mediante sesiones autorizadas. La aprobación de la política financiera requiere evidencia admisible y una comparación de cartera validada. Ejecutar la cola y comprobar ficha, matriz, exportaciones e historial después de esa aprobación.
-4. Ante una regresión, ejecutar los procedimientos correspondientes de `diagnostics/`. La reversión financiera restaura la proyección vigente anterior y mantiene los snapshots históricos. Las restauraciones no recrean rutas ni alteran entregas o cobros.
+## Resultados y aceptación pendiente
 
+- **Validación conservada.** 238 pruebas automatizadas aprobadas, sin omisiones, junto con compilación, `git diff --check` y regresiones SQL aisladas. La prueba de créditos en navegador verificó registro, edición, reapertura, filtros por locación y mes, reporte y XLSX de PH, Mix y GNA. Usa respuestas aisladas e invoca el exportador Python real. Se puede repetir con `EVA_PLAYWRIGHT_TEST_MODULE` configurado ejecutando `node diagnostics/eva-credit-workspace-browser.mjs`.
+- **Facturación.** Business confirmó que volvió a listar los cuatro conductores. En aislamiento se comprobó el orden NJ/NC, el acceso de un conductor sin cuenta y las asignaciones entre locaciones. Queda pendiente la lectura del selector en NJ y NC con una sesión real de Employee Facturación. La aceptación en producción se limita a lectura.
+- **EVA Score.** Las pruebas aisladas cubren el mínimo de tres documentos, tres liquidaciones para puntualidad, el límite de doce meses, ciclos de actividad, deuda anterior, confianza e historial. Supabase MCP devuelve `MCP authentication required` tanto al sondeo como al diagnóstico. La comparación de 4.632 clientes frente a las 1.719 evaluaciones de referencia se mantiene pendiente de una conciliación vigente y admisible.
 
-## Verificaciones de datos y reversi?n
+## Resolución segura de la ausencia documental
 
-- El informe de solo lectura `eva-203-financial-retained-document.sql` coteja el identificador interno protegido con su factura, versi?n, saldo y exclusi?n confirmada a la fecha de corte. Un contador positivo requiere comprobar las evidencias de cada ausencia. Si la factura fue liquidada, verificar los datos autoritativos y volver a capturar mediante el flujo de sincronizaci?n existente. Si hay una exclusi?n, verificar su evento confirmado y su fecha efectiva. Conservar la protecci?n mientras exista una contradicci?n.
-- `20261216211000` habilita las asignaciones entre locaciones y ofrece el selector operativo de Facturaci?n. Ejecutar `eva-billing-operational-crew-verify.sql` y conservar `eva-billing-operational-crew-revert.sql`. Verificar Business y Employee Facturaci?n con lectura real, y publicaci?n ?nicamente con registros aislados durante la aceptaci?n.
-- Para revertir la lectura financiera revertir en conjunto `20261216208000` y `20261216209000` con `eva-financial-activity-worker-revert.sql`. El helper de calendario de `20261216207000` es privado y puede conservarse. Las reversiones de `20261216206000` y `20261216210000` est?n en `eva-driver-auto-link-revert.sql` y `eva-credit-report-location-revert.sql`.
+1. Con acceso autorizado, ejecutar `eva-203-financial-retained-document.sql`, que abre una transacción de solo lectura. Seleccionar el intento fresco vinculado a su propia publicación y cotejar contador, huellas, causas e identificador interno protegido.
+2. Comparar el estado registrado en esa publicación con la factura y su versión más reciente. `missing_retained=1` cuenta un documento protegido. Su admisibilidad se determina por la evidencia vinculada y el verificador `private.eva_documentary_absences_resolved`. El contador por sí solo no identifica el documento ni acredita su resolución.
+3. Si una exclusión ya fue confirmada, comprobar que corresponde al mismo Internal ID y que el evento autoritativo y su revisión cumplen el corte de la corrida. Si hay una liquidación o cambio de estado, verificar el saldo, la moneda, la identidad y la versión en la fuente autorizada. Con esa evidencia, preparar la recuperación mediante el sincronizador ordinario y una nueva conciliación. Cualquier corrección de datos queda fuera de la autorización vigente.
+4. Ante ausencia de evidencia o contradicciones, mantener el documento protegido. Ejecutar la simulación únicamente con conciliación admisible, sin guardar puntajes. Informar distribución, confianza, estados y diferencias respecto a las evaluaciones vigentes.
 
+## Seis migraciones pendientes
 
-## Aceptaci?n aislada en navegador
+| Migración | Contenido y validación | Reversión |
+|---|---|---|
+| `20261216206000` | Vinculación automática al convertir un empleado en Driver. La regresión aislada comprueba alta, repetición y retiro del selector al cambiar de rol. | `eva-driver-auto-link-revert.sql` restaura RPC y elimina el trigger nuevo. Conserva los vínculos y su historial. |
+| `20261216207000` | Función privada para fechas de compra, inactividad y reinicio del ciclo. La prueba aislada cubre el calendario y años bisiestos. | La función privada puede conservarse tras revertir las integraciones financieras. |
+| `20261216208000` | Trabajador de la política de actividad en borrador. La prueba aislada comprueba la cola, evidencia, historial y reversión. | `eva-financial-activity-worker-revert.sql` revierte este trabajador y sus lectores en conjunto. Desactiva la política nueva y restaura la proyección anterior, conservando snapshots. |
+| `20261216209000` | Proyección financiera en ficha, matriz y filtros mediante RPC autorizadas. La prueba aislada comprueba coincidencia y exclusión de Driver. | Usar la misma reversión conjunta de `20261216208000`. |
+| `20261216210000` | Normalización de locación en líneas de créditos y compatibilidad con filas legadas. La prueba aislada compara edición, aislamiento y reportería. | `eva-credit-report-location-revert.sql` restaura la función anterior sin modificar registros. |
+| `20261216211000` | Catálogo operativo y asignación de rutas entre locaciones con control de empresa, documentos y permisos. Verificador `eva-billing-operational-crew-verify.sql`. | `eva-billing-operational-crew-revert.sql` restaura los controles previos. Conserva las asignaciones ya registradas. |
 
-Con Next.js local en 3203 y `EVA_PLAYWRIGHT_TEST_MODULE` configurado, ejecutar `node diagnostics/eva-credit-workspace-browser.mjs`. El script crea y retira su ruta temporal de desarrollo, intercepta todas las solicitudes externas y usa el exportador Python real con registros de prueba. Comprueba el guardado y la reapertura de un borrador, la edici?n, los reportes de PH, Mix y GNA, y el contenido de los XLSX descargados. La aceptaci?n con cuentas reales de Facturaci?n sigue siendo una comprobaci?n independiente de solo lectura.
+## Secuencia futura, condicionada a autorización expresa
+
+1. Cerrar la aceptación real de Employee Facturación y el diagnóstico financiero. Preservar la evidencia de simulación y las pruebas vinculadas al SHA que se vaya a publicar.
+2. Tener disponibles las definiciones instaladas, verificadores y reversión. Tras autorización, instalar las migraciones en el orden de la tabla. Mantener el trabajador financiero en borrador hasta verificar su evidencia y obtener autorización de activación.
+3. Tras autorización de publicación, verificar CI y vista previa antes de coordinar un único despliegue. Si falla una comprobación crítica, aplicar la reversión correspondiente y verificar que las rutas, cobros e históricos permanezcan accesibles conforme a sus permisos.
