@@ -1,5 +1,6 @@
 "use client";
 
+import { fixedPrice as midwayPrice, midwayProduct, type MidwayProduct, type MidwayStatus } from "./midway";
 import { DatePicker } from "./ui/date-picker";
 import { ActionTooltip } from "./ui/action-tooltip";
 import { usePortalText } from "./account-menu";
@@ -16,7 +17,7 @@ import { requestNetSuite } from "./netsuite-bridge";
 
 type Customer = { internal_id: string; fields: Record<string, string | undefined> };
 type Sale = { customer: string; customerId?: string; code: string; invoice: string; salesPrice: string; description: string };
-type Entry = { id: number; code: string; quantity: string; presentation: CreditPresentation; reason: CreditReason; manual: string; unitRate?: string; description?: string; percentage?: string; previewEdits?: CreditPreviewEdits; expiry?: string; lot?: string; expiryMonth?: string; lotMonth?: string };
+type Entry = { midwayBase?: number; id: number; code: string; quantity: string; presentation: CreditPresentation; reason: CreditReason; manual: string; unitRate?: string; description?: string; percentage?: string; previewEdits?: CreditPreviewEdits; expiry?: string; lot?: string; expiryMonth?: string; lotMonth?: string };
 type History = Record<string, { sales: Sale[] } | { error: string }>;
 type NetSuiteSubmission = { date: string; po: string; customerId: string; customerName: string };
 type DraftDetails = { previouslySent?: boolean; submission?: NetSuiteSubmission; reportLines?: MonthlyReportLine[]; shops: Customer[]; entries: Entry[]; history?: History; products: Record<string, CreditProduct> };
@@ -86,10 +87,13 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
   const [error, setError] = useState("");
   const [section, setSection] = useState<(typeof sections)[number]["id"]>("dashboard");
   const [documentNumber,setDocumentNumber] = useState("");
-  const [midway,setMidway] = useState<{code:string;upc:string;description:string;price:number|null;category:"GNA"|"Mix";fixed_report_price:boolean}[]>([]);
+  const [catalogVersion, setCatalogVersion] = useState(0);
+  const [midway,setMidway] = useState<MidwayProduct[]>([]);
+  const [masterError,setMasterError] = useState("");
   const [midwayReady,setMidwayReady] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
+    setMidwayReady(false); setMidway([]); setMasterError("");
     async function loadMidway() {
       const pageSize = 500;
       const products: typeof midway = [];
@@ -98,7 +102,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
           .select("code,upc,description,price,category,fixed_report_price").eq("company_id", companyId)
           .order("upc").range(offset, offset + pageSize - 1).abortSignal(controller.signal);
         if (controller.signal.aborted) return;
-        if (error) { setError(error.message); return; }
+        if (error) { setMasterError(error.message); return; }
         products.push(...data);
         if (data.length < pageSize) break;
       }
@@ -107,7 +111,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
     }
     void loadMidway();
     return () => controller.abort();
-  },[companyId]);
+  },[companyId,catalogVersion]);
   const [draftStatus, setDraftStatus] = useState<DraftStatus>("saved");
   const locked = draftStatus === "sent" && !editingSent;
   const [draftId, setDraftId] = useState<string>();
@@ -204,9 +208,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
   }
 
   function midwayItem(code: string, product = products[catalogKey(code)]) {
-    const upc = product?.upc_code?.replace(/^0+(?=\d)/,"");
-    return midway.find((item) => (upc && item.upc.replace(/^0+(?=\d)/,"") === upc) ||
-      (item.code && item.code === catalogKey(code)));
+    return midwayProduct(midway,catalogKey(code),product?.upc_code);
   }
 
   function groupFor(entry: Entry, product = products[catalogKey(entry.code)]) {
@@ -296,7 +298,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
         onChange={(event) => update({lot:event.target.value, lotMonth:undefined})} /></label>}
     </div>;
   }
-  const [catalogVersion, setCatalogVersion] = useState(0);
+
   useEffect(() => {
     const refresh = (event: Event) => {
       if ((event as CustomEvent<string>).detail === companyId) {
@@ -334,14 +336,20 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
           .order("display_name").order("code").limit(30);
         if (error) throw error;
         if (!current) return;
-        setMatches(data as CreditProduct[]);
-        setDescriptionStatus(data.length ? "" : "Sin coincidencias");
+        const results=new Map((data as CreditProduct[]).map(product=>[product.code,product]));
+        for(const item of midway) {
+          if (!results.has(item.code) && [item.upc,item.code,item.description].some(value=>value.toLowerCase().includes(term.toLowerCase()))) {
+            results.set(item.code,{code:item.code,upc_code:item.upc,display_name:item.description,base_price:item.price==null?null:String(item.price),sale_unit:"PCS",product_type:null,last_modified:null});
+          }
+        }
+        setMatches([...results.values()]);
+        setDescriptionStatus(results.size ? "" : "Sin coincidencias");
       } catch {
         if (current) setDescriptionStatus("No se pudo buscar en el catálogo");
       }
     }, 250);
     return () => { current = false; clearTimeout(timer); };
-  }, [companyId, descriptionSearch, catalogVersion]);
+  }, [companyId, descriptionSearch, catalogVersion, midway]);
   useEffect(() => {
     if (section !== "saved") return;
     let current = true;
@@ -385,7 +393,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
       if (entry.id !== id) return entry;
       const productChanged = changes.code !== undefined && changes.code !== entry.code;
       const metadataOnly = Object.keys(changes).every((key) => ["expiry","lot","expiryMonth","lotMonth"].includes(key));
-      return { ...entry, ...(productChanged ? {expiry:"",lot:"",expiryMonth:undefined,lotMonth:undefined} : {}),
+      return { ...entry, ...(productChanged ? {midwayBase:undefined,expiry:"",lot:"",expiryMonth:undefined,lotMonth:undefined} : {}),
         ...(metadataOnly ? {} : {previewEdits:undefined}), ...changes };
     }));
     if ("code" in changes) setHistory(undefined);
@@ -394,27 +402,50 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
   async function persistDraft(status: "saved" | "consulted", snapshot: History | undefined) {
       if (!primary || !date || !po.trim() || !lineEntries.length) throw new Error("Indica la fecha, el PO, el cliente y al menos un producto.");
       if (locked) throw new Error("Este crédito ya se cargó a NetSuite.");
+      const hasMidway=lineEntries.some(entry=>midwayItem(entry.code));
       const calculated = calculatePreview(snapshot);
+      const fixedOnly = !snapshot && hasMidway ? calculatePreview({}) : undefined;
       if (!midwayReady) throw new Error("Espera a que cargue el catálogo Midway.");
       if (lineEntries.some(({code}) => !products[catalogKey(code)])) throw new Error("Selecciona todos los productos del catálogo antes de guardar.");
+      let identities: MidwayStatus[]=[];
+      if (hasMidway) {
+        const check=await supabase!.rpc("eva_midway_status",{c:companyId,period_start:date.slice(0,7)+"-01",site:location||null});
+        if (check.error) throw new Error(check.error.message);
+        identities=check.data as MidwayStatus[];
+      }
       const reportLines: MonthlyReportLine[] = [];
       for (const entry of lineEntries) {
+        const item=midwayItem(entry.code);
+        if (item===null) throw new Error("Código y UPC corresponden a productos distintos.");
         const category = groupFor(entry);
-        if (!category) continue;
+        if (!category) {
+          if (entry.midwayBase!=null) throw new Error("Producto Midway ausente del catálogo. Revisa "+entry.code);
+          continue;
+        }
+        if (item) {
+          const identity=identities.find(row=>row.upc===item.upc);
+          if (!identity?.item_id) throw new Error("Coincidencia NetSuite pendiente para "+entry.code);
+          if (entry.midwayBase==null && identity.price!==midwayPrice(item)) throw new Error("El catálogo cambió. Actualiza antes de guardar "+entry.code);
+          if (entry.midwayBase==null && midwayPrice(item)==null) throw new Error("Falta el precio fijo de "+entry.code);
+        }
         if (!entry.expiry)
           throw new Error(`Indica el vencimiento de ${entry.code}.`);
         if (category !== "PH" && !entry.lot?.trim()) throw new Error(`Indica el lote de ${entry.code}.`);
-        const preview = calculated?.find((row) => row.entry.id === entry.id)?.preview;
+        const preview = (item ? calculated ?? fixedOnly : calculated)?.find((row) => row.entry.id === entry.id)?.preview;
+        if (item && (!preview || preview.needsReview)) throw new Error("Revisa la cantidad y el precio de "+entry.code);
         if (!preview || preview.needsReview) continue;
         const product = products[catalogKey(entry.code)];
         reportLines.push({key:`${entry.id}:${catalogKey(entry.code)}`,category,cells: category === "PH" ? [
           primary.fields["Sales Rep"] ?? "",date,"",customerName(primary),location,
           entry.reason === "expired" ? "Inventory Expired" : "Inventory Damaged",-preview.pieces,
           preview.description,entry.expiry ?? "",preview.rateCents / 100,-preview.totalCents / 100,
-        ] : [product?.upc_code || midway.find((item) => item.code === catalogKey(entry.code))?.upc || "",
-          (midwayItem(entry.code, product)?.fixed_report_price ? product?.display_name : null) || preview.description,preview.pieces,"PIEZAS",entry.lot!.trim(),entry.expiry ?? "",preview.rateCents / 100,preview.totalCents / 100]});
+        ] : [item!.upc,
+          (midwayItem(entry.code, product)?.fixed_report_price ? product?.display_name : null) || preview.description,preview.pieces,"PIEZAS",entry.lot!.trim(),entry.expiry ?? "",preview.rateCents / 100,location || null,preview.totalCents / 100]});
       }
-      const details: DraftDetails = { previouslySent, submission, reportLines, shops, entries: lineEntries, history: snapshot,
+      const details: DraftDetails = { previouslySent, submission, reportLines, shops, entries: lineEntries.map(entry=>{
+          const price=entry.midwayBase ?? midwayPrice(midwayItem(entry.code));
+          return price==null ? entry : {...entry,midwayBase:price};
+        }), history: snapshot,
         products: Object.fromEntries(lineEntries.flatMap(({ code }) => products[catalogKey(code)] ? [[catalogKey(code), products[catalogKey(code)]]] : [])) };
       const values = { credit_date: date, po: po.trim(), customer_name: customerName(primary), details, workflow_status: status, updated_at: new Date().toISOString() };
       const table = supabase!.from("credit_drafts");
@@ -449,7 +480,13 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
         date: result.data.credit_date, po: result.data.po, customerId: details.shops[0].internal_id, customerName: customerName(details.shops[0]),
       } : undefined));
       setDate(result.data.credit_date); setPo(result.data.po); setShops(details.shops);
-      setEntries(details.entries); setNextId(Math.max(0, ...details.entries.map((entry) => entry.id)) + 1);
+      setEntries(details.entries.map(entry=>{
+        if (entry.midwayBase!=null) return entry;
+        const code=catalogKey(entry.code);
+        const prior=details.reportLines?.find(row=>row.key===entry.id+":"+code && row.category!=="PH");
+        const base=Number(details.products?.[code]?.base_price);
+        return prior && base>0 ? {...entry,midwayBase:base} : entry;
+      })); setNextId(Math.max(0, ...details.entries.map((entry) => entry.id)) + 1);
       setProducts({}); setSavedProducts(details.products); setHistory(details.history);
       setDraftId(id); setCandidates([]); setQuery(""); setDescriptionSearch(undefined); setSection("draft");
     } catch (reason) { setError(message(reason)); }
@@ -536,7 +573,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
 
   const calculatePreview = (snapshot: History | undefined) => snapshot && lineEntries.map((entry) => {
     const catalogItem = midwayItem(entry.code);
-    const fixedPrice = catalogItem?.fixed_report_price ? catalogItem.price : null;
+    const fixedPrice = entry.midwayBase ?? midwayPrice(catalogItem);
     const lookup = fixedPrice == null ? snapshot[catalogKey(entry.code)] : undefined;
     if (lookup && "error" in lookup) {
       return { entry, result: { status: "history-error", error: lookup.error } as const, preview: null };
@@ -550,9 +587,9 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
       code: catalogKey(entry.code), displayName, description: fixedPrice != null ? displayName : entry.description || displayName,
       reason: entry.reason, percentage: entry.percentage ? Number(entry.percentage) : undefined, quantity: Number(entry.quantity), presentation: entry.presentation === "catalog" && !saleUnit ? "piece" : entry.presentation,
       piecesPerPackage: entry.presentation === "catalog" || caseUnit.test(saleUnit) || !product?.sale_unit ? pieces ?? undefined : undefined,
-      customerIds: shops.map((shop) => shop.internal_id), manualUnitPrice: entry.manual,
+      customerIds: shops.map((shop) => shop.internal_id), manualUnitPrice: catalogItem ? undefined : entry.manual,
       allowCatalogWithoutSales: groupFor(entry) === "GNA" || groupFor(entry) === "Mix",
-      catalogPrice: String(fixedPrice ?? product?.base_price ?? ""), catalogPieces: pieces, catalogSoldByCase: caseUnit.test(saleUnit) || /^DISPLAY(?:[ -]?\d+)?$/i.test(saleUnit.trim()),
+      catalogPrice: String(fixedPrice ?? (catalogItem ? "" : product?.base_price) ?? ""), catalogPieces: pieces, catalogSoldByCase: caseUnit.test(saleUnit) || /^DISPLAY(?:[ -]?\d+)?$/i.test(saleUnit.trim()),
     }, matching.map((row) => ({
       ...row,
       customerId: row.customerId ?? shops.find((shop) => customerName(shop).localeCompare(row.customer, undefined, { sensitivity: "base" }) === 0)?.internal_id ?? row.customer,
@@ -656,7 +693,9 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
         }} aria-label={tab === "draft" && draftId ? "Editar crédito" : label}><Icon name={icon} /><span className={styles.fullTab}>{tab === "draft" && draftId ? "Editar crédito" : label}</span><span className={styles.shortTab}>{tab === "draft" && draftId ? "Editar" : short}</span></button>)}
     </div>
     <div className={styles.workspacePanel} role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${section}`}>
-    {section === "dashboard" || section === "reports" ? <CreditMonthlyReports companyId={companyId} token={token} dashboard={section === "dashboard"} userLocation={userLocation} onOpenReports={() => setSection("reports")} onOpenSaved={() => setSection("saved")} /> : section === "catalog" ? <CreditProductCatalog key={catalogVersion} companyId={companyId} /> : section === "saved" ? <section className={styles.saved} aria-label="Créditos guardados">
+    {midwayReady && !midway.length && <p role="alert">Catálogo Midway vacío. No registres Mix ni GNA. <button type="button" onClick={()=>setCatalogVersion(v=>v+1)}>Recargar catálogo</button></p>}
+    {masterError && <p role="alert">{masterError} <button type="button" onClick={()=>setCatalogVersion(v=>v+1)}>Reintentar catálogo</button></p>}
+    {section === "dashboard" || section === "reports" ? <CreditMonthlyReports ready={midwayReady} products={midway} companyId={companyId} token={token} dashboard={section === "dashboard"} userLocation={userLocation} onOpenReports={() => setSection("reports")} onOpenSaved={() => setSection("saved")} /> : section === "catalog" ? <CreditProductCatalog key={catalogVersion} companyId={companyId} /> : section === "saved" ? <section className={styles.saved} aria-label="Créditos guardados">
       {error && <p role="alert">{error}</p>}
       <div className={styles.reportToolbar}>
       <label>Cliente o PO<input type="search" value={savedQuery} maxLength={100} onChange={(event) => { setSavedQuery(event.target.value); setSavedPage(0); }} /></label>
@@ -763,7 +802,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
     </div>
     {mobileEntry && <MobileCreditProduct key={mobileEntry.id} classificationReady={midwayReady && !metadataLoading} companyId={companyId} initial={mobileProduct} onSelect={(item) => {
       setMobileProduct(item);
-      setMobileEntry({ ...mobileEntry, presentation: item?.code === mobileEntry.code ? mobileEntry.presentation : "catalog", code: item?.code || "", description: item?.display_name || "", expiry: item?.code === mobileEntry.code ? mobileEntry.expiry : "", lot: item?.code === mobileEntry.code ? mobileEntry.lot : "", expiryMonth: item?.code === mobileEntry.code ? mobileEntry.expiryMonth : undefined, lotMonth: item?.code === mobileEntry.code ? mobileEntry.lotMonth : undefined, previewEdits: undefined });
+      setMobileEntry({ ...mobileEntry, midwayBase: item?.code === mobileEntry.code ? mobileEntry.midwayBase : undefined, presentation: item?.code === mobileEntry.code ? mobileEntry.presentation : "catalog", code: item?.code || "", description: item?.display_name || "", expiry: item?.code === mobileEntry.code ? mobileEntry.expiry : "", lot: item?.code === mobileEntry.code ? mobileEntry.lot : "", expiryMonth: item?.code === mobileEntry.code ? mobileEntry.expiryMonth : undefined, lotMonth: item?.code === mobileEntry.code ? mobileEntry.lotMonth : undefined, previewEdits: undefined });
     }} onClose={() => setMobileEntry(undefined)} onSave={(advance) => {
       if (!mobileProduct?.code || !midwayReady || metadataLoading) return;
       const category = groupFor(mobileEntry,mobileProduct);

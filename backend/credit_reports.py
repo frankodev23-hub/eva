@@ -42,6 +42,9 @@ def build_credit_workbook(rows: list[dict], report: str, ph_movement: str = "all
             if row["category"] != category:
                 continue
             data = row["cells"][:len(headers)]
+            if category in ("Mix", "GNA") and len(data) == 8:
+                location = (row.get("netsuite") or {}).get("location")
+                data = [*data[:7], location, data[7]]
             sheet.append([None] * len(headers))
             for index, raw in enumerate(data, 1):
                 cell = sheet.cell(sheet.max_row, index)
@@ -58,7 +61,7 @@ def build_credit_workbook(rows: list[dict], report: str, ph_movement: str = "all
                     cell.data_type = "s"
                 else:
                     cell.value = raw
-                if headers[index-1] in ("Unit Price", "Total", "Billed Price", "LOCACION", "Total Claim"):
+                if headers[index-1] in ("Unit Price", "Total", "Billed Price", "Total Claim"):
                     cell.number_format = '"$"#,##0.00;-"$"#,##0.00'
         sheet.freeze_panes = "A2"
         sheet.auto_filter.ref = sheet.dimensions

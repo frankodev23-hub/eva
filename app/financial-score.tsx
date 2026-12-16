@@ -9,7 +9,7 @@ import { CustomerStatusFilter, type CustomerStatus } from "./customer-status";
 import { CustomerRiskMatrix, type MatrixPoint } from "./customer-risk-matrix";
 import { CommercialMethodology, commercialFactors } from "./commercial-methodology";
 import { AssessmentFactor, AssessmentHistory, ScoreGauge } from "./customer-assessment-gauge";
-import { commercialBands, commercialProposal } from "./customer-financial-intelligence";
+import { commercialBands, commercialProposal, financialActivityLabels as activityLabels } from "./customer-financial-intelligence";
 import { readCommercialFactors, readCommercialHistory, useCommercial } from "./commercial-reader";
 import { downloadChartFile, tableWorkbook } from "./sales-chart-export";
 import { SharedModal } from "./shared-modal";
@@ -27,11 +27,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 type Band = [number, string, string];
 type Factor = [string, string, number, string];
 type Policy = {version:number;effective_at:string;settings:{months:number;recent_days:number;minimum_documents:number;minimum_coverage:number;factors:Factor[];bands:Band[]}};
-type Metrics = {score:number|null;commercial:number|null;confidence:number;open:number|null;overdue:number|null;age:number|null;documents:number;
-  history_documents?:number;older_open_documents?:number;zero_balance_confirmed?:boolean;
+type Metrics = {activity_state?:string;first_purchase?:string;last_purchase?:string;minimum_documents?:number;score:number|null;commercial:number|null;confidence:number;open:number|null;overdue:number|null;age:number|null;documents:number;
+  history_documents?:number;older_open_documents?:number;zero_balance_confirmed?:boolean;pending?:boolean;
   verified:boolean;fresh:boolean;reliability?:"provisional"|"reconciled"|"certified";commercial_policy_approved?:boolean;period_start:string;period_end:string;capture_at:string;missing_due:number;factors:Record<string,number|null>};
 type Row = {internal_id:string;name:string;location:string|null;seller:string|null;route:string|null;terms:string|null;points:number|null;
-  evaluated_at:string|null;evaluated_policy:Policy|null;metrics:Metrics|null};
+  evaluated_at:string|null;evaluated_policy:Policy|null;metrics:Metrics|null;
+  last_evaluation?:{score:number;evaluated_at:string}|null};
 type Result = {policy:Policy;rows:Row[];total:number;matched:number;evaluated:number;average:number|null;
   bands:{band:number;count:number;exposure:number|null}[];history?:{business_day:string;policy_version:number;score:number|null}[]};
 
@@ -104,7 +105,13 @@ function useScore(companyId:string,customer:string|null,state:CustomerStatus="ac
   return !supabase?{error:"offline"}:query?.key===key?query:undefined;
 }
 
+function unavailableLabel(row:Row) {
+  if(row.metrics?.activity_state==="inactive") return "Cliente inactivo";
+  return row.metrics?.pending ? "Pendiente de actualización" : "Información insuficiente";
+}
+
 function ScoreBadge({row}:{row:Row}) {
+  if(row.points==null) return <Badge variant="outline">{unavailableLabel(row)}</Badge>;
   const band=bandOf(row.points,row.evaluated_policy);
   return <Badge variant="outline" data-tone={tones[band?.[2]??""]??"neutral"}>{band?String(row.points)+" · "+band[1]+(row.metrics?.reliability==="certified"?" · Certificado":row.metrics?.reliability==="reconciled"?" · Conciliado, provisional":" · Provisional"):"Información insuficiente"}</Badge>;
 }
@@ -210,8 +217,8 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
   const factorWeights=policy?.settings.factors.reduce((sum,[id,,weight])=>sum+(observed&&metrics?.factors[id]!=null?weight:0),0)??0;
   const exposure:FinancialObservation|null|undefined=observation?.rows?.[customerId]??metrics;
   const documents=metrics?.documents??exposure?.documents;
-  const minimum=policy?.settings.minimum_documents;
-  const confidence=metrics?.confidence;
+  const minimum=metrics?.minimum_documents??policy?.settings.minimum_documents;
+  const confidence=metrics?.pending?null:metrics?.confidence;
   const facts=financialExposure(exposure);
   const aging=observedDebtAging(exposure);
   return <div className={styles.assessmentGrid}>
@@ -224,10 +231,18 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
     <div className="flex flex-wrap items-center gap-2"><ScorePolicyDialog policy={policy}/>
       {row?.points!=null&&metrics?.reliability==="reconciled"&&<Badge variant="outline">Evaluación provisional</Badge>}
     </div>
-    <ScoreGauge label="Salud financiera" score={row?.points} bands={policy.settings.bands}/>
+    {!metrics?.pending&&metrics?.activity_state!=="inactive"&&
+      <ScoreGauge label="Salud financiera" score={row?.points} bands={policy.settings.bands}/>}
     {metrics?.fresh&&metrics.zero_balance_confirmed&&<Badge variant="outline">Saldo cero confirmado</Badge>}
-    {row?.points==null&&<p className="m-0 text-sm text-muted-foreground">
-      {documents!=null&&minimum!=null&&documents<minimum
+    {metrics?.activity_state&&<Badge variant="outline">{activityLabels[metrics.activity_state]}</Badge>}
+    {row?.points==null&&row?.last_evaluation&&<p className="m-0 text-sm">
+      Última evaluación histórica · {row.last_evaluation.score} puntos · {date(row.last_evaluation.evaluated_at)}
+    </p>}
+    {row?.points==null&&metrics?.pending?<p role="status">Pendiente de actualización. Falta confirmar la evidencia financiera vigente.</p>:
+    row?.points==null&&<p className="m-0 text-sm text-muted-foreground">
+      {metrics?.activity_state==="inactive"
+        ? "Sin compras durante tres meses calendario. Las obligaciones pendientes siguen visibles."
+        : documents!=null&&minimum!=null&&documents<minimum
         ? `Hay ${documents} de ${minimum} documentos evaluables requeridos.`
         : confidence!=null&&confidence<policy.settings.minimum_coverage
           ? `La evidencia cubre el ${confidence}% de los factores; se requiere al menos el ${policy.settings.minimum_coverage}%.`
@@ -251,7 +266,7 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
       <div><dt className="inline font-medium">Documentos evaluables </dt><dd className="m-0 inline">{value(metrics?.documents??documents)}</dd></div>
       {metrics?.history_documents!=null&&<div><dt className="inline font-medium">Liquidaciones verificadas en el período </dt><dd className="m-0 inline">{metrics.history_documents}</dd></div>}
       <div><dt className="inline font-medium">Cobertura </dt><dd className="m-0 inline">
-        {row?.points!=null?"Evaluación registrada":documents!=null&&minimum!=null&&documents<minimum?"Documentación insuficiente":"Sin evaluación registrada"}
+        {row?.points!=null?"Evaluación vigente":row?unavailableLabel(row):"Sin evaluación registrada"}
       </dd></div>
     </dl>
     <details><summary className="cursor-pointer text-sm font-medium">Factores financieros</summary>
@@ -373,7 +388,7 @@ function CommercialMatrixPanel({companyId,state,search,onOpen}:{companyId:string
         event.preventDefault();
         const form=new FormData(event.currentTarget);
         const next:MatrixFilters={};
-        for(const name of ["seller","route","location"]){
+        for(const name of ["seller","route","location","activityState"]){
           const value=String(form.get(name)??"").trim();
           if(value)next[name]=value;
         }
@@ -388,6 +403,12 @@ function CommercialMatrixPanel({companyId,state,search,onOpen}:{companyId:string
         {([["commercialMin","EVA Commercial mínimo"],["commercialMax","EVA Commercial máximo"],
           ["scoreMin","EVA Score mínimo"],["scoreMax","EVA Score máximo"],["confidenceMin","Confianza mínima (%)"]] as const).map(([name,label])=>
           <label key={name} className="grid gap-1 text-xs">{label}<Input name={name} type="number" min="0" max="100" step="1"/></label>)}
+        <label className="grid gap-1 text-xs">Actividad financiera
+          <select name="activityState" className="h-9 rounded-md border border-input bg-background px-2">
+            <option value="">Todos los estados</option>
+            {Object.entries(activityLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+          </select>
+        </label>
         <div className="flex flex-wrap gap-2 sm:col-span-2">
           <Button type="submit" size="sm">Aplicar filtros</Button>
           <Button type="reset" size="sm" variant="outline">Restablecer</Button>
@@ -472,10 +493,11 @@ export function FinancialScoreDashboard({companyId,onOpenCustomer}:{companyId:st
        const observed=await readObservations(companyId,batch.map(row=>row.internal_id));
        for(const row of batch){
         const exposure=financialExposure(observed[row.internal_id]??row.metrics);
-        typed.push([row.name,row.points,bandOf(row.points,row.evaluated_policy)?.[1]??"Información insuficiente",
-          row.metrics?.confidence??null,exposure?.open??null,exposure?.current??null,exposure?.overdue??null,
+        typed.push([row.name,row.points,bandOf(row.points,row.evaluated_policy)?.[1]??unavailableLabel(row),
+          row.metrics?.pending?null:row.metrics?.confidence??null,exposure?.open??null,exposure?.current??null,exposure?.overdue??null,
           exposure?.overduePercent??null,exposure?.age??null,exposure?.documents??null,exposure?.reference??null,
-          exposure?.source??null,row.seller,row.route,row.location,row.evaluated_policy?.version??null,row.metrics?.period_start??null,row.metrics?.period_end??null]);
+          exposure?.source??null,row.seller,row.route,row.location,row.evaluated_policy?.version??null,row.metrics?.period_start??null,row.metrics?.period_end??null,
+          activityLabels[row.metrics?.activity_state??""]??null,row.metrics?.first_purchase??null,row.metrics?.last_purchase??null]);
       }
       }
       const workbook=await tableWorkbook([{title:"Salud financiera",rows:typed}]);
@@ -525,7 +547,7 @@ export function FinancialScoreDashboard({companyId,onOpenCustomer}:{companyId:st
         </li>)}</ul>
         <div className="hidden min-w-0 [contain:inline-size] md:block"><Table><TableHeader><TableRow>{["Cliente","EVA Score","Confidence","Saldo abierto","Saldo corriente","Saldo vencido","% vencido","Atraso","Facturas","Referencia","Fuente","Términos","Vendedor / Ruta","Locación","Evaluado","Acciones"].map(label=><TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
           <TableBody>{data.rows.map(row=>{const exposure=financialExposure(observations?.rows?.[row.internal_id]??row.metrics);return <TableRow key={row.internal_id}><TableCell>{row.name}</TableCell><TableCell><ScoreBadge row={row}/></TableCell>
-            <TableCell>{value(row.metrics?.confidence,"%")}</TableCell>
+            <TableCell>{value(row.metrics?.pending?null:row.metrics?.confidence,"%")}</TableCell>
             <TableCell className="text-right tabular-nums">{currency(exposure?.open)}</TableCell><TableCell className="text-right tabular-nums">{currency(exposure?.current)}</TableCell>
             <TableCell className="text-right tabular-nums">{currency(exposure?.overdue)}</TableCell><TableCell>{value(exposure?.overduePercent,"%")}</TableCell>
             <TableCell>{value(exposure?.age," días")}</TableCell><TableCell>{value(exposure?.documents)}</TableCell>

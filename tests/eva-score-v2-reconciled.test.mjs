@@ -1,10 +1,11 @@
-﻿import {test} from "node:test";
+import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {PGlite} from "@electric-sql/pglite";
+import {coordinatedRecovery} from "./financial-coordination-fixture.mjs";
 const read=name=>readFile(new URL("../"+name,import.meta.url),"utf8");
 
-test("v2 scores only approved recent run-bound evidence, preserves Commercial and deduplicates alerts",async()=>{
+test("v2 scores only approved recent run-bound evidence, preserves Commercial and deduplicates alerts",async t=>{
   const db=new PGlite();
   const c="32a84624-e9e4-45da-af42-e9446f8f45a9";
   const h="00000000-0000-4000-8000-000000000011";
@@ -31,7 +32,7 @@ test("v2 scores only approved recent run-bound evidence, preserves Commercial an
         language sql as $$select case when $2='${owner}' then 'management' else 'driver' end,
           case when $2='${owner}' then 'owner' else 'employee' end,array['NJ'],false,'rep'$$;
       create function private.eva_intelligence_customers(uuid,text) returns setof public.customers
-        language sql as $$select * from public.customers where company_id=$1 and auth.uid()='${owner}'$$;
+        language sql as $$select * from public.customers where company_id=$1 and ($2 is null or internal_id=$2) and auth.uid()='${owner}'$$;
       create table eva_sync.publication_history(company_id uuid,source text,run_id uuid,published_at timestamptz,result jsonb);
       create table private.eva_open_cert_attempts(company_id uuid,run_id uuid,published_at timestamptz,finished_at timestamptz,
         evidence jsonb,reasons text[],certified_at timestamptz,attestation jsonb);
@@ -240,6 +241,86 @@ test("v2 scores only approved recent run-bound evidence, preserves Commercial an
     assert.equal((await db.query(`select public.eva_financial_observations($1,array['20','outside']) facts`,[c])).rows[0].facts["20"].open,0);
     assert.equal((await db.query(`select count(*)::int n from private.eva_intelligence_alerts where source_run_id=$1`,[zeroRun])).rows[0].n,0);
     assert.equal((await db.query(`select count(*)::int n from private.eva_intelligence_snapshots where customer_id='20' and source_run_id=$1`,[nextRun])).rows[0].n,1);
+    await db.exec(await read("supabase/migrations/20261216207000_eva_financial_activity_calendar.sql"));
+    await db.exec(await read("supabase/migrations/20261216208000_eva_financial_activity_worker.sql"));
+    const activityStep=()=>db.query("select private.eva_score_activity_step($1,$2) n",[c,h]).then(result=>result.rows[0].n);
+    assert.equal(await activityStep(),0);
+    await db.exec("update private.eva_intelligence_policies set approved_at=now() where version=3");
+    // Compare both real workers over the same five settlements, zero proof and date.
+    await db.exec("begin");
+    assert.equal(await run(),2);
+    const paired=(await db.query("select metrics from private.eva_score_current where customer_id='20'")).rows[0].metrics;
+    for(const field of ["source_run_id","capture_at","period_end","documents_hash","history_documents",
+      "open","zero_balance_confirmed","score","confidence","factors"]) assert.deepEqual(paired[field],zero[field],field);
+    await db.exec("rollback");
+    await db.exec("delete from eva_sync.payment_applications where applied_transaction_id in ('104','105')");
+    assert.equal(await run(),2);
+    assert.equal(await activityStep(),0);
+    const activity=(await db.query("select policy_version,metrics from private.eva_score_current where customer_id='20'")).rows[0];
+    assert.equal(activity.policy_version,3);
+    assert.equal(activity.metrics.minimum_documents,3);
+    assert.equal(activity.metrics.history_documents,3);
+    assert.equal(activity.metrics.confidence,65);
+    assert.equal(activity.metrics.activity_state,"new");
+    assert.equal((await db.query("select count(*)::int n from private.eva_score_history where customer_id='20' and policy_version=2")).rows[0].n,1);
+    const readers=await read("supabase/migrations/20261216177000_eva_score_v2_read.sql");
+    await db.exec(readers.slice(readers.indexOf("create or replace function public.eva_score_read"),
+      readers.lastIndexOf("insert into private.eva_score_v2_reader_backup")));
+    await db.exec(readers.slice(readers.indexOf("create or replace function public.eva_commercial_matrix"),
+      readers.indexOf("notify pgrst")));
+    await db.exec(await read("supabase/migrations/20261216199000_eva_matrix_combined_filters.sql"));
+    await db.exec(await read("supabase/migrations/20261216209000_eva_financial_activity_read.sql"));
+    await db.query("select set_config('test.actor',$1,false)",[owner]);
+    const readCurrent=()=>db.query("select public.eva_score_read($1,'20','all',0,'') data",[c]).then(x=>x.rows[0].data);
+    assert.equal((await readCurrent()).rows[0].points,activity.metrics.score);
+    assert.equal((await readCurrent()).rows[0].metrics.activity_state,"new");
+    assert.ok((await readCurrent()).history.some(entry=>entry.policy_version===2));
+    await db.query(`insert into private.eva_intelligence_policies(company_id,model,version,rules,approved_at)
+      values($1,'commercial',1,'{}',now())`,[c]);
+    await db.query(`insert into private.eva_intelligence_snapshots select $1::uuid,'commercial',1,'20',$2::uuid,
+      current_date-365,current_date,57,100,'{}'::jsonb,'commercial_projection',false,'{}'::jsonb,now()`,[c,zeroRun]);
+    const matrix=state=>db.query(`select public.eva_commercial_matrix_filtered($1,'all','',0,'Todos',
+      jsonb_build_object('activityState',$2::text)) data`,[c,state]).then(x=>x.rows[0].data);
+    assert.deepEqual((await matrix("new")).rows.map(x=>[x.id,x.score,x.activity_state]),[["20",activity.metrics.score,"new"]]);
+    assert.equal((await matrix("inactive")).matched,0);
+    // Same customer and receipt, then partial balances and an ordinary open publication.
+    const historical=async()=>{
+      const row=(await readCurrent()).rows[0];
+      assert.equal(row.points,null);
+      assert.equal(row.metrics.pending,true);
+      assert.equal(row.metrics.zero_balance_confirmed,undefined);
+      assert.equal(row.metrics.open,null);
+      assert.equal(row.last_evaluation.score,activity.metrics.score);
+      assert.ok(row.last_evaluation.evaluated_at);
+      const point=(await matrix("new")).rows[0];
+      assert.equal(point.score,null);
+      assert.equal(point.pending,true);
+      const facts=(await db.query("select public.eva_financial_observations($1,array['20']) facts",[c])).rows[0].facts;
+      assert.notEqual(facts["20"]?.zero_balance_confirmed,true);
+    };
+    await db.exec("update eva_sync.customer_balances set payload=payload-'current_balance'");
+    await historical();
+    await db.query("update eva_sync.customer_balances set payload=$1",[JSON.stringify(zeroBalance)]);
+    await db.exec("update eva_sync.sync_runs set finished_at=now()-interval '49 hours'");
+    await historical();
+    await db.exec("update eva_sync.sync_runs set finished_at=now()");
+    assert.equal((await readCurrent()).rows[0].points,activity.metrics.score);
+    await db.query("update eva_sync.publication_pilot set run_id=$1 where source='openInvoices'",[otherRun]);
+    await db.exec("update private.eva_intelligence_queue set processed_at=null where policy_version=3");
+    assert.equal(await run(),0);
+    await historical();
+    assert.equal((await db.query("select count(*)::int n from private.eva_intelligence_alerts where policy_version=3")).rows[0].n,0);
+    assert.equal((await db.query("select count(*)::int n from private.eva_intelligence_queue where policy_version=3 and processed_at is null")).rows[0].n,2);
+    await db.query("update eva_sync.publication_pilot set run_id=$1 where source='openInvoices'",[zeroRun]);
+    assert.equal((await readCurrent()).rows[0].points,activity.metrics.score);
+    await db.query("select set_config('test.actor',$1,false)",[driver]);
+    assert.deepEqual((await readCurrent()).rows,[]);
+    assert.equal((await matrix("new")).matched,0);
+    await t.test("complete rotation, interrupted queue, incremental recovery, signed balances and calendar rollover",
+      ()=>coordinatedRecovery(db,read,c,h,zeroRun,balanceRun));
+    await db.exec(await read("diagnostics/eva-financial-activity-worker-revert.sql"));
+    assert.equal((await db.query("select policy_version from private.eva_score_current where customer_id='20'")).rows[0].policy_version,2);
+    assert.equal((await db.query("select count(*)::int n from private.eva_score_history where customer_id='20' and policy_version=3")).rows[0].n,1);
     await db.exec(await read("diagnostics/eva-verified-zero-exposure-revert.sql"));
     await db.exec(await read("diagnostics/eva-settlement-decimal-evidence-revert.sql"));
     assert.ok(!(await settlements()).includes("105"));

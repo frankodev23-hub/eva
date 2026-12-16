@@ -6,7 +6,7 @@ import {historyStep} from './ev-auto-history.mjs';
 import {cadOpenInvoicePolicy,invoiceControlBudgetMs,prepareDocumentaryReconciliation} from './ev-open-invoice-certification.mjs';
 import {openConsensus,retryNavigation} from './ev-open-consensus.mjs';
 import {parseCsv,parseUnapplied,parseOpenDocuments,validateEvCsv} from './ev-csv.mjs';
-import {nextBackgroundSource,nextDue,intervals,financialSources,backgroundSources} from './ev-scheduler.mjs';
+import {nextBackgroundSource,nextDue,intervals,financialSources,backgroundSources,financialTurn,reconciliationSources} from './ev-scheduler.mjs';
 import {syncDeletedRecords} from './ev-deleted-records.mjs';
 export function installBackground(download, probeSession) {
  const key='evBackground', authKey='evBackgroundAuth', alarm='ev-sync-pilot';
@@ -77,12 +77,21 @@ export function installBackground(download, probeSession) {
  const savedAttempt=(await getLocal(documentaryBookmark))[documentaryBookmark];
  const interruptedAttempt=!pendingCertification && savedAttempt?.company===a.company
   && savedAttempt?.attempt && savedAttempt?.holder ? savedAttempt : null;
+ if(a.company===cadOpenInvoicePolicy.companyId && current.mode!=='intensive' && source!=='deletedRecords'){
+  if(interruptedAttempt||pendingCertification)source='openCertificationCapture';
+  else if(current.financialProgress?.company===a.company)
+   source=financialTurn(current,source,Date.now(),certificationProbeDue);
+ }
  if(!source&&!pendingCertification&&a.company===cadOpenInvoicePolicy.companyId&&current.mode!=='intensive'
    &&recovery?.ids?.length&&(recovery.failures??0)<3&&Date.now()<recovery.expiresAt&&Date.now()>=recovery.retryAt)source='openCertificationRecovery';
- if(!source && a.company===cadOpenInvoicePolicy.companyId && current.mode!=='intensive' && (pendingCertification||interruptedAttempt||Date.now()>=certificationProbeDue)){
+ // A legacy installation may probe once without a persisted rotation. Once
+ // tracking starts, a failed or incomplete rotation must not use this shortcut.
+ if(!source && a.company===cadOpenInvoicePolicy.companyId && current.mode!=='intensive'
+   && current.financialProgress?.company!==a.company && Date.now()>=certificationProbeDue){
   source='openCertificationCapture';certificationProbeDue=Date.now()+300000;
  }
- if(!source && a.company===cadOpenInvoicePolicy.companyId && Date.now()>=scoreProbeDue){
+ if(!source && a.company===cadOpenInvoicePolicy.companyId && Date.now()>=scoreProbeDue &&
+    Date.now()>=(current.financialProgress?.retryAt??0)){
   source='openCertificationScore';scoreProbeDue=Date.now()+60000;
  }
  if(!source)return;
@@ -95,7 +104,12 @@ export function installBackground(download, probeSession) {
  const renewLease=()=>{if(!renewing)renewing=rpc(a,'ev_background_lease',{...base,holder,renew_only:true},10000).then(ok=>{if(!ok)leaseLost=true;}).catch(()=>{leaseLost=true;}).finally(()=>{renewing=null;});return renewing;};
  let lastGuard=0;const guard=async()=>{if(Date.now()-lastGuard>=5000){await renewLease();lastGuard=Date.now();}if(leaseLost)throw Error('Turno perdido; publicación cancelada');};
  if(source==='openCertificationScore'){
-  await rpc(a,'eva_documentary_score_cycle',{c:a.company,h:holder,take:35},10000);
+  const processed=await rpc(a,'eva_documentary_score_cycle',{c:a.company,h:holder,take:35},10000);
+  scoreProbeDue=Date.now()+60000;
+  if(current.financialProgress?.company===a.company){
+   await mutate(v=>({...v,financialProgress:{...v.financialProgress,
+    drainUntil:processed===35?v.financialProgress.drainUntil:0,retryAt:0}}));
+  }
   completed=true;return;
  }
  heartbeat=setInterval(()=>void renewLease(),15000);step('ventana');
@@ -253,6 +267,10 @@ export function installBackground(download, probeSession) {
      elapsedMs:Math.max(0,Date.now()-interruptedAttempt.started),
     }},4500);
    await clearBookmark();
+   // Publication may have committed before the browser lost the reply.
+   // A guarded score turn can resume it, never bind an interrupted capture.
+   await mutate(v=>({...v,financialProgress:{company:a.company,completed:{},
+    drainUntil:Date.now()+intervals.openInvoices*60000}}));
    completed=true;
    return;
   }
@@ -267,6 +285,7 @@ export function installBackground(download, probeSession) {
    return;
   }
   if(!pendingCertification){
+   certificationProbeDue=Date.now()+300000;
    const attempt=await rpc(a,'eva_open_cert_claim',{c:a.company,h:holder},2500);
    if(!attempt){completed=true;return;}
    pendingCertification={attempt,holder,started:Date.now(),captures:[]};
@@ -297,7 +316,7 @@ export function installBackground(download, probeSession) {
    if(await stopped())controller.abort(new Error('Captura interrumpida'));
    controller.signal.throwIfAborted();
    const state=await read(),now=Date.now();
-   if(now>=(state.deletedRecordsDue??0)||selectModeSource(state,nextBackgroundSource(state,now),now))throw deferred;
+   if(now>=(state.deletedRecordsDue??0))throw deferred;
   };
   const auditKey='evRejectedReconciliations';
   let rejection;
@@ -344,6 +363,9 @@ export function installBackground(download, probeSession) {
    step('publicación documental');
    const publication=await rpc(a,'eva_open_cert_publish_documentary',
     {c:a.company,h:holder,attempt,rows:prepared.rows,manifests:prepared.manifests},15000);
+   const ready=publication.run_id && publication.reasons?.every(reason=>reason==='independent_attestation_pending');
+   await mutate(v=>({...v,financialProgress:{company:a.company,completed:{},
+    drainUntil:ready?Date.now()+intervals.openInvoices*60000:0,probeAfter:certificationProbeDue}}));
    await mutate(v=>({...v,documentaryRecovery:{ids:publication.pending??[],failures:0,retryAt:Date.now()+60000,expiresAt:Date.now()+55*60000},log:[...v.log.slice(-999),`${new Date().toISOString()} - conciliacion 2883/2895 ${publication.run_id}: ${publication.reasons.join(', ')}`]}));
    pendingCertification=null;
    await clearBookmark();
@@ -452,11 +474,19 @@ export function installBackground(download, probeSession) {
    await mutate(v=>({...v,deletedRecordsDue:Date.now()+120000,
     log:[...v.log.slice(-999),`${new Date().toISOString()} — deletedRecords: ERROR — ${e.message}`]}));
   }else if(source==='openCertificationCapture'||source==='openCertificationScore'){
+   if(source==='openCertificationScore' && (await read()).financialProgress?.company===a.company)
+    await mutate(v=>({...v,financialProgress:{...v.financialProgress,retryAt:Date.now()+60000}}));
    await mutate(v=>({...v,log:[...v.log.slice(-999),`${new Date().toISOString()} — ${source}: ${e.message}`]}));
   }else if(source)await record(source,false,started,`${source}: ERROR — ${e.message} [${detail()}]`,e);
  }finally{
   try{
    closePhase();
+   if(leased&&!leaseLost&&a.company===cadOpenInvoicePolicy.companyId&&reconciliationSources.includes(source)){
+    await mutate(v=>{
+     const progress=v.financialProgress?.company===a.company?v.financialProgress:{company:a.company};
+     return {...v,financialProgress:{...progress,completed:{...progress.completed,[source]:completed?Date.now():0}}};
+    });
+   }
    if(leased&&!leaseLost&&financialSources.includes(source)&&Object.keys(metrics).length){
     await rpc(a,'ev_record_ingest_phases',{target_company:a.company,holder,target_source:source,succeeded:completed,phases:metrics},2500).catch(()=>{});
    }

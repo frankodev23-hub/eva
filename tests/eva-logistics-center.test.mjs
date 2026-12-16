@@ -504,6 +504,46 @@ test("logistics keeps legacy references, validates linkage and scopes route deta
     assert.equal(await value(matches,[company,newDay,"Sin cuenta",employee]),false);
     await db.exec(pushRollback);
     await actor(admin);
+    await db.exec(await sql("supabase/migrations/20261216211000_eva_billing_operational_crew.sql"));
+    await db.exec(await sql("diagnostics/eva-billing-operational-crew-verify.sql"));
+    await run("update company_members set role_id=$2,locations=array['south'] where user_id=$1",[dispatcher,uuid(11)]);
+    await run("update company_members set role_id=$2, additional_role_ids='{}', access_level='employee' where user_id=$1",[employee,uuid(10)]);
+    const employeeLocations=await run("select locations from company_members where user_id=$1",[employee]);
+    await run("update company_members set active=false where user_id=$1",[employee]);
+    assert.ok(!(await run("select label from eva_billing_driver_options($1)",[company])).some(row=>row.label==="Pendiente"));
+    await run("update company_members set active=true where user_id=$1",[employee]);
+    const roster = () => run("select label,territory from eva_billing_driver_options($1) order by label",[company]);
+    const unlinked = await value(edit,[company,null,"driver","Sin cuenta Sur","South",true,null,null,null,false]);
+    await run("insert into route_catalog(company_id,kind,label,territory) values($1,'driver','Sin locacion',null)",[company]);
+    assert.ok((await roster()).some(row=>row.label==="Sin cuenta Sur" && row.territory==="South"));
+    await actor(dispatcher);
+    assert.ok((await roster()).some(row=>row.label==="Pendiente" && row.territory==="North"));
+    assert.ok((await roster()).some(row=>row.label==="Sin locacion" && row.territory===null));
+    assert.deepEqual(await run("select * from eva_billing_driver_options($1)",[uuid(999)]),[]);
+    await actor(employee);
+    assert.deepEqual(await roster(),[]);
+    await actor(admin);
+    await run("update customers set location_key='south' where company_id=$1 and internal_id='30'",[company]);
+    const crossDay=await value("select ($1::date+2)::text",[newDay]);
+    const cross={...sheet,id:"cross-loc",header:{...sheet.header,territory:"South",driver:"Pendiente"}};
+    await actor(dispatcher);
+    await run("insert into billing_route_folders values($1,$2,$3,'Cross',$4)",[uuid(96),company,crossDay,JSON.stringify([cross])]);
+    assert.deepEqual(await run("select driver_id from private.eva_route_dispatch where sheet_id='cross-loc'"),[{driver_id:employee}]);
+    assert.deepEqual(await run("select locations from company_members where user_id=$1",[employee]),employeeLocations);
+    await actor(employee);
+    assert.equal((await run("select invoice from driver_route_day($1,$2)",[company,crossDay]))[0].invoice,"INV10");
+    await actor(other);
+    assert.deepEqual(await run("select invoice from driver_route_day($1,$2)",[company,crossDay]),[]);
+    await actor(admin);
+    const unknown={...cross,id:"unknown",rows:cross.rows.map(row=>({...row,document:"INV-invalid"}))};
+    await assert.rejects(run("insert into billing_route_folders values($1,$2,$3,'Unknown',$4)",
+      [uuid(95),company,crossDay,JSON.stringify([unknown])]),/identificadores/);
+    const manual={...cross,id:"manual",header:{...cross.header,driver:"Sin cuenta Sur"}};
+    await run("insert into billing_route_folders values($1,$2,$3,'Manual',$4)",[uuid(94),company,crossDay,JSON.stringify([manual])]);
+    assert.deepEqual(await run("select driver_id,resource_id from private.eva_route_dispatch where sheet_id='manual'"),
+      [{driver_id:null,resource_id:unlinked}]);
+    await db.exec(await sql("diagnostics/eva-billing-operational-crew-revert.sql"));
+    assert.equal(await value("select count(*)::int from private.eva_route_dispatch where sheet_id in ('cross-loc','manual')"),2);
     await db.exec(autoRollback);
   } finally { await db.close(); }
 });
