@@ -1072,7 +1072,21 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave, onExtraSaved }:
 }
 
 export function DeliveryTable({ companyId, day, sheet = null, logistics = false }: { companyId: string; day: string; sheet?: string | null; logistics?: boolean }) {
-  const result = useDeliveries(companyId, day, sheet, 0, logistics);
+  const [revision,refresh]=useState(0);
+  const [comments,setComments]=useState<string[]>([]);
+  useEffect(()=>{
+    if(!sheet||!logistics)return;
+    let active=true;
+    const update=async()=>{
+      if(document.hidden)return;
+      const {data,error}=await supabase!.rpc("eva_delivery_comment_keys",{c:companyId,d:day,s:sheet});
+      if(active&&!error)setComments((data??[]).map((row:{row_key:string})=>JSON.stringify([companyId,day,sheet,row.row_key])));
+    };
+    void update();
+    const timer=setInterval(()=>{if(!document.hidden){refresh(n=>n+1);void update()}},30000);
+    return ()=>{active=false;clearInterval(timer)};
+  },[companyId,day,sheet,logistics]);
+  const result = useDeliveries(companyId, day, sheet, revision, logistics);
   if (!result) return <OpsLoader variant="table">Cargando entregas…</OpsLoader>;
   if (result.error) return <p role="alert">{result.error}</p>;
   if (!result.rows.length) return <p>Sin entregas asignadas para esta fecha.</p>;
@@ -1088,7 +1102,7 @@ export function DeliveryTable({ companyId, day, sheet = null, logistics = false 
       <ul className="m-0 list-none divide-y divide-border p-0">{rows.map(row=>
         <DeliverySummaryRow key={row.row_key} companyId={companyId} day={day} customer={row.customer} sheet={sheet}
           status={row.outcome??"pending"} documents={[{number:row.invoice,type:"INVOICE"}]} reports={[row]}
-          context="collections" knownAttachments={row.receipt_name?[row]:undefined} logistics={logistics}/>)}</ul>
+          driverComment={comments.includes(JSON.stringify([companyId,day,sheet,row.row_key]))} context="collections" knownAttachments={row.receipt_name?[row]:undefined} logistics={logistics}/>)}</ul>
     </Card>)}</div>;
 }
 
@@ -1462,8 +1476,8 @@ function DeliverySummaryRow({companyId,day,customer,driver,vehicle,status,next,s
         {next&&<Badge variant="secondary" className="ml-1">{t("Próxima parada","Next stop")}</Badge>}</p>
     </div>
     <div className="flex shrink-0 items-center">
-      {(context==="sales" ? (driverComment || commented) : commented)&&<ActionTooltip label={t("Ver comentarios","View comments")}><Button type="button" variant="ghost" size="icon"
-        className={context==="sales" ? "text-yellow-500 dark:text-yellow-300" : "text-violet-700 dark:text-violet-300"} aria-label={t("Comentarios de","Comments for")+" "+customer} onClick={()=>setTab("comments")}><MessageSquare/></Button></ActionTooltip>}
+      {(driverComment || commented)&&<ActionTooltip label={t("Ver comentarios","View comments")}><Button type="button" variant="ghost" size="icon"
+        className="text-yellow-500! dark:text-yellow-300!" aria-label={t("Comentarios de","Comments for")+" "+customer} onClick={()=>setTab("comments")}><MessageSquare/></Button></ActionTooltip>}
       <ActionTooltip label={t("Ver detalle","View details")}><Button type="button" variant="ghost" size="icon"
         aria-label={t("Ver entrega de","View delivery for")+" "+customer} onClick={()=>setTab("detail")}><Eye/></Button></ActionTooltip>
       <DeliveryStatus state={status}/>

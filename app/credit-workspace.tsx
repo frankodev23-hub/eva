@@ -9,6 +9,7 @@ import { ActionTooltip } from "./ui/action-tooltip";
 import { usePortalText } from "./account-menu";
 import { CreditMonthlyReports, type MonthlyReportLine } from "./credit-monthly-reports";
 import { MobileCreditProduct } from "./mobile-credit-product";
+import { transactionLink } from "./document-links";
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { message, supabase } from "./client";
 import { creditLine, creditMemoItem, editCreditPreview, defaultCreditPercentage, piecesInSaleUnit, type CreditPreviewEdits, type CreditPresentation, type CreditReason } from "./credit-pricing";
@@ -36,7 +37,7 @@ function CreditStatus({ status, documentNumber }: { status: DraftStatus; documen
   </span>;
 }
 
-type SavedCredit = { workflow_status: DraftStatus; netsuite_document_number: string | null; id: string; credit_date: string; po: string; customer_name: string; updated_at: string };
+type SavedCredit = { cm_id:string|null; match_state:string|null; workflow_status: DraftStatus; netsuite_document_number: string | null; id: string; credit_date: string; po: string; customer_name: string; updated_at: string };
 const draftPageSize = 20;
 const sections = [
   { id: "dashboard", icon: "grid", label: "Resumen", short: "Resumen" },
@@ -407,7 +408,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
     if (section !== "saved") return;
     let current = true;
     const offset = savedPage * draftPageSize;
-    let request = supabase!.from("credit_drafts").select("id,credit_date,po,customer_name,updated_at,workflow_status,netsuite_document_number").eq("company_id", companyId);
+    let request = supabase!.from("eva_linked_credits").select("id,credit_date,po,customer_name,updated_at,workflow_status,netsuite_document_number,cm_id,match_state").eq("company_id", companyId);
     const filter = savedQuery.trim().replace(/[(),"]/g, "").replace(/[%_\\]/g, "\\$&");
     if (savedStatus === "confirmed") request = request.not("netsuite_document_number", "is", null);
     else if (savedStatus) request = request.eq("workflow_status", savedStatus).is("netsuite_document_number", null);
@@ -419,11 +420,12 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
         else { setSaved(data.slice(0, draftPageSize)); setMoreSaved(data.length > draftPageSize); }
       });
     loadSaved();
+    const poll=setInterval(()=>{if(!document.hidden)loadSaved()},60000);
     function refresh(event: Event) {
       if ((event as CustomEvent<string>).detail === companyId) loadSaved();
     }
     window.addEventListener("eva-sync-complete", refresh);
-    return () => { current = false; window.removeEventListener("eva-sync-complete", refresh); };
+    return () => { current = false; clearInterval(poll);window.removeEventListener("eva-sync-complete", refresh); };
   }, [companyId, section, savedPage, savedQuery, savedStatus]);
 
   const primary = shops[0];
@@ -523,7 +525,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
   async function restoreDraft(id: string) {
     setBusy(true); setError(""); setNotice("");
     try {
-      const result = await supabase!.from("credit_drafts").select("credit_date,po,details,workflow_status,netsuite_document_number").eq("company_id", companyId).eq("id", id).single();
+      const result = await supabase!.from("eva_linked_credits").select("credit_date,po,details,workflow_status,netsuite_document_number").eq("company_id", companyId).eq("id", id).single();
       if (result.error) throw new Error(result.error.message);
       const details = result.data.details as DraftDetails;
       setDocumentNumber(result.data.netsuite_document_number ?? "");
@@ -666,7 +668,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
     try {
       let confirmedNumber = documentNumber;
       if (previouslySent && !confirmedNumber && draftId) {
-        const latest = await supabase!.from("credit_drafts").select("netsuite_document_number")
+        const latest = await supabase!.from("eva_linked_credits").select("netsuite_document_number")
           .eq("company_id", companyId).eq("id", draftId).single();
         if (latest.error) throw latest.error;
         confirmedNumber = latest.data.netsuite_document_number ?? "";
@@ -766,7 +768,8 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
       {!saved.length ? <p>No hay créditos para esta búsqueda.</p> : <ul>{saved.map((item) => <li key={item.id}>
         <div className={styles.savedInformation}>
           <ActionTooltip label={item.customer_name}><strong>{item.customer_name}</strong></ActionTooltip>
-          <div className={styles.savedMeta}><time dateTime={item.credit_date}>{item.credit_date}</time><span>PO {item.po || "—"}</span><span>{item.netsuite_document_number || "CM pendiente"}</span></div>
+          <div className={styles.savedMeta}><time dateTime={item.credit_date}>{item.credit_date}</time><span>PO {item.po || "—"}</span><span>{item.netsuite_document_number || (item.match_state==="ambiguous"?"CM ambiguo":item.match_state==="review"?"CM por verificar":"CM pendiente de importación")}</span></div>
+          {item.cm_id&&item.netsuite_document_number&&<a href={transactionLink(item.netsuite_document_number,item.cm_id)} target="_blank" rel="noreferrer">Ver CM en NetSuite</a>}
           <CreditStatus status={item.workflow_status} documentNumber={item.netsuite_document_number} />
         </div>
         <div className={styles.rowActions}>

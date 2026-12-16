@@ -35,7 +35,7 @@ export function CommercialBadge({score}:{score:number|null}){
 export function CommercialMethodology({compact=false}:{compact?:boolean}={}){
   const [open,setOpen]=useState(false);
   return <>
-    <Button type="button" size={compact?"icon-sm":"sm"} variant="outline" aria-label="Cómo se calcula EVA Commercial" title={compact?"Cómo se calcula EVA Commercial":undefined} onClick={()=>setOpen(true)}><Info aria-hidden="true"/>{!compact&&"¿Cómo se calcula EVA Commercial?"}</Button>
+    <Button type="button" size={compact?"icon-sm":"sm"} variant="outline" className="max-sm:size-8 max-sm:p-0" aria-label="Cómo se calcula EVA Commercial" title={compact?"Cómo se calcula EVA Commercial":undefined} onClick={()=>setOpen(true)}><Info aria-hidden="true"/>{!compact&&<span className="hidden sm:inline">¿Cómo se calcula EVA Commercial?</span>}</Button>
     {open&&<SharedModal title="¿Cómo se calcula EVA Commercial?" mobileSheet onClose={()=>setOpen(false)} className="max-h-dvh overflow-y-auto p-4! sm:max-w-2xl sm:p-6! [&_[data-slot=sheet-title]]:pr-9">
       <div className="grid gap-3 text-sm">
         <p className="m-0">EVA Commercial mide la importancia comercial con la política v1.</p>
