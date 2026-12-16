@@ -21,7 +21,7 @@ export default function config(phase) {
     : undefined;
   return {
     turbopack: { root },
-    ...(localIdentity ? { env: { EVA_LOCAL_IDENTITY: localIdentity } } : {}),
+    ...(localIdentity ? { distDir: ".next-eva-dev", env: { EVA_LOCAL_IDENTITY: localIdentity } } : {}),
     async headers() {
       const headers = [{ key: "Permissions-Policy", value: "camera=(self)" }];
       return [
