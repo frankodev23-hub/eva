@@ -1,5 +1,27 @@
 # EVA 2.0.3 · Informe definitivo de la candidata congelada
 
+## Actualización del PR 73 · Midway permanente
+
+Pendiente de producción. El commit 9d65e97 precede a estos ajustes. La corrección local 94a2836 adapta 20261216210000 a la función final_rows instalada y mantiene la rama anterior report_rows. No instalar la versión de 210000 del PR previo. Revalidar el nuevo HEAD y la vista previa antes de integrar. Hasta la verificación en producción, suspender el registro de créditos.
+
+### Recuperación comprobada en aislamiento
+
+Origen c40aa8622879c51191e15724661371c6cc75068c. Los bloques JSON de 20261207004000, 20261207008000 y EVA-Midway-noviembre-lotes-y-precios.patch son idénticos. SHA-256 del parche 0285ba7b7ad0dba70ad8b2e980053aa0dda3f05d86197d205857abb8bd5fd7f8. La hoja DATA verifica 112 UPC y precios, entre 1,05 y 57,22. Se excluye 22-0027 sin UPC ni categoría en la fuente maestra. Hay 75 Mix, 37 GNA y 112 códigos y UPC únicos. Las 19 celdas de código interpretadas por Excel como fechas se conservan según el JSON. En NetSuite se hallaron 90 pares de código y UPC y otras 19 identidades por UPC. Los códigos 33-0043, 26-0024 y 26-0043 tienen UPC contradictorios y quedan pendientes. No equiparar un producto vinculado a una cantidad conciliada.
+
+Lectura previa de producción con RLS habilitada y sin filtrado para el observador. Cero productos Midway, cero borradores y cero filas de base mensual. Las referencias históricas de noviembre se consultan por separado. La tabla maestra no depende del mes y el motivo de la ausencia física no se pudo acreditar. No ejecutar nuevamente las migraciones de noviembre.
+
+### Secuencia adicional de Créditos
+
+1. Mantener los controles de las siete migraciones descritas abajo y verificar en especial 210000 con final_rows. Evitar ediciones simultáneas. Guardar el estado previo, las definiciones, la revisión de Netlify y la copia de recuperación.
+2. Aplicar por separado 20261216213000_eva_midway_master.sql después de 210000, antes de la carga. Esta dependencia nueva del PR protege los importes ya guardados y limita la consulta a los usuarios de Créditos de la empresa. La comparación exige identidad única, fecha, documento, cliente, locación y unidades en piezas. No aprobar automáticamente diferencias.
+3. Ejecutar diagnostics/eva-203-midway-restore.sql una vez. Inserta solo productos ausentes. Detenerse por colisiones o si los precios difieren de la fuente. Investigar cualquier precio posterior sin reemplazarlo. No modifica créditos ni lotes.
+4. Ejecutar diagnostics/eva-midway-master-verify.sql y confirmar los recuentos. Validar con sesión autorizada Mix y GNA en noviembre, diciembre y enero, con y sin locación. Verificar exportación separada por categoría y contrastar la mensual solo con sus líneas. Probar registro y edición exclusivamente en aislamiento. No habilitar hasta validar las operaciones reales disponibles.
+5. Si falla la entrega, detener escrituras, recuperar el despliegue previo y aplicar diagnostics/eva-midway-master-revert.sql antes de revertir 210000. Conservar el catálogo, los créditos y las copias de las funciones. No eliminar filas para revertir.
+
+Compilación con Node 22.23.5, 246 pruebas aprobadas sin omisiones, una prueba Python de reportes y comprobación aislada de Chrome con registro, edición, lotes, filtros, conciliación y XLSX. Estos resultados no certifican producción.
+
+
+
 **Publicación suspendida.** El alcance vigente es desarrollo local, pruebas aisladas y consultas autorizadas de solo lectura. Producción permanece en EVA 2.0.2.
 
 ## Identificación de la candidata congelada

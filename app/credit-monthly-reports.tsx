@@ -1,5 +1,7 @@
 "use client";
 
+import { MidwayMaster } from "./midway-master";
+import type { MidwayProduct } from "./midway";
 import { ActionTooltip } from "./ui/action-tooltip";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, message, supabase } from "./client";
@@ -32,8 +34,8 @@ function locationKey(value: string) {
   return (value.split(":").at(-1) ?? "").trim().toLowerCase().replace(/\s*-\s*/g, "-").replace(/\s+/g, " ");
 }
 
-export function CreditMonthlyReports({ companyId, token, dashboard, userLocation, onOpenReports, onOpenSaved }: {
-  companyId: string; token: string; dashboard: boolean; userLocation?: string | null;
+export function CreditMonthlyReports({ products, ready, companyId, token, dashboard, userLocation, onOpenReports, onOpenSaved }: {
+  products: MidwayProduct[]; ready:boolean; companyId: string; token: string; dashboard: boolean; userLocation?: string | null;
   onOpenReports: () => void; onOpenSaved: () => void;
 }) {
   const [selectedLocation, setSelectedLocation] = useState<string>();
@@ -46,6 +48,7 @@ export function CreditMonthlyReports({ companyId, token, dashboard, userLocation
   const [editing,setEditing] = useState<MonthlyReportLine>();
   const [revision,setRevision] = useState(0);
   const [view,setView] = useState<"report" | "audit">("report");
+  const [panel,setPanel]=useState<"master"|"records"|"compare">("master");
   const [audit,setAudit] = useState<AuditRow[]>();
   const [reference,setReference] = useState<ReferenceRow[]>([]);
   const [referenceError,setReferenceError] = useState("");
@@ -55,7 +58,7 @@ export function CreditMonthlyReports({ companyId, token, dashboard, userLocation
   const [expiryFilter,setExpiryFilter] = useState("");
   useEffect(() => {
     setAudit(undefined); setAuditError(""); setReference([]); setReferenceError("");
-    if (dashboard || view !== "audit") return;
+    if (dashboard || view !== "audit" || (category!=="PH" && panel!=="records")) return;
     const ctrl = new AbortController();
     void supabase!.rpc("credit_month_metadata_audit", {target_company:companyId,target_month:month+"-01",target_location:location || null}).abortSignal(ctrl.signal).then(({data,error}) => {
       if (ctrl.signal.aborted) return;
@@ -66,7 +69,7 @@ export function CreditMonthlyReports({ companyId, token, dashboard, userLocation
       if (error) setReferenceError(error.message); else setReference(data as ReferenceRow[]);
     });
     return () => ctrl.abort();
-  },[companyId,month,location,revision,dashboard,view]);
+  },[companyId,month,location,revision,dashboard,view,panel,category]);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const data = current?.month === month && current.location === location ? current.data : undefined;
@@ -259,6 +262,13 @@ export function CreditMonthlyReports({ companyId, token, dashboard, userLocation
       </div>
     </div>}
     {!dashboard && view === "audit" && <>
+      {category!=="PH" && <div className={styles.reportToolbar} role="group" aria-label="Vistas de Midway">
+        {([["master","Catálogo maestro"],["records","Registros EVA"],["compare","Conciliación"]] as const).map(([key,label])=>
+          <button key={key} type="button" className="secondary" aria-pressed={panel===key} onClick={()=>setPanel(key)}>{label}</button>)}
+      </div>}
+      {category!=="PH" && panel!=="records" ? <MidwayMaster key={[companyId,month,location,category,panel,revision].join("|")}
+        companyId={companyId} month={month} location={location} category={category} products={products} ready={ready}
+        comparison={panel==="compare"} revision={revision}/> : <>
       <header className={styles.reportHeading}><h3>Registros EVA · {reportLabels[category]}</h3></header>
       <p>Líneas del reporte conciliado, con los mismos filtros que Excel. Los registros del archivo original se muestran por separado para contrastar lotes y vencimientos. PH no requiere lote.</p>
       <div className={styles.reportToolbar}>
@@ -279,6 +289,7 @@ export function CreditMonthlyReports({ companyId, token, dashboard, userLocation
             return <tr key={r.key}><td>{r.product}</td><td>{r.upc}</td><td>{r.quantity}</td><td>{r.lot}</td><td>{r.expiry || "Sin registrar"}</td><td>{!r.expiry ? "Fecha faltante en origen" : matches.length === 1 ? "Coincidencia" : matches.length > 1 ? "Varias coincidencias" : "Sin coincidencia exacta"}</td></tr>;
           })}</tbody></table></div></>}
 
+      </>}
       </>}
     </>}
     {!dashboard && view === "report" && data && <>

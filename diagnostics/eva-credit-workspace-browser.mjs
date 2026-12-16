@@ -54,12 +54,16 @@ export default function CreditInspection() {
   let draft=null;
   window.__creditReport=()=>[...history,...(draft?.details.reportLines??[])];
   window.__creditDraft=()=>draft;
+  window.__changePrice=()=>{products[1].base_price="99.00";};
   window.fetch=async (input,init={})=>{
    const url=new URL(input instanceof Request?input.url:input,location.origin);
    const name=url.pathname.split('/').at(-1);
    if(url.pathname.endsWith('/monthly-export') || (url.origin===location.origin&&!url.pathname.includes('/rest/')))return nativeFetch(input,init);
    const body=init.body ? JSON.parse(init.body):{};
    const json=value=>new Response(JSON.stringify(value),{status:200,headers:{'content-type':'application/json'}});
+   if(name==='eva_midway_status')return json(products.slice(1).map((p,i)=>({
+     upc:p.upc_code,item_id:String(i+1),ns_code:p.code,inactive:'No',candidates:1,price:Number(p.base_price),
+   })));
    if(name==='credit_midway_products')return json(products.slice(1).map((p,i)=>({...p,upc:p.upc_code,description:p.display_name,price:Number(p.base_price),category:i?'GNA':'Mix',fixed_report_price:true})));
    if(name==='credit_products')return json(products);
    if(name==='credit_customer_choices')return json([{internal_id:'1',fields:{Name:'Cliente de prueba','Company Name':'Cliente de prueba','Customer Location':'009-NJ','Sales Rep':'Vendedor de prueba'}}]);
@@ -104,6 +108,9 @@ export default function CreditInspection() {
  assert.equal(draft.details.entries.length,4);
  assert.deepEqual(draft.details.reportLines.map(row=>row.category),['PH','Mix','GNA','Mix']);
  assert.equal(draft.details.reportLines[1].cells[7],'009-NJ');
+ assert.equal(draft.details.entries[1].midwayBase,5);
+ const applied=draft.details.reportLines[1].cells[6];
+ await page.evaluate(()=>window.__changePrice());
  await page.getByRole('tab',{name:'Créditos guardados'}).click();
  await page.getByRole('button',{name:/Abrir crédito de Cliente/}).click();
  await qty.nth(1).fill('4');
@@ -113,6 +120,7 @@ export default function CreditInspection() {
  await page.getByText(/Crédito guardado/).waitFor();
  draft=await page.evaluate(()=>window.__creditDraft());
  assert.equal(draft.details.entries[1].quantity,'4');
+ assert.equal(draft.details.reportLines[1].cells[6],applied);
  assert.equal(draft.details.reportLines.length,4);
  await page.getByRole('tab',{name:'Reportes mensuales'}).click();
  for(const category of ['PH','Mix','GNA']){
@@ -146,6 +154,25 @@ export default function CreditInspection() {
  await page.locator('label').filter({hasText:/^Locaci/}).locator('select').selectOption('009-NJ');
  await page.getByRole('combobox',{name:'Mes',exact:true}).selectOption('11');
  await page.getByText(/0 registros/).first().waitFor();
+ await page.getByRole('button',{name:'Vencimientos y lotes'}).click();
+ await page.getByText('1 de 1 productos · GNA').waitFor();
+ await page.getByRole('combobox',{name:'Mes',exact:true}).selectOption('12');
+ await page.getByRole('button',{name:'Año siguiente'}).click();
+ await page.getByRole('combobox',{name:'Mes',exact:true}).selectOption('01');
+ await page.getByText('GNA Fixture',{exact:true}).waitFor();
+ const excel=page.waitForEvent('download');
+ await page.getByRole('button',{name:/Exportar catálogo GNA/}).click();
+ const master=join(directory,'catalog.xlsx');
+ await (await excel).saveAs(master);
+ execFileSync('python',['-c','import sys,openpyxl; s=openpyxl.load_workbook(sys.argv[1]).active; assert s.max_row==2 and s["A2"].value=="000000001003" and s["D2"].value==7',master]);
+ await page.getByRole('button',{name:'Registros EVA'}).click();
+ await page.getByText(/0 registros/).first().waitFor();
+ await page.getByRole('button',{name:'Conciliación',exact:true}).click();
+ await page.getByText('Sin registros EVA',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Catálogo maestro'}).click();
+ await page.locator('label').filter({hasText:/^Reporte/}).locator('select').selectOption('Mix');
+ await page.getByRole('searchbox').fill('08-1002');
+ await page.getByText('Mix Fixture',{exact:true}).waitFor();
  console.log('Registro, edicion, guardados, reportes PH/Midway y XLSX comparados con el estado aislado.');
 } finally {
  await browser.close();
