@@ -53,7 +53,8 @@ create function private.eva_extra_receipt_customer(c uuid,d date,s text,r text)
 returns text language plpgsql stable set search_path='' as $$
 declare customer text;
 begin
-  if d is distinct from (now() at time zone 'America/New_York')::date
+  if not exists(select from private.eva_201_release_gates where company_id=c and extra_receipts)
+     or d is distinct from (now() at time zone 'America/New_York')::date
      or not exists(select from private.eva_employee_permissions(c,auth.uid()) p where p.workspace='driver')
      or not exists(select from public.driver_delivery_stops(c,d) stop where (stop.sheet_id,stop.row_key)=(s,r)) then
     raise exception using errcode='42501',message='Parada fuera del alcance operativo del conductor.';

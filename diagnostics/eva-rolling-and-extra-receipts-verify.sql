@@ -1,10 +1,14 @@
 do $verify$
 declare
   w record;
+  cad uuid;
   f regprocedure;
 begin
-  select * into strict w from private.eva_financial_period_at(
-    '32a84624-e9e4-45da-af42-e9446f8f45a9','2028-02-29 17:00:00+00');
+  select id into strict cad from public.companies where netsuite_account='5616726' and lower(btrim(name))='cad import inc';
+  select * into strict w from private.eva_financial_period_at(cad,'2028-02-29 17:00:00+00');
+  if not exists(select from private.eva_201_release_gates where company_id=cad and not rolling_year and not verified_history and not extra_receipts) then
+    raise exception 'Expected dormant EVA 2.0.1 release gates';
+  end if;
   if (w.first_day,w.last_day,w.zone) is distinct from
      (date '2027-02-28',date '2028-02-29','America/New_York'::text) then
     raise exception 'Unexpected rolling year';

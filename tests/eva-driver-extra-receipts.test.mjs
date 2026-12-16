@@ -15,6 +15,7 @@ test("additional driver collections reconcile a single check across invoices wit
    create role anon;create role authenticated;create role service_role;create schema auth;create schema private;create schema eva_sync;
    create function auth.uid() returns uuid language sql as $$select nullif(current_setting('fixture.user',true),'')::uuid$$;
    create table public.companies(id uuid primary key);
+   create table private.eva_201_release_gates(company_id uuid primary key,extra_receipts boolean default false);
    insert into public.companies values('${c}'),('${foreign}');
    create table public.customers(company_id uuid,internal_id text,location_key text,fields jsonb);
    insert into public.customers values ('${c}','123','nj','{"Name":"Laboratorio"}'),('${foreign}','123','ny','{}');
@@ -61,6 +62,8 @@ test("additional driver collections reconcile a single check across invoices wit
   await as(driver);
   const day=await v("select ((now() at time zone 'America/New_York')::date)::text");
   const invoices=()=>v("select public.eva_driver_extra_invoices($1,$2,'sheet','stop')",[c,day]);
+  await assert.rejects(invoices(),{code:"42501"});
+  await read("insert into private.eva_201_release_gates values($1,true)",[c]);
   assert.deepEqual((await invoices()).map(i=>i.id),["101","102"]);
   assert.equal((await invoices())[0].balance_cents,64065);
   assert.equal((await invoices())[0].days_late>0,true);

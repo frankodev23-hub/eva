@@ -91,6 +91,8 @@ test("v2 scores only approved recent run-bound evidence, preserves Commercial an
     assert.equal((await db.query("select result from eva_sync.publication_history")).rows[0].result.completeness_verified,false);
     await db.exec(`
       create function private.eva_customer_history_date(text) returns date language sql as 'select private.legacy_route_date($1)';
+      create table private.eva_201_release_gates(company_id uuid primary key, rolling_year boolean, verified_history boolean);
+      insert into private.eva_201_release_gates values('${c}',true,true);
       create table eva_sync.invoices(company_id uuid,internal_id text,payload jsonb);
       create table eva_sync.payment_applications(company_id uuid,payment_id text,applied_transaction_id text,line_unique_key text,applied_link_type text,payload jsonb);
       create table eva_sync.payments(company_id uuid,internal_id text,payload jsonb);

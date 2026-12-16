@@ -73,15 +73,23 @@ do $patch$
 declare
   original text:=pg_get_functiondef('public.eva_score_v2_step(uuid,uuid,integer)'::regprocedure);
   updated text;
+  guard constant text:=' perform public.ev_stage_authorize(c);';
   queue_anchor constant text:='union select v.customer_id from private.eva_score_current v';
   totals_anchor constant text:='   ), totals as (';
   boundary_anchor constant text:='   into computed from totals;';
   previous_anchor constant text:='and previous.basis->>''documents''=computed->>''documents''';
 begin
   if strpos(original,queue_anchor)=0 or strpos(original,totals_anchor)=0 or strpos(original,boundary_anchor)=0
-    or strpos(original,previous_anchor)=0 then raise exception 'Expected EVA Score v2 evidence pipeline was not found'; end if;
+    or strpos(original,previous_anchor)=0 or strpos(original,guard)=0 then raise exception 'Expected EVA Score v2 evidence pipeline was not found'; end if;
   insert into private.eva_verified_settlements_rollback values('public.eva_score_v2_step(uuid,uuid,integer)'::regprocedure,original);
-  updated:=replace(original,queue_anchor,$sql$
+  execute replace(original,'public.eva_score_v2_step(','private.eva_score_v2_before_history(');
+  revoke all on function private.eva_score_v2_before_history(uuid,uuid,integer) from public,anon,authenticated,service_role;
+  updated:=replace(original,guard,guard||$sql$
+    if not exists(select from private.eva_201_release_gates where company_id=c and rolling_year and verified_history) then
+      return private.eva_score_v2_before_history(c,h,take);
+    end if;
+$sql$);
+  updated:=replace(updated,queue_anchor,$sql$
     union select i.payload->>'customer_id' from eva_sync.invoices i
       where i.company_id=c and lower(btrim(i.payload->>'status'))='paid in full'
         and private.legacy_route_date(i.payload->>'transaction_date') between from_day and reference_day
@@ -138,7 +146,8 @@ begin
     from private.eva_financial_period_at(c,now()) period
     cross join lateral private.eva_verified_invoice_settlements(c,k,period.first_day,period.last_day) evidence
     join permitted d on d.id=evidence.id
-    where exists(select from private.eva_exact_document_rows(c,d.document->>'number','general') granted
+    where exists(select from private.eva_201_release_gates where company_id=c and verified_history)
+      and exists(select from private.eva_exact_document_rows(c,d.document->>'number','general') granted
       where (granted.id,granted.kind)=(d.id,'invoice') and granted.show_financial_detail)
   ), linked as materialized (
 $sql$);
