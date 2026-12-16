@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
 import { useEffect, useState } from "react";
 import { Eye, ReceiptText } from "lucide-react";
 import { supabase } from "./client";
@@ -32,7 +33,7 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
     const controller = new AbortController();
     const args={c:companyId,k:customerId,first_day:first,last_day:last,page,filter};
     const request=kind==="credit"
-      ? supabase!.rpc("eva_customer_document_page",{...args,kind})
+      ? supabase!.rpc("eva_ops_credit_page",{...args,opts:invoiceOptions})
       : supabase!.rpc("eva_customer_invoice_evidence_page",{...args,opts:invoiceOptions});
     void request.abortSignal(controller.signal).then(({data, error}) => {
       if (controller.signal.aborted) return;
@@ -54,8 +55,8 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
       </Tabs>
       <DateRangePicker from={range.from} to={range.to} onApply={(from,to)=>{setRange({from,to});setPage(0);}} />
     </div>
-    {!credit && <details className="rounded-md border border-border px-3 py-2 text-sm">
-      <summary className="cursor-pointer font-medium">{t("Filtros de facturas","Invoice filters")}{Object.keys(invoiceOptions).length>0&&" · "+t("Activos","Active")}</summary>
+    {<details className="rounded-md border border-border px-3 py-2 text-sm">
+      <summary className="cursor-pointer font-medium">{t("Filtros de documentos","Document filters")}{Object.keys(invoiceOptions).length>0&&" · "+t("Activos","Active")}</summary>
       <form className={`${styles.documentFilterFields} mt-3 grid min-w-0 gap-2`} onSubmit={event=>{
         event.preventDefault();
         const form=new FormData(event.currentTarget);
@@ -72,9 +73,9 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
         setInvoiceOptions(next);
         setPage(0);
       }} onReset={()=>{setInvoiceOptions({});setPage(0);}}>
-        <label className="grid gap-1 text-xs">{t("Número de factura","Invoice number")}<Input name="reference" maxLength={24}/></label>
-        <label className="grid gap-1 text-xs">{t("Vence desde","Due from")}<Input name="dueFrom" type="date"/></label>
-        <label className="grid gap-1 text-xs">{t("Vence hasta","Due through")}<Input name="dueTo" type="date"/></label>
+        <label className="grid gap-1 text-xs">{t("Número de documento","Document number")}<Input name="reference" maxLength={24}/></label>
+        {!credit && <><label className="grid gap-1 text-xs">{t("Vence desde","Due from")}<Input name="dueFrom" type="date"/></label>
+        <label className="grid gap-1 text-xs">{t("Vence hasta","Due through")}<Input name="dueTo" type="date"/></label></>}
         {([["amountMin",t("Importe original mínimo","Minimum original amount")],
           ["amountMax",t("Importe original máximo","Maximum original amount")],
           ["balanceMin",t("Saldo mínimo","Minimum balance")],["balanceMax",t("Saldo máximo","Maximum balance")]] as const)
@@ -88,14 +89,14 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
             <option value="balanceDesc">{t("Mayor saldo","Largest balance")}</option>
           </select>
         </label>
-        <label className="flex items-center gap-2 text-xs"><input name="incomplete" type="checkbox"/>{t("Solo información incompleta","Incomplete records only")}</label>
+        {!credit && <label className="flex items-center gap-2 text-xs"><input name="incomplete" type="checkbox"/>{t("Solo información incompleta","Incomplete records only")}</label>}
         <div className="col-span-full flex flex-wrap gap-2">
           <Button type="submit" size="sm">{t("Aplicar filtros","Apply filters")}</Button>
           <Button type="reset" size="sm" variant="outline">{t("Restablecer","Reset")}</Button>
         </div>
       </form>
     </details>}
-    {!current ? <p role="status">{t("Cargando documentos…","Loading documents…")}</p>
+    {!current ? <OpsLoader variant="table">{t("Cargando documentos…","Loading documents…")}</OpsLoader>
       : current.error ? <p role="alert">{t("No se pudo consultar el historial.","Could not load document history.")}</p>
       : !current.rows.length ? <p>{t("Sin documentos para estos filtros.","No documents match these filters.")}</p>
       : <Table className={styles.documentTable}>

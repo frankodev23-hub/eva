@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
 import { ActionTooltip } from "./ui/action-tooltip";
 import { useEffect, useState, type FormEvent } from "react";
 import { usePortalText } from "./account-menu";
@@ -145,7 +146,7 @@ export function CommercialRepDirectory({ companyId, routes, onManageEmployee }: 
       </select></label>
     </div>
     {error ? <p role="alert">{t("No se pudo cargar el cat?logo comercial.", "Could not load the commercial directory.")}</p> :
-      !rows ? <p role="status">{t("Cargando vendedores?", "Loading sales reps?")}</p> :
+      !rows ? <OpsLoader variant="table">{t("Cargando vendedores?", "Loading sales reps?")}</OpsLoader> :
       <div className="table-scroll"><table><thead><tr>
         <th>{t("Vendedor", "Sales rep")}</th><th>{t("Locaciones", "Locations")}</th><th>{t("Clientes", "Customers")}</th>
         <th>{t("Tel?fono principal", "Primary phone")}</th><th>{t("Cuenta EVA", "EVA account")}</th><th>{t("Acciones", "Actions")}</th>
@@ -174,7 +175,7 @@ export function CommercialRepDirectory({ companyId, routes, onManageEmployee }: 
         <div className="table-scroll"><table><thead><tr><th>{t("Cuenta EVA","EVA account")}</th><th>{t("Vendedor actual","Current sales rep")}</th><th>{t("Acci?n","Action")}</th></tr></thead>
           <tbody>{accounts.map((account) => <tr key={account.user_id}><td>{account.email}</td><td>{account.sales_rep || "?"}</td>
             <td><button type="button" className="secondary" onClick={() => onManageEmployee?.(account.user_id)}>{t("Editar empleado","Edit employee")}</button></td></tr>)}</tbody>
-        </table></div></> : !formError && <p role="status">{t("Cargando cuentas?", "Loading accounts?")}</p> : details ? <><div className="table-scroll"><table><thead><tr>
+        </table></div></> : !formError && <OpsLoader variant="table">{t("Cargando cuentas?", "Loading accounts?")}</OpsLoader> : details ? <><div className="table-scroll"><table><thead><tr>
         {fields.map(([key,label]) => <th key={key}>{label}</th>)}
       </tr></thead><tbody>{details.map((row, index) => <tr key={index}>
         {fields.map(([key]) => <td key={key}>{key === "state" ? states[row[key] ?? ""] ?? row[key] ?? "?" : row[key] || "?"}</td>)}
@@ -183,7 +184,7 @@ export function CommercialRepDirectory({ companyId, routes, onManageEmployee }: 
       <footer className="eva-button-group">
         <button type="button" className="secondary" disabled={!page} onClick={() => setPage(page - 1)}>{t("Anterior","Previous")}</button>
         <button type="button" className="secondary" disabled={details.length < 50} onClick={() => setPage(page + 1)}>{t("Siguiente","Next")}</button>
-      </footer></> : !formError && <p role="status">{t("Cargando?","Loading?")}</p>}
+      </footer></> : !formError && <OpsLoader variant="table">{t("Cargando?","Loading?")}</OpsLoader>}
       {formError && <p role="alert">{formError === "details" ? t("No se pudieron cargar los detalles.", "Could not load details.") : formError}</p>}
     </SharedModal>}
   </section>;

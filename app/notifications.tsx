@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
 import { usePortalText } from "./account-menu";
 import { Bell, BellRing, CircleAlert, CircleCheck, CircleDollarSign, Clock3, CreditCard, Ellipsis, Eye, MessageSquare, Package, Paperclip } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/shadcn/dropdown-menu";
@@ -121,7 +122,7 @@ export function NotificationBell({ company, onOpen }: { company: string; onOpen:
       <ScrollArea className="h-64">
         {!preview || preview.failed || !preview.rows.length
           ? <p className="px-3 py-4 text-sm text-muted-foreground" role="status">
-            {!preview ? t("Cargando avisos…", "Loading notifications…") : preview.failed
+            {!preview ? <OpsLoader>{t("Cargando avisos…", "Loading notifications…")}</OpsLoader> : preview.failed
               ? t("No se pudieron cargar los avisos.", "Could not load notifications.")
               : t("No hay avisos pendientes.", "No pending notifications.")}</p>
           : <ul className="divide-y px-3">

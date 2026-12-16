@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
 import { CommercialBadge, CommercialMethodology } from "./commercial-methodology";
 import { useCommercial } from "./commercial-reader";
 
@@ -670,7 +671,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
       {hasData && <>
       {!personal && <>{(!general||exportError)&&<div className="eva-sales-toolbar">
         {!general&&<Button type="button" variant="outline" size="sm" disabled={exporting || loading || Boolean(error) || !count} onClick={() => void exportSales()}>
-          {exporting ? "Exportando…" : "Exportar ventas CSV"}
+          {exporting ? <OpsLoader>Exportando…</OpsLoader> : "Exportar ventas CSV"}
         </Button>}
         {exportError && <span role="alert">{showDiagnostics ? exportError : t("No se pudo exportar el período.", "Could not export this period.")}</span>}
       </div>}

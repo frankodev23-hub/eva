@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
 import {ExtraReceiptsReview} from "./driver-extra-receipts";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -225,7 +226,7 @@ export function RouteReviewTable({companyId,outstanding=false}:{companyId:string
       setFilters(previous=>({...previous,sheet:""}));setSearch(previous=>({...previous,sheet:""}));setPage(0);
     }}>Todas las hojas de la fecha</Button>}
     <p className="m-0 text-xs text-muted-foreground">En esta página: {recorded}/{rows.length} registradas · {approved} aprobadas · {pending} por revisar. Los importes operativos no son saldos oficiales.</p>
-    {invalid?<p role="alert">Selecciona un intervalo de hasta 32 días.</p>:status.busy?<p role="status">Cargando hojas…</p>:
+    {invalid?<p role="alert">Selecciona un intervalo de hasta 32 días.</p>:status.busy?<OpsLoader variant="table">Cargando hojas…</OpsLoader>:
       status.error?<p role="alert">{status.installed===false?"La revisión de hojas requiere la migración local propuesta. El seguimiento de entregas sigue disponible.":status.error}</p>:
       !rows.length?<p role="status">No hay paradas para esta consulta.</p>:<>
       <div className="grid gap-2 sm:grid-cols-2">

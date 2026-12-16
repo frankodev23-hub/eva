@@ -4,6 +4,7 @@ import "./theme.css";
 import "./operations-ui.css";
 import "./executive-design.css";
 import "./portal-chrome.css";
+import "./operations-hotfix.css";
 import { InstallProvider } from "./install-app";
 import { DialogDismissal } from "./dialog-dismissal";
 import { OperationToaster } from "./operation-alert";

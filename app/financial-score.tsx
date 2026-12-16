@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
 import { useEffect, useState } from "react";
 import { ChartNoAxesCombined, Download, Eye, HeartPulse, Info } from "lucide-react";
 import { Cell, Pie, PieChart } from "recharts";
@@ -510,7 +511,7 @@ export function FinancialScoreDashboard({companyId,onOpenCustomer}:{companyId:st
     <form className="flex flex-wrap items-end gap-2" onSubmit={event=>{event.preventDefault();setPage(0);setSearch(input.trim());}}>
       <CustomerStatusFilter value={state} onChange={next=>{setState(next);setPage(0);}}/>
       <Input aria-label="Buscar cliente, vendedor, ruta o locación" className="w-full sm:w-64" value={input} onChange={event=>setInput(event.target.value)} maxLength={120} placeholder="Cliente, vendedor, ruta o locación"/>
-      <Button variant="outline">Buscar</Button><Button type="button" variant="outline" disabled={!data?.matched||exporting} onClick={()=>void exportResults()}><Download/>{exporting?"Exportando…":"Exportar XLSX"}</Button>
+      <Button variant="outline">Buscar</Button><Button type="button" variant="outline" disabled={!data?.matched||exporting} onClick={()=>void exportResults()}><Download/>{exporting?<OpsLoader>Exportando…</OpsLoader>:"Exportar XLSX"}</Button>
     </form>
     {exportError&&<p role="alert">No se pudo completar la exportación.</p>}
     <CommercialMatrixPanel key={JSON.stringify([companyId,state,search])} companyId={companyId} state={state} search={search} onOpen={onOpenCustomer}/>

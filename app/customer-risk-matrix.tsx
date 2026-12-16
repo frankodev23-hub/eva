@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
 import {useState} from "react";
 import {Download,Eye} from "lucide-react";
 import {CartesianGrid,Cell,Scatter,ScatterChart,XAxis,YAxis} from "recharts";
@@ -65,7 +66,7 @@ export function CustomerRiskMatrix({points,onOpen,loadAll,filter,setFilter,obser
           {["Todos",...Object.keys(colors),unknownFinancialRisk].map(segment=><TabsTrigger key={segment} value={segment}>{segment}</TabsTrigger>)}
         </TabsList></Tabs>
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" type="button" disabled={exporting} onClick={()=>void exportMatrix()}><Download/>{exporting?"Exportando…":"Exportar resultados"}</Button>
+        <Button variant="outline" size="sm" type="button" disabled={exporting} onClick={()=>void exportMatrix()}><Download/>{exporting?<OpsLoader>Exportando…</OpsLoader>:"Exportar resultados"}</Button>
         <CommercialMethodology/>
       </div>
       {error&&<p role="alert">No se pudo exportar la matriz.</p>}

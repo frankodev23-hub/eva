@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
 import { MidwayMaster } from "./midway-master";
 import type { MidwayProduct } from "./midway";
 import { ActionTooltip } from "./ui/action-tooltip";
@@ -216,7 +217,7 @@ export function CreditMonthlyReports({ products, ready, companyId, token, dashbo
       </>}
     </div>
     {error && <p role="alert">{error}</p>}
-    {!dashboard && !data && !error && <p role="status">Cargando mes…</p>}
+    {!dashboard && !data && !error && <OpsLoader variant="table">Cargando mes…</OpsLoader>}
     {dashboard && <div className={styles.overview}>
       <section className={styles.summaryPane} aria-label="Líneas del período">
         <div className={styles.paneHeading}>
@@ -276,7 +277,7 @@ export function CreditMonthlyReports({ products, ready, companyId, token, dashbo
         <label>Vencimiento (fecha o mes)<input placeholder="2026-11 o 11/26" value={expiryFilter} onChange={e => setExpiryFilter(e.target.value)} /></label>
         <label>Estado<select value={status} onChange={e => setStatus(e.target.value)}><option value="all">Todos</option><option value="complete">Completos</option><option value="missing">Información faltante</option></select></label>
       </div>
-      {auditError ? <p role="alert">{auditError}</p> : !audit ? <p role="status">Cargando registros EVA…</p> : <>
+      {auditError ? <p role="alert">{auditError}</p> : !audit ? <OpsLoader variant="table">Cargando registros EVA…</OpsLoader> : <>
         <p>{auditRows.length} registros · {auditRows.filter(complete).length} completos · {auditRows.filter(r => !complete(r)).length} incompletos · {visibleAudit.length} visibles</p>
         <div className="table-scroll"><table><thead><tr>{["Producto","Vencimiento","Lote","Fecha crédito","Documento","Locación","Origen","Estado"].map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>{visibleAudit.map(r => <tr key={r.key}><td>{r.product}</td><td>{r.expiry || "Sin registrar"}</td><td>{r.category === "PH" ? "No aplica" : r.lot || "Sin registrar"}</td><td>{r.day || "—"}</td><td>{r.document || "—"}</td><td>{r.location || "—"}</td><td>{r.source}</td><td>{complete(r) ? "Completo" : "Incompleto"}</td></tr>)}</tbody></table></div>
         {!visibleAudit.length && <p>No hay registros para estos filtros.</p>}

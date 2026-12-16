@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
 import { AccountMenu, PortalLanguage, usePortalText } from "./account-menu";
 import { readPendingInvitations, type InvitationResult } from "./pending-invitations";
 import { FollowupDialog } from "./followup";
@@ -210,7 +211,7 @@ function Workspace({ session, mode, branding, navigation, searchSlot, syncSlot }
   const company = companies.find(({ id }) => id === selected);
   if (!loaded) return error ? <div role="alert">{error} <button type="button" onClick={() => {
     setError(""); void load().catch((reason) => setError(message(reason)));
-  }}>Reintentar</button></div> : <p role="status">Cargando acceso…</p>;
+  }}>Reintentar</button></div> : <OpsLoader variant="table">Cargando acceso…</OpsLoader>;
 
   const invitationStatus = invitationsResult?.status;
   const invitationNotice = !hasMembership && invitationStatus && invitationStatus !== "ready" ? <div role="status">
@@ -281,7 +282,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   const [editingMember, setEditingMember] = useState<string>();
   const [teamSearch, setTeamSearch] = useState("");
   const [teamStatus, setTeamStatus] = useState("all");
-  const [employeePanel, setEmployeePanel] = useState<"billing" | "credits" | "customers" | "receivables" | "agenda" | "notifications" | "visits" | "sales-visits" | "deliveries" | "dispatch" | "seller-route" | "seller-deliveries">();
+  const [employeePanel, setEmployeePanel] = useState<"drivers" | "billing" | "credits" | "customers" | "receivables" | "agenda" | "notifications" | "visits" | "sales-visits" | "deliveries" | "dispatch" | "seller-route" | "seller-deliveries">();
   useEffect(() => {
     const destination = new URLSearchParams(window.location.search).get("eva");
     if (destination === "route") setEmployeePanel("deliveries");
@@ -405,7 +406,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
 
   if (!accessData) return accessError ? <div role="alert">{accessError} <button type="button" onClick={() => {
     setAccessError(""); void loadAccess().catch((reason) => setAccessError(message(reason)));
-  }}>Reintentar</button></div> : <p role="status">Cargando acceso a la empresa…</p>;
+  }}>Reintentar</button></div> : <OpsLoader variant="table">Cargando acceso a la empresa…</OpsLoader>;
   const { roles, current, departments } = accessData;
   const { locations = [], salesReps = [], members = [], invitations = [], driverLinks = [] } = data ?? {};
   const findRole = (roleId?: string) => roles.find((role) => role.id === roleId);
@@ -464,6 +465,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       const showNotices = employeePanel === "notifications";
       const showRoute = personal && employeePanel === "seller-route";
       const showDeliveries = personal && employeePanel === "seller-deliveries";
+      const showFleet = billingRole && employeePanel === "drivers";
       const showBilling = billingRole && employeePanel === "billing";
       const showCredits = creditRole && employeePanel === "credits";
       const showCollections = collectionRole && employeePanel === "receivables";
@@ -471,7 +473,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       const showDispatch = dispatchRole && employeePanel === "dispatch";
       const showCommercialVisits = salesManagement && employeePanel === "sales-visits";
       const sellerMenu = <RoleNavigation label={t("Panel del vendedor","Sales workspace")}>
-        <button className="secondary" aria-current={!showCustomers && !showAgenda && !showNotices && !showRoute && !showDeliveries && !showBilling && !showCredits && !showCollections && !showDriver && !showDispatch && !showCommercialVisits ? "page" : undefined}
+        <button className="secondary" aria-current={!showCustomers && !showAgenda && !showNotices && !showRoute && !showDeliveries && !showFleet && !showBilling && !showCredits && !showCollections && !showDriver && !showDispatch && !showCommercialVisits ? "page" : undefined}
           onClick={() => setEmployeePanel("visits")}><Icon name="sales" />{personal ? t("Mis ventas", "My sales") : t("Ventas General", "Company sales")}</button>
         {salesManagement && <button className="secondary" aria-current={showCommercialVisits?"page":undefined}
           onClick={()=>setEmployeePanel("sales-visits")}><Route/>{t("Visitas","Visits")}</button>}
@@ -485,6 +487,8 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
           onClick={() => setEmployeePanel("seller-route")}><Icon name="route" />{t("Mi rutero", "My route planner")}</button></>}
         {billingRole && <button className="secondary" aria-current={showBilling ? "page" : undefined}
           onClick={() => setEmployeePanel("billing")}><Icon name="invoice" />{t("Facturación", "Billing")}</button>}
+        {billingRole && <button className="secondary" aria-current={showFleet ? "page" : undefined}
+          onClick={() => setEmployeePanel("drivers")}><Icon name="truck" />{t("Conductores", "Drivers")}</button>}
         {creditRole && <button className="secondary" aria-current={showCredits ? "page" : undefined}
           onClick={() => setEmployeePanel("credits")}><Icon name="invoice" />{t("Créditos y Retornos", "Credits and returns")}</button>}
         {collectionRole && <button className="secondary" aria-current={showCollections ? "page" : undefined}
@@ -501,6 +505,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
         <div className={personal ? "eva-field-workspace" : undefined}>
           <div className="eva-field-content">
             {
+              showFleet ? <LogisticsCenter companyId={id} locations={employeeLocations} management={false} billing /> :
               showBilling ? <Billing company={company} user={session.user.id} token={session.access_token} territory={current.customer_location} active /> :
               showCredits ? <CreditWorkspace companyId={id} token={session.access_token} userLocation={current.customer_location} /> :
               showCollections ? <ReceivablesDashboard key={id} companyId={id} revision={syncRevision} scoped assignedLocations={employeeLocations} operator={receivablesOperator} /> :
@@ -530,6 +535,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     const initialPanel = creditRole ? "credits" : collectionRole ? "receivables" : billingRole ? "billing" : dispatchRole ? "dispatch" : salesRole ? "visits" : driverRole ? "deliveries" : "customers";
     const requestedPanel = employeePanel ?? initialPanel;
     const activePanel = requestedPanel === "credits" && creditRole ? "credits"
+      : requestedPanel === "drivers" && billingRole ? "drivers"
       : requestedPanel === "billing" && billingRole ? "billing"
       : requestedPanel === "receivables" && collectionRole ? "receivables"
       : requestedPanel === "deliveries" && driverRole ? "deliveries"
@@ -544,6 +550,8 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       {navigation && createPortal(<RoleNavigation label={t("Panel del empleado","Employee workspace")}>
         {billingRole && <button className="secondary" aria-current={activePanel === "billing" ? "page" : undefined}
           onClick={() => setEmployeePanel("billing")}><Icon name="invoice" />{t("Facturación", "Billing")}</button>}
+        {billingRole && <button className="secondary" aria-current={activePanel === "drivers" ? "page" : undefined}
+          onClick={() => setEmployeePanel("drivers")}><Icon name="truck" />{t("Conductores", "Drivers")}</button>}
         {creditRole && <button className="secondary" aria-current={activePanel === "credits" ? "page" : undefined}
           onClick={() => setEmployeePanel("credits")}><Icon name="invoice" />{t("Créditos y Retornos", "Credits and returns")}</button>}
         {collectionRole && <button className="secondary" aria-current={activePanel === "receivables" ? "page" : undefined}
@@ -568,6 +576,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
         userLocation={current?.customer_location} /></div>}
       {collectionRole && activePanel === "receivables" && <ReceivablesDashboard key={id} revision={syncRevision} companyId={id} scoped assignedLocations={employeeLocations} operator={receivablesOperator} />}
       {activePanel === "deliveries" && <DriverWorkspace key={id} companyId={id} account={company.netsuite_account} />}
+      {activePanel === "drivers" && <LogisticsCenter companyId={id} locations={employeeLocations} management={false} billing />}
       {activePanel === "dispatch" && <LogisticsCenter key={id} companyId={id} locations={employeeLocations} management={false} />}
       {activePanel === "visits" && <SalesDashboard companyId={id} cad={company.netsuite_account === "5616726"} revision={syncRevision} />}
       {activePanel === "notifications" && <Notifications company={id} />}
@@ -628,7 +637,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     {panel === "receivables" && company.netsuite_account === "5616726" && <ReceivablesDashboard key={id} revision={syncRevision} companyId={id} operator={receivablesOperator} />}
     {needsTeam && !data && (adminError ? <div role="alert">{adminError} <button type="button" onClick={() => {
       setAdminError(""); void loadTeam().catch((reason) => setAdminError(message(reason)));
-    }}>Reintentar</button></div> : <p role="status">Cargando datos de esta sección…</p>)}
+    }}>Reintentar</button></div> : <OpsLoader variant="table">Cargando datos de esta sección…</OpsLoader>)}
     {panel === "drivers" && data && <LogisticsCenter key={id} companyId={id} locations={locations.map(({ location }) => location)}
       onManageEmployees={() => setPanel("team")} />}
     {panel === "sellers" && <SalesVisitBoard companyId={id} canEdit showSummary
@@ -917,7 +926,7 @@ function InvitationEditor({ companyId, token, roles, locations, salesReps, invit
   }
 
   const title = t("Invitar empleado", "Invite employee");
-  return <SharedModal title={title} className="eva-employee-editor sm:max-w-2xl" busy={saving} guard onClose={onClose}>
+  return <SharedModal title={title} className="eva-employee-editor ops-invite sm:max-w-2xl" busy={saving} guard onClose={onClose}>
     <form onSubmit={(event) => void save(event)}>
       <div className="eva-employee-fields">
         <label>{t("Correo electrónico", "Email address")}<Input name="email" type="email" maxLength={254} required /></label>
@@ -926,7 +935,7 @@ function InvitationEditor({ companyId, token, roles, locations, salesReps, invit
       </div>
       <footer>
         <DialogClose asChild><Button type="button" variant="outline" disabled={saving}>{t("Cancelar", "Cancel")}</Button></DialogClose>
-        <Button type="submit" disabled={saving}>{saving ? t("Enviando…", "Sending…") : t("Enviar invitación", "Send invitation")}</Button>
+        <Button type="submit" disabled={saving}>{saving ? <span className="ops-spin" role="status" aria-label={t("Enviando…","Sending…")}/> : t("Enviar invitación", "Send invitation")}</Button>
       </footer>
     </form>
   </SharedModal>;

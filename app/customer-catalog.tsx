@@ -687,6 +687,7 @@ export function CustomerDialog({ customer, companyId, account, onClose, readOnly
         <CustomerTabPanel tab="credits" active={tab}>{emptyDocs}</CustomerTabPanel>
       </>}
     <CustomerTabPanel tab="history" active={tab}>
+      {account==="5616726" && !driverStop && <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={()=>setTab("invoices")}>{t("Historial de facturas","Invoice history")}</Button><Button type="button" variant="outline" onClick={()=>setTab("credits")}>{t("Historial de notas de crédito","Credit memo history")}</Button></div>}
       {account === "5616726" && !readOnly ? <CustomerCommercialHistory companyId={companyId} customerId={customer.internal_id} internalOnly={internalOnly}/>
         : <p className={cardStyles.note}>{t("No hay historial comercial disponible en esta ficha.", "No commercial history is available in this card.")}</p>}
     </CustomerTabPanel>
