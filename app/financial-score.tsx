@@ -28,6 +28,7 @@ type Band = [number, string, string];
 type Factor = [string, string, number, string];
 type Policy = {version:number;effective_at:string;settings:{months:number;recent_days:number;minimum_documents:number;minimum_coverage:number;factors:Factor[];bands:Band[]}};
 type Metrics = {score:number|null;commercial:number|null;confidence:number;open:number|null;overdue:number|null;age:number|null;documents:number;
+  history_documents?:number;older_open_documents?:number;
   verified:boolean;fresh:boolean;reliability?:"provisional"|"reconciled"|"certified";commercial_policy_approved?:boolean;period_start:string;period_end:string;capture_at:string;missing_due:number;factors:Record<string,number|null>};
 type Row = {internal_id:string;name:string;location:string|null;seller:string|null;route:string|null;terms:string|null;points:number|null;
   evaluated_at:string|null;evaluated_policy:Policy|null;metrics:Metrics|null};
@@ -244,6 +245,7 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
       </dd></div>
       <div><dt className="inline font-medium">Última evaluación </dt><dd className="m-0 inline">{date(row?.evaluated_at)} · Política v{policy.version}</dd></div>
       <div><dt className="inline font-medium">Documentos evaluables </dt><dd className="m-0 inline">{value(metrics?.documents??documents)}</dd></div>
+      {metrics?.history_documents!=null&&<div><dt className="inline font-medium">Liquidaciones verificadas en el período </dt><dd className="m-0 inline">{metrics.history_documents}</dd></div>}
       <div><dt className="inline font-medium">Cobertura </dt><dd className="m-0 inline">
         {row?.points!=null?"Evaluación registrada":documents!=null&&minimum!=null&&documents<minimum?"Documentación insuficiente":"Sin evaluación registrada"}
       </dd></div>
@@ -264,6 +266,9 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
     <Card className={`min-w-0 gap-3 p-3 shadow-none ${styles.assessmentFull}`}>
       <h3 className="font-semibold">Exposición financiera observada</h3>
       <FinancialExposure metrics={exposure} limited={row?.points==null}/>
+      {metrics?.older_open_documents!=null&&metrics.older_open_documents>0&&<p className="m-0 text-xs text-muted-foreground">
+        La exposición incluye {metrics.older_open_documents} {metrics.older_open_documents===1?"obligación anterior al período":"obligaciones anteriores al período"}.
+      </p>}
       {exposure?.open_count!=null&&<p className="m-0 text-xs text-muted-foreground">
         Facturas abiertas {exposure.open_count} · Facturas vencidas confirmadas {exposure.overdue_count??"—"}
       </p>}
