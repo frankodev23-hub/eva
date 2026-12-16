@@ -1,8 +1,8 @@
 "use client";
 
 import { DatePicker } from "./ui/date-picker";
-import { WindowClose } from "./ui/window-close";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+
+import { useEffect, useState, type FormEvent } from "react";
 import { supabase } from "./client";
 import { DeliveryTable, DispatchRoutes, DriverRouteHistory } from "./driver-workspace";
 import { SharedModal } from "./shared-modal";
@@ -246,11 +246,11 @@ function ResourceEditor({ billing, companyId, kind, row, locations, accounts, li
 function RouteActivityDialog({ companyId, route, day, incidentsOnly, onClose }: {
   companyId: string; route: Route; day: string; incidentsOnly: boolean; onClose: () => void;
 }) {
-  const modal = useRef<HTMLDialogElement>(null);
+
   const [entries, setEntries] = useState<Activity[]>();
   const [error, setError] = useState("");
   useEffect(() => {
-    modal.current?.showModal();
+
     const controller = new AbortController();
     void supabase!.rpc("eva_logistics_stop_activity", { c: companyId, d: day, s: route.sheet_id })
       .abortSignal(controller.signal).then(({ data, error }) => {
@@ -261,8 +261,7 @@ function RouteActivityDialog({ companyId, route, day, incidentsOnly, onClose }: 
     return () => controller.abort();
   }, [companyId, day, route.sheet_id]);
   const visible = entries?.filter((entry) => !incidentsOnly || ["issue", "return", "rescheduled"].includes(entry.kind));
-  return <dialog ref={modal} className="eva-profile-dialog eva-logistics-detail" onClose={onClose} aria-label="Detalle de ruta">
-    <header><h2>{route.route || "Detalle de ruta"}</h2><WindowClose label="Cerrar" onClick={() => modal.current?.close()} /></header>
+  return <SharedModal title={route.route || "Detalle de ruta"} onClose={onClose} mobileSheet className="max-h-[88dvh] overflow-y-auto sm:max-w-4xl">
     <p>{day} · {route.driver || "Sin conductor"} · {route.vehicle || "Sin vehículo"}</p>
     {!incidentsOnly && <DeliveryTable companyId={companyId} day={day} sheet={route.sheet_id} logistics />}
     <h3>{incidentsOnly ? "Incidencias y devoluciones" : "Actividad de la ruta"}</h3>
@@ -274,5 +273,5 @@ function RouteActivityDialog({ companyId, route, day, incidentsOnly, onClose }: 
           {entry.details.invoice && <> · {entry.details.invoice}</>}{entry.details.notes && <> · {entry.details.notes}</>}
           {entry.details.due && <> · Para {new Date(entry.details.due).toLocaleString("es-US")}</>}
         </li>)}</ul>}
-  </dialog>;
+  </SharedModal>;
 }

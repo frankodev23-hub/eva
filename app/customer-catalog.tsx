@@ -1,7 +1,8 @@
 "use client";
 
 
-import { CustomerStatusFilter, matchesCustomerStatus, type CustomerStatus } from "./customer-status";
+import { CustomerStatusFilter, type CustomerStatus } from "./customer-status";
+import { SharedModal } from "./shared-modal";
 import { CommercialBadge, CommercialMethodology } from "./commercial-methodology";
 import { useCommercial } from "./commercial-reader";
 import { CustomerProductSales } from "./customer-product-sales";
@@ -9,7 +10,7 @@ import { CustomerCommercialActivity } from "./customer-commercial-activity";
 
 import { usePortalText } from "./account-menu";
 import { DashboardMetrics, Loading } from "./dashboard-ui";
-import { ArrowDownUp, ChevronDown, Eye, ExternalLink, MessageSquare, Pencil, Search, SlidersHorizontal, Store } from "lucide-react";
+import { Settings, ArrowDownUp, ChevronDown, Eye, ExternalLink, MessageSquare, Pencil, Search, SlidersHorizontal, Store } from "lucide-react";
 import styles from "./customer-catalog.module.css";
 import { CustomerDocumentPage } from "./customer-document-page";
 import { CustomerFinances, type DriverFinanceStop } from "./customer-finances";
@@ -109,34 +110,36 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
   const [customerStatus,setCustomerStatus]=useState<CustomerStatus>("active");
   const filterStatus = mode==="business" || mode==="sales";
   const commercial=useCommercial(id,filterStatus?customers.map(customer=>customer.internal_id):[]);
+  const prefKey="eva:exclusions:"+id+":"+user;
+  const [pref,setPref]=useState({key:"",mask:0});
+  const [draftMask,configure]=useState<number>();
+  const mask=pref.key===prefKey?pref.mask:0;
+  useEffect(()=>{
+    let value=0;
+    try{value=Number(localStorage.getItem(prefKey))&15}catch{}
+    setPref({key:prefKey,mask:value});configure(undefined);setPage(0);
+  },[prefKey]);
+  function applyMask(value:number){
+    try{localStorage.setItem(prefKey,String(value))}catch{setError("No fue posible guardar las preferencias.");return}
+    setPref({key:prefKey,mask:value});setPage(0);configure(undefined);
+  }
   const loadCustomers = useCallback(async (signal: AbortSignal) => {
-    const generic = (pageNumber:number) => supabase!.rpc("filtered_customer_catalog", {
+    if(pref.key!==prefKey)return;
+    const options={exclude_mask:mask,status_filter:filterStatus?customerStatus:"all"};
+    const generic = (pageNumber:number) => supabase!.rpc("eva_catalog_filtered", {...options,
       target_company: id, query_text: search, page_number: pageNumber, shared_catalog: shared,
       filter_location: filters.location, filter_route: filters.route, filter_seller: filters.seller, filter_terms: filters.terms,
     }).abortSignal(signal);
-    const request = (pageNumber:number) => mode==="sales" ? supabase!.rpc("seller_customer_catalog", {
+    const request = (pageNumber:number) => mode==="sales" ? supabase!.rpc("eva_catalog_seller", {...options,
       target_company:id,query_text:search,page_number:pageNumber,filter_route:filters.route,
       filter_terms:filters.terms,overdue_days:overdueDays,
     }).abortSignal(signal) : generic(pageNumber);
-    const filtered = filterStatus && customerStatus!=="all";
-    const offset = filtered ? page*PAGE_SIZE : 0;
-    const matched: Customer[]=[];
-    for (let index=filtered?0:page; !signal.aborted && index<=10000; index++) {
-      const result=await request(index);
-      if(signal.aborted)return;
-      if(result.error)throw new Error(result.error.message);
-      const rows=(result.data??[]) as Customer[];
-      if (!filtered) { matched.push(...rows); break; }
-      // The extra row is a look-ahead and also begins the next source page.
-      for(const row of rows.slice(0,PAGE_SIZE)) {
-        if(matchesCustomerStatus(row.fields["CAD Territory"],customerStatus)) matched.push(row);
-      }
-      if(rows.length<=PAGE_SIZE||matched.length>offset+PAGE_SIZE)break;
-    }
+    const result=await request(page);
     if(signal.aborted)return;
-    setCustomers(matched.slice(offset,offset+PAGE_SIZE+1));
+    if(result.error)throw new Error(result.error.message);
+    setCustomers((result.data??[]) as Customer[]);
     setLoaded(true);
-  }, [id, search, page, shared, filters, mode, overdueDays,filterStatus,customerStatus]);
+  }, [id, search, page, shared, filters, mode, overdueDays,filterStatus,customerStatus,mask,pref.key,prefKey]);
 
   const loadHistory = useCallback(async () => {
     const result = await supabase!.from("customer_imports")
@@ -255,6 +258,11 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
     <div className={mode==="sales" ? "flex flex-wrap items-center justify-between gap-2" : "row followup-heading"}>
       <h2 id="customer-heading" className={mode==="sales" ? "m-0 text-base font-semibold" : undefined}>{mode === "business" ? t("Catálogo de clientes", "Customer catalog") : shared ? t("Clientes de la empresa", "Company customers") : mode === "sales" ? t("Mis clientes", "My customers") : t("Clientes de mi ubicación", "Customers in my location")}</h2>
       {filterStatus&&<CommercialMethodology/>}
+      <Button type="button" size="sm" variant="outline" title="Configuración del listado" aria-label="Configuración del listado" onClick={()=>configure(mask)}><Settings/>{mask>0&&<Badge>{mask.toString(2).split("1").length-1}</Badge>}</Button>
+      {draftMask!==undefined&&<SharedModal title="Configuración del listado" onClose={()=>configure(undefined)} mobileSheet>
+        {["ruta","locación","términos de pago","vendedor asignado"].map((name,i)=><label key={name} className="flex items-center gap-2 py-2"><input type="checkbox" checked={!!(draftMask&(1<<i))} onChange={()=>configure(draftMask^(1<<i))}/>Excluir clientes sin {name}</label>)}
+        <div className="flex flex-wrap gap-2"><Button type="button" onClick={()=>applyMask(draftMask)}>Aplicar configuración</Button><Button type="button" variant="outline" onClick={()=>applyMask(0)}>Restablecer valores predeterminados</Button></div>
+      </SharedModal>}
       {mode==="sales" && metrics && <div className="flex flex-wrap gap-1">
         <Badge variant="outline" className="border-border">{metrics.customers.toLocaleString(t("es","en"))} {metrics.customers===1?t("cliente","customer"):t("clientes","customers")}</Badge>
         <Badge variant="outline" className="border-border">{metrics.routes.toLocaleString(t("es","en"))} {metrics.routes===1?t("ruta","route"):t("rutas","routes")}</Badge>
@@ -345,7 +353,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
       <Button type="button" variant="outline" size="sm" className="border-border" onClick={()=>setListRetry(value=>value+1)}>{t("Reintentar","Retry")}</Button>
     </div>}
     <div className={mode!=="sales" && highlighted ? "eva-workbench-pair eva-workbench-directory" : undefined}>
-    {mode === "sales" ? <Table aria-label={t("Mis clientes","My customers")} containerProps={{className:"rounded-md border border-border","aria-busy":paging}} className="table-fixed border-collapse">
+    {mode === "sales" ? <Table aria-label={t("Mis clientes","My customers")} containerProps={{className:"rounded-md border border-border","aria-busy":paging}} className="hf-customers table-fixed border-collapse">
       <TableHeader><TableRow className="border-border">
         <TableHead className="w-[45%] sm:w-[40%]" aria-sort={customerTableSort.key==="name"?(customerTableSort.direction==="asc"?"ascending":"descending"):"none"}>
           <Button type="button" variant="ghost" size="xs" className="min-h-9 border-0 bg-transparent px-0 text-foreground" onClick={()=>toggleCustomerSort("name")}>{t("Cliente","Customer")} <ArrowDownUp /></Button>
@@ -367,7 +375,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
             <Collapsible className="min-w-0">
               <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 sm:items-center">
                 <Button type="button" variant="link" className="h-auto min-h-7! min-w-0 justify-start whitespace-normal break-words border-0 bg-transparent p-0 text-left text-foreground" onClick={open}>{customerName(customer)}</Button>
-                {commercial?.rows?.has(customer.internal_id)&&<span className="hidden sm:inline"><CommercialBadge score={commercial.rows.get(customer.internal_id)?.score??null}/></span>}
+                <small className="block sm:hidden whitespace-normal">{["Customer Location","Sales Rep","Terms"].map(k=>fieldValue(customer,k)).join(" · ")}</small>{commercial?.rows?.has(customer.internal_id)&&<span className="inline-flex"><CommercialBadge score={commercial.rows.get(customer.internal_id)?.score??null}/></span>}
                 {terms !== "—" ? <Badge variant="outline" className="mt-0.5 hidden max-w-28 sm:inline-flex whitespace-normal sm:max-w-40" data-tone={/^COD(?:\s*-?\s*HOT)?$/i.test(terms)?"success":"neutral"}>{terms}</Badge> : <span />}
               </div>
               <div className="flex min-w-0 flex-wrap items-center gap-x-2">
@@ -400,7 +408,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
           </TableCell>
         </TableRow>;
       })}</TableBody>
-    </Table> : mode==="business" ? <Table aria-label={t("Catálogo de clientes","Customer catalog")} containerProps={{"aria-busy":paging}}>
+    </Table> : mode==="business" ? <Table className="hf-customers" aria-label={t("Catálogo de clientes","Customer catalog")} containerProps={{"aria-busy":paging}}>
       <TableHeader><TableRow>
         {([["name",t("Cliente","Customer")],["route",t("Ruta","Route")],["location",t("Locación","Location")],
           ["phone",t("Teléfono","Phone")],["terms",t("Términos","Terms")],["salesrep",t("Vendedor","Sales rep")]] as const).map(([key,label])=>
@@ -411,7 +419,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
       </TableRow></TableHeader>
       <TableBody>{sortedCustomers.map(customer=><TableRow key={customer.internal_id}>
         <TableCell className="min-w-36 whitespace-normal"><Button type="button" variant="link" className="h-auto whitespace-normal px-0 text-left" onClick={()=>setDetail(customer)}>{customerName(customer)}</Button>
-          {commercial?.rows?.has(customer.internal_id)&&<span className="hidden sm:inline"><CommercialBadge score={commercial.rows.get(customer.internal_id)?.score??null}/></span>}
+          <small className="block sm:hidden whitespace-normal">{["Customer Location","Sales Rep","Terms"].map(k=>fieldValue(customer,k)).join(" · ")}</small>{commercial?.rows?.has(customer.internal_id)&&<span className="inline-flex"><CommercialBadge score={commercial.rows.get(customer.internal_id)?.score??null}/></span>}
         </TableCell>
         {(["CAD Territory","Customer Location","Phone","Terms","Sales Rep"] as const).map(field=><TableCell key={field} className={field==="CAD Territory"?"whitespace-normal":"hidden sm:table-cell"}>
           {field==="Terms" && fieldValue(customer,field)!=="?" ? <Badge variant="outline">{fieldValue(customer,field)}</Badge> : fieldValue(customer,field)}
