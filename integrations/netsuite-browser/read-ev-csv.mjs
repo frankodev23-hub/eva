@@ -49,7 +49,7 @@ export async function readEvCsv(url, requestId, readTotal=false) {
     timings.body_ms = Math.round(performance.now()-bodyStart);
     if (/^\s*</.test(text)||!text.trim()) throw new Error('NetSuite no devolvió CSV válido.');
     let total=null;
-    if(readTotal&&["2883","2895"].includes(searchId)){
+    if(readTotal&&["2877","2883","2895"].includes(searchId)){
       timings.phase = "source_total";
       const totalStart = performance.now();
       try{
@@ -65,7 +65,7 @@ export async function readEvCsv(url, requestId, readTotal=false) {
           const html=new DOMParser().parseFromString(await control.text(),"text/html");
           const content=html.body?.textContent??"";
           const counts=new Set(Array.from(content.matchAll(/\bTOTAL\s*:\s*(\d[\d,]*)(?![\d,.])/gi),entry=>Number(entry[1].replaceAll(",",""))));
-          const titlePattern=searchId==="2895"?/EV\s*-\s*Open Invoices IDs\b/i:/EV\s*-\s*Open Invoices\b(?!\s+IDs\b)/i;
+          const titlePattern=searchId==="2877"?/EV\s*-\s*(?:Inventory|Inventario)\b/i:searchId==="2895"?/EV\s*-\s*Open Invoices IDs\b/i:/EV\s*-\s*Open Invoices\b(?!\s+IDs\b)/i;
           if(!html.querySelector('input[type="password"]')&&titlePattern.test(html.title+" "+content)&&counts.size===1){
             const [value]=counts;if(Number.isSafeInteger(value))total=value;
           }
