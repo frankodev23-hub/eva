@@ -45,7 +45,7 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
   const filters = credit
     ? [["all", t("Todos","All")], ["available",t("Disponibles","Available")], ["unavailable",t("No disponibles","Unavailable")]]
     : [["all",t("Todas","All")], ["open",t("Abiertas","Open")], ["paid",t("Pagadas","Paid")], ["overdue",t("Vencidas","Overdue")]];
-  return <section className="grid gap-2" data-eva-query-controls>
+  return <section className={`${styles.documentPage} grid min-w-0 gap-2`} data-eva-query-controls>
     <div className="flex flex-wrap items-center gap-2">
       <Tabs className={styles.documentFilters} value={filter} onValueChange={(value)=>{setFilter(value);setPage(0);}}>
         <TabsList aria-label={t("Estado del documento","Document status")}>
@@ -56,7 +56,7 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
     </div>
     {!credit && <details className="rounded-md border border-border px-3 py-2 text-sm">
       <summary className="cursor-pointer font-medium">{t("Filtros de facturas","Invoice filters")}{Object.keys(invoiceOptions).length>0&&" · "+t("Activos","Active")}</summary>
-      <form className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3" onSubmit={event=>{
+      <form className={`${styles.documentFilterFields} mt-3 grid min-w-0 gap-2`} onSubmit={event=>{
         event.preventDefault();
         const form=new FormData(event.currentTarget);
         const next:Record<string,string|number|boolean>={};
@@ -89,7 +89,7 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
           </select>
         </label>
         <label className="flex items-center gap-2 text-xs"><input name="incomplete" type="checkbox"/>{t("Solo información incompleta","Incomplete records only")}</label>
-        <div className="flex flex-wrap gap-2 sm:col-span-2">
+        <div className="col-span-full flex flex-wrap gap-2">
           <Button type="submit" size="sm">{t("Aplicar filtros","Apply filters")}</Button>
           <Button type="reset" size="sm" variant="outline">{t("Restablecer","Reset")}</Button>
         </div>
@@ -101,14 +101,14 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
       : <Table className={styles.documentTable}>
         <TableHeader><TableRow>
           <TableHead>{t("Documento","Document")}</TableHead>
-          <TableHead className="hidden sm:table-cell">{t("Emisión","Issued")}</TableHead>
-          {!credit && <TableHead className="hidden sm:table-cell">{t("Vencimiento","Due date")}</TableHead>}
-          <TableHead className="hidden sm:table-cell text-right">{t("Original","Original")}</TableHead>
-          {credit ? <TableHead className="hidden sm:table-cell text-right">{t("Aplicado","Applied")}</TableHead>
-            : <TableHead className="hidden sm:table-cell text-right">{t("Aplicaciones de pago observadas","Observed payment applications")}</TableHead>}
+          <TableHead className={styles.documentWide}>{t("Emisión","Issued")}</TableHead>
+          {!credit && <TableHead className={styles.documentWide}>{t("Vencimiento","Due date")}</TableHead>}
+          <TableHead className={`${styles.documentWide} text-right`}>{t("Original","Original")}</TableHead>
+          {credit ? <TableHead className={`${styles.documentWide} text-right`}>{t("Aplicado","Applied")}</TableHead>
+            : <TableHead className={`${styles.documentWide} text-right`}>{t("Aplicaciones de pago observadas","Observed payment applications")}</TableHead>}
           <TableHead className="text-right">{t("Saldo","Balance")}</TableHead>
-          {!credit && <TableHead className="hidden sm:table-cell">{t("Liquidación verificada","Verified settlement")}</TableHead>}
-          <TableHead className="hidden sm:table-cell">{t("Estado","Status")}</TableHead>
+          {!credit && <TableHead className={styles.documentWide}>{t("Liquidación verificada","Verified settlement")}</TableHead>}
+          <TableHead className={styles.documentWide}>{t("Estado","Status")}</TableHead>
           <TableHead><span className="sr-only">{t("Detalle","Details")}</span></TableHead>
         </TableRow></TableHeader>
         <TableBody>{current.rows.slice(0,25).map((doc) => {
@@ -122,35 +122,37 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
             ? <span className="text-xs text-muted-foreground">{doc.status ? `NetSuite: ${doc.status}` : t("Estado desconocido","Unknown status")}</span>
             : <FinancialStatusBadge document={doc} />;
           const due = doc.due ? exactDocumentDate(doc.due) : t("Sin fecha verificada","No verified date");
-          const date = [doc.date, operational?.age != null ? `${operational.age} ${t("días","days")}` : null].filter(Boolean).join(" · ");
+          const date = [exactDocumentDate(doc.date), operational?.age != null ? `${operational.age} ${operational.age===1?t("día","day"):t("días","days")}` : null].filter(Boolean).join(" · ");
+          const late = doc.verifiedDaysLate==null ? null : doc.verifiedDaysLate===0 ? t("Puntual","On time")
+            : `${doc.verifiedDaysLate} ${doc.verifiedDaysLate===1?t("día de atraso","day late"):t("días de atraso","days late")}`;
           const money = (amount: number | null | undefined) => exactDocumentMoney(amount,doc.currency);
           return <TableRow key={doc.id}>
             <TableCell className="whitespace-normal">
               <span className="flex items-center gap-1 font-medium"><ReceiptText size={14}/>{doc.number}</span>
-              <small className="block sm:hidden">{date}</small>
-              <div className="sm:hidden">{state}</div>
-              {!credit && <small className="block text-muted-foreground sm:hidden">{t("Vencimiento","Due date")}: {due}</small>}
-              {!credit && doc.verifiedSettlementDay&&<small className="block sm:hidden">
-                {t("Liquidación","Settlement")}: {doc.verifiedSettlementDay} · {doc.verifiedDaysLate===0?t("Puntual","On time"):`+${doc.verifiedDaysLate} ${t("días","days")}`}
+              <small className={styles.documentCompact}>{date}</small>
+              <div className={styles.documentCompact}>{state}</div>
+              {!credit && <small className={`${styles.documentCompact} text-muted-foreground`}>{t("Vencimiento","Due date")}: {due}</small>}
+              {!credit && doc.verifiedSettlementDay&&<small className={styles.documentCompact}>
+                {t("Liquidación","Settlement")}: {exactDocumentDate(doc.verifiedSettlementDay)}{late&&` · ${late}`}
               </small>}
               {historical && <small className="block text-muted-foreground">{t("Historial comercial · saldo sin verificar","Sales history · balance unverified")}</small>}
               {operational && doc.status && <small className="block">NetSuite · {doc.status}</small>}
             </TableCell>
-            <TableCell className="hidden sm:table-cell">{date || "—"}</TableCell>
-            {!credit && <TableCell className="hidden sm:table-cell">{due}</TableCell>}
-            <TableCell className="hidden sm:table-cell text-right">{money(original)}</TableCell>
-            <TableCell className="hidden sm:table-cell text-right tabular-nums">{money(credit?applied:doc.observedAppliedPayments)}</TableCell>
+            <TableCell className={styles.documentWide}>{date || "—"}</TableCell>
+            {!credit && <TableCell className={styles.documentWide}>{due}</TableCell>}
+            <TableCell className={`${styles.documentWide} text-right`}>{money(original)}</TableCell>
+            <TableCell className={`${styles.documentWide} text-right tabular-nums`}>{money(credit?applied:doc.observedAppliedPayments)}</TableCell>
             <TableCell className="text-right tabular-nums">{money(balance)}
-              <small className="block sm:hidden">{t("Original","Original")} {money(original)}</small>
-              {credit && <small className="block sm:hidden">{t("Aplicado","Applied")} {money(applied)}</small>}
-              {!credit && doc.observedAppliedPayments!=null && <small className="block sm:hidden">{t("Aplicaciones de pago observadas","Observed payment applications")} {money(doc.observedAppliedPayments)}</small>}
+              <small className={styles.documentCompact}>{t("Original","Original")} {money(original)}</small>
+              {credit && <small className={styles.documentCompact}>{t("Aplicado","Applied")} {money(applied)}</small>}
+              {!credit && doc.observedAppliedPayments!=null && <small className={styles.documentCompact}>{t("Aplicaciones de pago observadas","Observed payment applications")} {money(doc.observedAppliedPayments)}</small>}
             </TableCell>
-            {!credit && <TableCell className="hidden sm:table-cell">
-              {doc.verifiedSettlementDay??"—"}{doc.verifiedSettlementDay&&<small className="block text-muted-foreground">
-                {doc.verifiedDaysLate===0?t("Puntual","On time"):`+${doc.verifiedDaysLate} ${t("días de atraso","days late")}`}
+            {!credit && <TableCell className={styles.documentWide}>
+              {exactDocumentDate(doc.verifiedSettlementDay)}{doc.verifiedSettlementDay&&late&&<small className="block text-muted-foreground">
+                {late}
               </small>}
             </TableCell>}
-            <TableCell className="hidden sm:table-cell">{state}</TableCell>
+            <TableCell className={styles.documentWide}>{state}</TableCell>
             <TableCell><Button variant="ghost" size="icon-sm" aria-label={`${t("Abrir","Open")} ${doc.number}`} onClick={()=>setDetail(doc)}><Eye/></Button></TableCell>
           </TableRow>;
         })}</TableBody>

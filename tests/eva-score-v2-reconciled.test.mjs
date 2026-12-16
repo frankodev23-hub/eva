@@ -1,4 +1,4 @@
-import {test} from "node:test";
+﻿import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {PGlite} from "@electric-sql/pglite";
@@ -151,6 +151,98 @@ test("v2 scores only approved recent run-bound evidence, preserves Commercial an
     assert.equal(evidence.find(x=>x.id==="105").document.verifiedDaysLate,1);
     assert.equal(evidence.find(x=>x.id==="106").document.verifiedSettlementDay,null);
     assert.equal(evidence.find(x=>x.id==="106").document.observedAppliedPayments,5000);
+    const historyOnly=(await db.query(`select private.eva_score_attach_timeliness(
+      '{"documents":0,"verified":true,"open":null,"factors":{}}',21,3,0,rules) as metrics
+      from private.eva_intelligence_policies where model='financial' and version=2`)).rows[0].metrics;
+    assert.equal(historyOnly.documents,21);
+    assert.equal(historyOnly.confidence,30);
+    assert.equal(historyOnly.score,null);
+    assert.equal(historyOnly.open,null);
+    const unmatched=(await db.query(`select private.eva_score_attach_timeliness(
+      '{"documents":0,"verified":true,"open":0,"factors":{}}',0,0,0,rules) as metrics
+      from private.eva_intelligence_policies where model='financial' and version=2`)).rows[0].metrics;
+    assert.equal(unmatched.open,0);
+    assert.equal(unmatched.score,null);
+    assert.equal(unmatched.confidence,0);
+    await db.query(`update eva_sync.invoices set payload=payload||'{"terms":"C.O.D."}'
+      where company_id=$1 and internal_id in ('104','105','106')`,[c]);
+    await db.query(`update eva_sync.payments set payload=payload||jsonb_build_object('transaction_date',current_date-13)
+      where company_id=$1 and internal_id='1104'`,[c]);
+    await db.query(`update eva_sync.payment_applications set payload=payload||jsonb_build_object('payment_date',current_date-13)
+      where company_id=$1 and payment_id='1104'`,[c]);
+    await db.query(`insert into eva_sync.payment_applications
+      select company_id,'credit-106',applied_transaction_id,'adjustment','Credit Memo',
+      payload||'{"transaction_type":"Credit Memo","applied_amount":"50.00","is_posting":"No"}'
+      from eva_sync.payment_applications where company_id=$1 and applied_transaction_id='106'`,[c]);
+    const codEvidence=(await db.query("select * from public.eva_customer_invoice_evidence_page($1,'20',null,null,0,'all')",[c])).rows;
+    assert.equal(codEvidence.find(x=>x.id==="104").document.verifiedDaysLate,7);
+    assert.equal(codEvidence.find(x=>x.id==="105").document.verifiedDaysLate,1);
+    assert.equal(codEvidence.find(x=>x.id==="106").document.verifiedSettlementDay,null);
+
+
+    await db.query(`update eva_sync.invoices set payload=payload||'{"amount":".50"}'
+      where company_id=$1 and internal_id='105'`,[c]);
+    await db.query(`update eva_sync.payment_applications set payload=payload||'{"applied_amount":".50"}'
+      where company_id=$1 and applied_transaction_id='105'`,[c]);
+    const settlements=async()=> (await db.query(`select id from private.eva_verified_invoice_settlements(
+      $1,'20',current_date-365,current_date) order by id`,[c])).rows.map(row=>row.id);
+    assert.ok(!(await settlements()).includes("105"));
+    await db.exec(await read("supabase/migrations/20261216204000_eva_settlement_decimal_evidence.sql"));
+    await db.exec(await read("diagnostics/eva-settlement-decimal-evidence-verify.sql"));
+    assert.ok((await settlements()).includes("105"));
+    assert.ok(!(await settlements()).includes("106"));
+
+    await db.exec(`
+      create table eva_sync.publication_pilot(company_id uuid,source text,run_id uuid,published_at timestamptz,result jsonb);
+      create table eva_sync.sync_runs(company_id uuid,source text,id uuid,finished_at timestamptz,status text,
+        received_rows int,expected_rows int,stage_manifest text);
+      create table eva_sync.customer_balances(company_id uuid,customer_id text,run_id uuid,payload jsonb);
+      create table eva_sync.staging_rows(company_id uuid,run_id uuid,row_key jsonb,payload jsonb);
+      create function public.eva_financial_observations(c uuid,customers text[]) returns jsonb language sql as $$
+        with allowed as (select internal_id from public.customers where company_id=c and internal_id=any($2)),
+        capture as (select run_id,published_at,current_date reference_day,'reconciled'::text reliability
+          from eva_sync.publication_pilot where company_id=c and source='openInvoices'),
+        by_customer as (select ''::text customer where false)
+        select coalesce(jsonb_object_agg(customer,jsonb_build_object(
+          'open',30)), '{}'::jsonb) from by_customer
+      $$;
+    `);
+    await db.exec(await read("supabase/migrations/20261216205000_eva_verified_zero_exposure.sql"));
+    await db.exec(await read("diagnostics/eva-verified-zero-exposure-verify.sql"));
+    const zeroRun="00000000-0000-4000-8000-000000000033";
+    const balanceRun="00000000-0000-4000-8000-000000000034";
+    const otherRun="00000000-0000-4000-8000-000000000035";
+    const zeroBalance={balance:".00",current_balance:"0.00",overdue_balance:"0"};
+    await db.query(`insert into private.eva_open_cert_attempts values($1,$2,now(),now(),$3,array['independent_attestation_pending'],null,null)`,
+      [c,zeroRun,JSON.stringify([{}, {documents:manifests[1].documents.filter(x=>x[7]==="10")}, {}, {}])]);
+    await db.query(`insert into eva_sync.publication_history select company_id,'openInvoices',run_id,published_at,
+      '{"missing_retained":0}' from private.eva_open_cert_attempts where run_id=$1`,[zeroRun]);
+    await db.query(`insert into eva_sync.publication_pilot select * from eva_sync.publication_history where run_id=$1`,[zeroRun]);
+    await db.query(`insert into eva_sync.publication_pilot values($1,'customerBalances',$2,now(),'{"rows":1}')`,[c,balanceRun]);
+    await db.query(`insert into eva_sync.sync_runs values($1,'customerBalances',$2,now(),'validated',1,1,'digest')`,[c,balanceRun]);
+    await db.query(`insert into eva_sync.customer_balances values($1,'20',$2,$3)`,[c,otherRun,JSON.stringify(zeroBalance)]);
+    const zeroProof=()=>db.query(`select private.eva_verified_zero_exposure($1,'20',run_id,published_at) ok
+      from eva_sync.publication_pilot where source='openInvoices'`,[c]).then(result=>result.rows[0].ok);
+    assert.equal(await zeroProof(),false);
+    await db.query(`insert into eva_sync.staging_rows values($1,$2,'["20"]',$3)`,[c,balanceRun,JSON.stringify(zeroBalance)]);
+    assert.equal(await zeroProof(),true);
+    await db.query(`update eva_sync.customer_balances set payload=payload-'current_balance'`);
+    assert.equal(await zeroProof(),false);
+    await db.query(`update eva_sync.customer_balances set payload=$1`,[JSON.stringify(zeroBalance)]);
+    assert.equal(await run(),2);
+    assert.equal(await run(),0);
+    const zero=(await db.query("select metrics from private.eva_score_current where customer_id='20'")).rows[0].metrics;
+    assert.equal(zero.zero_balance_confirmed,true);
+    assert.equal(zero.open,0);
+    assert.equal(zero.overdue,0);
+    assert.equal(zero.confidence,65);
+    assert.equal(zero.score,82);
+    assert.equal((await db.query(`select public.eva_financial_observations($1,array['20','outside']) facts`,[c])).rows[0].facts["20"].open,0);
+    assert.equal((await db.query(`select count(*)::int n from private.eva_intelligence_alerts where source_run_id=$1`,[zeroRun])).rows[0].n,0);
+    assert.equal((await db.query(`select count(*)::int n from private.eva_intelligence_snapshots where customer_id='20' and source_run_id=$1`,[nextRun])).rows[0].n,1);
+    await db.exec(await read("diagnostics/eva-verified-zero-exposure-revert.sql"));
+    await db.exec(await read("diagnostics/eva-settlement-decimal-evidence-revert.sql"));
+    assert.ok(!(await settlements()).includes("105"));
     await db.exec(await read("diagnostics/eva-verified-settlement-evidence-revert.sql"));
 
   } finally {await db.close();}
