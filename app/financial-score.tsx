@@ -28,7 +28,7 @@ type Band = [number, string, string];
 type Factor = [string, string, number, string];
 type Policy = {version:number;effective_at:string;settings:{months:number;recent_days:number;minimum_documents:number;minimum_coverage:number;factors:Factor[];bands:Band[]}};
 type Metrics = {score:number|null;commercial:number|null;confidence:number;open:number|null;overdue:number|null;age:number|null;documents:number;
-  history_documents?:number;older_open_documents?:number;
+  history_documents?:number;older_open_documents?:number;zero_balance_confirmed?:boolean;
   verified:boolean;fresh:boolean;reliability?:"provisional"|"reconciled"|"certified";commercial_policy_approved?:boolean;period_start:string;period_end:string;capture_at:string;missing_due:number;factors:Record<string,number|null>};
 type Row = {internal_id:string;name:string;location:string|null;seller:string|null;route:string|null;terms:string|null;points:number|null;
   evaluated_at:string|null;evaluated_policy:Policy|null;metrics:Metrics|null};
@@ -115,7 +115,7 @@ export function ScorePolicyDialog({policy}:{policy:Policy}) {
   const ratioWeight=settings.factors.find(([id])=>id==="overdue")?.[2]??0;
   const ageWeight=settings.factors.find(([id])=>id==="age")?.[2]??0;
   const exampleWeight=ratioWeight+ageWeight;
-  return <><Button variant="outline" size="sm" onClick={()=>setOpen(true)}><Info/>¿Cómo se calcula?</Button>
+  return <><Button variant="outline" size="icon-sm" aria-label="Cómo se calcula EVA Score" title="Cómo se calcula EVA Score" onClick={()=>setOpen(true)}><Info aria-hidden="true"/></Button>
     {open&&<SharedModal title="¿Cómo se calcula?" mobileSheet onClose={()=>setOpen(false)} className="max-h-dvh overflow-y-auto sm:max-w-2xl">
       <div className="grid gap-3 text-sm">
         <p className="m-0">EVA Score resume la salud financiera para apoyar decisiones humanas. EVA Commercial mide la importancia comercial por separado. EVA Confidence expresa cobertura verificada según la política.</p>
@@ -170,7 +170,7 @@ function CommercialAssessment({companyId,customerId}:{companyId:string;customerI
       EVA Commercial — Importancia comercial</h3>
     <div className="flex flex-wrap items-center gap-2">
       {!commercial?<span role="status">Consultando EVA Commercial…</span>:commercial.error?<span role="alert">No se pudo consultar EVA Commercial.</span>:
-        null}<CommercialMethodology/>
+        null}<CommercialMethodology compact/>
       {evaluation&&<Button type="button" size="sm" variant="outline"
         disabled={!!visibleHistory&&!visibleHistory.rows&&!visibleHistory.error}
         onClick={()=>void showCommercialHistory()}>Histórico comercial</Button>}
@@ -209,7 +209,7 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
   const observed=Boolean(metrics?.fresh&&metrics.verified);
   const factorWeights=policy?.settings.factors.reduce((sum,[id,,weight])=>sum+(observed&&metrics?.factors[id]!=null?weight:0),0)??0;
   const exposure:FinancialObservation|null|undefined=observation?.rows?.[customerId]??metrics;
-  const documents=exposure?.documents;
+  const documents=metrics?.documents??exposure?.documents;
   const minimum=policy?.settings.minimum_documents;
   const confidence=metrics?.confidence;
   const facts=financialExposure(exposure);
@@ -225,11 +225,15 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
       {row?.points!=null&&metrics?.reliability==="reconciled"&&<Badge variant="outline">Evaluación provisional</Badge>}
     </div>
     <ScoreGauge label="Salud financiera" score={row?.points} bands={policy.settings.bands}/>
+    {metrics?.fresh&&metrics.zero_balance_confirmed&&<Badge variant="outline">Saldo cero confirmado</Badge>}
     {row?.points==null&&<p className="m-0 text-sm text-muted-foreground">
       {documents!=null&&minimum!=null&&documents<minimum
         ? `Hay ${documents} de ${minimum} documentos evaluables requeridos.`
-        : "Todavía no hay una evaluación registrada para la evidencia disponible."}
+        : confidence!=null&&confidence<policy.settings.minimum_coverage
+          ? `La evidencia cubre el ${confidence}% de los factores; se requiere al menos el ${policy.settings.minimum_coverage}%.`
+          : "Todavía no hay una evaluación registrada para la evidencia disponible."}
       {metrics?.fresh===false&&" Hace falta una captura reciente."}
+      {metrics?.fresh&&metrics.verified&&metrics.open==null&&" Esta evaluación no tiene una exposición vigente confirmada. El saldo desconocido no equivale a saldo cero."}
       {metrics?.verified===false&&" Falta verificar la conciliación o el vencimiento de los documentos."}
     </p>}
     <div className="grid gap-1 text-sm">

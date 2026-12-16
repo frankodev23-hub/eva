@@ -4,6 +4,7 @@ import { usePortalText } from "./account-menu";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { supabase, message } from "./client";
 import { submitEvent } from "./retry-event";
+import { groupSellerStops } from "./seller-delivery-stops";
 import { ExtraReceiptForm, ExtraReceiptRouteSummary } from "./driver-extra-receipts";
 import { Bell, CalendarDays, Camera, ChevronDown, ChevronLeft, ChevronRight, Eye, LoaderCircle, MapPin, MessageCircle, MessageSquare, PackageCheck, Paperclip, Phone, RefreshCw, Route, Store, Truck, X } from "lucide-react";
 import { enUS, es } from "react-day-picker/locale";
@@ -1170,29 +1171,39 @@ export function SellerDeliveries({ companyId, account }: { companyId: string; ac
       : !current.rows.length ? <Card className="border-border p-3 text-sm text-muted-foreground shadow-none">{t("Sin entregas de tu cartera para esta fecha.","No portfolio deliveries on this date.")}</Card>
       : <div className="space-y-3">{[...groups.entries()].map(([key,rows]) => {
         const head = rows[0];
-        const completed = rows.filter((row) => row.outcome === "delivered").length;
-        const exceptions = rows.filter((row) => row.outcome === "failed" || row.outcome === "partial" || row.event === "issue").length;
-        const status = completed === rows.length ? t("Completada","Completed") :
+        const stops = groupSellerStops(rows);
+        const completed = stops.filter((stop) => stop.every((row) => row.outcome === "delivered")).length;
+        const exceptions = stops.some((stop) => stop.some((row) => row.outcome === "failed" || row.outcome === "partial" || row.event === "issue"));
+        const status = completed === stops.length ? t("Completada","Completed") :
           exceptions ? t("Con incidencias","With exceptions") : completed ? t("En curso","In progress") : t("Programada","Scheduled");
         return <Card className="min-w-0 gap-0 border-border py-0 shadow-none" key={key}>
           <header className="space-y-2 px-3 py-2.5">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0"><h3 className="m-0 flex items-center gap-1.5 text-sm font-semibold"><Route className="size-4" />{head.route || t("Ruta","Route")}</h3>
                 <small className="break-words text-muted-foreground">{[head.driver,head.vehicle].filter(Boolean).join(" · ")}</small></div>
-              <Badge variant="outline" className={driverStatusTone(completed===rows.length?"delivered":exceptions?"issue":"scheduled")}>{status}</Badge>
+              <Badge variant="outline" className={driverStatusTone(completed===stops.length?"delivered":exceptions?"issue":"scheduled")}>{status}</Badge>
             </div>
             <div className="flex items-center gap-2">
-              <Progress aria-label={t("Entregas completadas de mi cartera","Completed deliveries in my portfolio")} value={100*completed/rows.length} />
-              <span className="text-xs text-muted-foreground tabular-nums">{completed}/{rows.length}</span>
+              <Progress aria-label={t("Paradas completadas de mi cartera","Completed stops in my portfolio")} value={100*completed/stops.length} />
+              <span className="text-xs text-muted-foreground tabular-nums">{completed}/{stops.length} {t("paradas de mi cartera","portfolio stops")} · {rows.length} {t(rows.length===1?"factura":"facturas",rows.length===1?"invoice":"invoices")}</span>
             </div>
           </header>
-          <ul className="m-0 list-none divide-y divide-border border-t border-border p-0">{rows.map((row,index)=>
-            <DeliverySummaryRow key={row.document+index} companyId={companyId} day={day} customer={row.customer}
-              driver={row.driver} vehicle={row.vehicle} status={row.outcome??"pending"} next={row.next_stop}
-              onCustomer={()=>void openCustomer(row.customer)} sheet={row.sheet_id}
-              documents={row.related_documents?.length?row.related_documents:[{number:row.document,type:""}]}
-              reports={[{notes:row.notes,amount:row.amount,payment:row.payment,updated_at:row.last_activity,
-                activity:row.event?activityLabels[row.event]:null,promise_due:row.promise_due}]} context="sales" driverComment={row.driver_comment} commentSheet={row.comment_sheet_id} />)}
+          <ul className="m-0 list-none divide-y divide-border border-t border-border p-0">{stops.map((stop) => {
+            const row = stop[0];
+            const statuses = stop.map((item) => item.outcome);
+            const outcome = statuses.every((state) => state==="delivered") ? "delivered"
+              : statuses.every((state) => state==="failed") ? "failed" : statuses.some(Boolean) ? "partial" : "pending";
+            const comments = stop.find((item) => item.driver_comment);
+            const documents = [...new Map(stop.flatMap((item) => [
+              ...(item.related_documents??[]),{number:item.document,type:"INVOICE"},
+            ]).map((doc) => [JSON.stringify([doc.type,doc.number]),doc])).values()];
+            return <DeliverySummaryRow key={row.document} companyId={companyId} day={day} customer={row.customer}
+              driver={row.driver} vehicle={row.vehicle} status={outcome} next={stop.some((item) => item.next_stop)}
+              onCustomer={()=>void openCustomer(row.customer)} sheet={row.sheet_id} documents={documents}
+              reports={stop.map((item) => ({notes:item.notes,amount:item.amount,payment:item.payment,updated_at:item.last_activity,
+                activity:item.event?activityLabels[item.event]:null,promise_due:item.promise_due}))} context="sales"
+              driverComment={Boolean(comments)} commentSheet={comments?.comment_sheet_id}/>;
+          })}
           </ul>
         </Card>;
       })}</div>}

@@ -110,3 +110,20 @@
   .assessmentGauge svg { animation: assessment-appear .2s ease-out; }
 }
 @keyframes assessment-appear { from { opacity: .65; } to { opacity: 1; } }
+
+.documentPage { container: document-page / inline-size; }
+.documentFilters [data-slot="tabs-list"] { display: flex; flex-wrap: wrap; height: auto; max-width: 100%; }
+.documentFilterFields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+.documentFilterFields > label, .documentFilterFields input, .documentFilterFields select { min-width: 0; max-width: 100%; }
+.documentTable[data-slot="table"] { table-layout: fixed; width: 100%; }
+.documentTable :is(th,td) { padding-block: .25rem; white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
+.documentTable :is(th,td):last-child { width: 2.75rem; }
+.documentTable .documentWide { display: none; }
+.documentCompact { display: block; }
+@container document-page (min-width: 58rem) {
+  .documentTable .documentWide { display: table-cell; }
+  .documentCompact { display: none; }
+}
+@media (min-width: 880px) {
+  .assessmentGrid { align-items: stretch; }
+}

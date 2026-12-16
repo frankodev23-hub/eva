@@ -17,11 +17,11 @@ export function ScoreGauge({ score, bands, label }: {
   const track = "M 20 109 A 90 90 0 0 1 200 109";
   return <figure className={styles.assessmentGauge} aria-label={label}>
     <svg viewBox="0 0 220 126" className="w-full" aria-hidden="true">
-      <path d={track} fill="none" stroke="var(--chrome-border, #e2e8f0)" strokeWidth="12"/>
+      <path d={track} fill="none" stroke="var(--chrome-border, #e2e8f0)" strokeWidth="16"/>
       {points != null && ordered.map(([from], index) => {
         const to = ordered[index + 1]?.[0] ?? 100;
         return <path key={from} d={track} pathLength="100" fill="none" stroke={palette[index]}
-          strokeWidth="12" strokeDasharray={`${to - from - 0.65} 100`} strokeDashoffset={-from}/>;
+          strokeWidth="16" strokeDasharray={`${to - from - 0.65} 100`} strokeDashoffset={-from}/>;
       })}
       {angle != null && <g className="text-foreground">
         <line x1={110} y1={109} x2={110 + 74 * Math.cos(angle)} y2={109 - 74 * Math.sin(angle)}
