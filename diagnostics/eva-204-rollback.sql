@@ -8,13 +8,19 @@ begin
  if to_regclass('private.eva_behavior_worker_backup') is not null then
    execute (select original from private.eva_behavior_worker_backup);
  end if;
+ if to_regclass('private.eva_queue_resume_backup') is not null then
+   execute (select original from private.eva_queue_resume_backup);
+ end if;
  execute (select original from private.eva_behavior_reader_backup);
 end $undo$;
 drop function if exists private.eva_behavior_weighted(jsonb,int,int,numeric,int,jsonb);
 drop function private.eva_behavior_detail(uuid,text);
 drop function public.eva_score_preview_refresh(uuid,uuid);
-drop function private.eva_behavior_batch(uuid,text[]);
+drop function private.eva_behavior_batch(uuid,text[],boolean);
+drop function private.eva_payment_inputs(uuid);
 drop function private.eva_payment_policy();
+-- Preserve original_source_run_id for audit even after rollback.
+drop table if exists private.eva_queue_resume_backup;
 drop table if exists private.eva_behavior_worker_backup;
 drop table private.eva_behavior_reader_backup,private.eva_behavior_cache,private.eva_behavior_checkpoint;
 commit;

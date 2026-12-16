@@ -31,6 +31,7 @@ type Metrics = {activity_state?:string;first_purchase?:string;last_purchase?:str
   history_documents?:number;older_open_documents?:number;zero_balance_confirmed?:boolean;pending?:boolean;
   verified:boolean;fresh:boolean;reliability?:"provisional"|"reconciled"|"certified";commercial_policy_approved?:boolean;period_start:string;period_end:string;capture_at:string;missing_due:number;factors:Record<string,number|null>};
 type Behavior = {
+  payments_current:boolean; payment_score:number|null;
   reason:string; state:string|null; checked_at:string; aligned:boolean; proposed:number|null; coverage:number|null;
   sample:number|null; mean_days:number|null; deadline:number|null; margin:number|null; h:number;
   punctual:number|null; within_margin:number|null; outside_margin:number|null; proportional:number|null;
@@ -53,13 +54,13 @@ function PaymentBehavior({b,terms,bands}:{b?:Behavior|null;terms?:string|null;ba
   const items=[
     ["Puntuales",b.punctual],["Dentro del margen",b.within_margin],["Fuera de margen",b.outside_margin]
   ] as const;
-  return <section className="grid gap-2 rounded-lg border p-3 text-sm" aria-label="Comportamiento de pagos">
-    <h4 className="font-semibold">Pagos · {date(b.checked_at)}</h4>
-    <p>{reasons[b.reason]??"Evidencia en revisión"}</p>
-    {b.aligned&&b.proposed!=null&&<>
-      <ScoreGauge label="Estimación financiera provisional · método 4" score={b.proposed} bands={bands}/>
-      <p>Confianza {value(b.coverage,"%")} · Sin efecto en alertas ni decisiones definitivas.</p>
-    </>}
+  return <section className="grid gap-3 text-sm" aria-label="Comportamiento de pagos">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <Badge variant="outline">{b.payments_current?"Liquidaciones verificadas":"Último corte histórico"}</Badge>
+      <span className="text-xs text-muted-foreground">{date(b.checked_at)}</span>
+    </div>
+    {b.payment_score!=null&&<ScoreGauge label={b.payments_current?"Pagos":"Pagos · histórico"} score={b.payment_score} bands={bands}/>}
+    {!b.payments_current&&<p>Las fuentes de pago están en revisión. Se muestra la última lectura disponible.</p>}
     <details><summary className="cursor-pointer">Método proporcional de pagos</summary>
       <p>Se requieren tres liquidaciones completas con condición reconocida. Cada abono se valora por importe y días desde la emisión. La puntualidad baja de 100 a 92 durante el margen y después pierde tres puntos por día, hasta cero. El peso de cada factura depende de la raíz de su importe y se reduce a la mitad cada 90 días.</p>
       <p>El porcentaje por tramo usa la fecha de liquidación final. La deuda abierta se mide por separado, según el vencimiento oficial.</p>
@@ -74,8 +75,6 @@ function PaymentBehavior({b,terms,bands}:{b?:Behavior|null;terms?:string|null;ba
       </div>)}
       <p>{b.sample>=3?`Puntualidad proporcional ${value(b.proportional)}/100`:"Faltan liquidaciones con plazo reconocido para aplicar el factor."}</p>
     </>:<p>{b.h?"Las condiciones históricas no tienen regla aplicable.":"Sin liquidaciones completas verificadas en el ciclo."}</p>}
-    <p>Saldo observado {b.amount==null?"sin dato":currency(b.amount)} · {b.opened==null?"Sin detalle abierto validado":
-       `${b.opened} abiertas · ${b.expired} vencidas · ${currency(b.overdue)} vencido`}</p>
   </section>;
 }
 
@@ -255,6 +254,23 @@ function CommercialAssessment({companyId,customerId}:{companyId:string;customerI
   </Card>;
 }
 
+function FinancialEvolution({history}:{history:Result["history"]}){
+  const usable=(history??[]).filter(point=>point.score!=null);
+  const last=usable.at(-1);
+  const prior=usable.slice(0,-1).reverse().find(point=>point.business_day!==last?.business_day&&point.policy_version===last?.policy_version);
+  const change=last?.score!=null&&prior?.score!=null?last.score-prior.score:null;
+  return <Card className="min-w-0 gap-3 p-3 shadow-none">
+    <h3 className="font-semibold">Evolución financiera</h3>
+    {last?<><div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+      <span>{evaluationDay(last.business_day)} · {last.score}/100</span>
+      {change!=null&&prior?<Badge variant="outline">{change>0?"+":""}{change} puntos desde {evaluationDay(prior.business_day)}</Badge>
+        :<span className="text-muted-foreground">Sin otro día comparable con la misma política</span>}
+    </div>
+    <AssessmentHistory label="Histórico financiero" values={usable.map(item=>({day:item.business_day,score:item.score}))}/>
+    </>:<p className="text-sm text-muted-foreground">Sin puntos históricos para esta ficha.</p>}
+  </Card>;
+}
+
 export function FinancialScoreDetail({companyId,customerId}:{companyId:string;customerId:string}) {
   const query=useScore(companyId,customerId);
   const data=query?.data;
@@ -273,6 +289,11 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
   return <div className={styles.assessmentGrid}>
     <CommercialAssessment companyId={companyId} customerId={customerId}/>
     <Card className="min-w-0 gap-3 p-3 shadow-none">
+      <h3 className="font-semibold">Comportamiento de pagos</h3>
+      {row&&policy?<PaymentBehavior b={row.behavior} terms={row.terms} bands={policy.settings.bands}/>:
+        query?<p className="text-sm">No fue posible leer las liquidaciones de esta ficha.</p>:<Skeleton className="h-24 w-full"/>}
+    </Card>
+    <Card className="min-w-0 gap-3 p-3 shadow-none">
     <h3 className="flex items-center gap-2 font-semibold"><HeartPulse className="size-4 shrink-0" aria-hidden="true"/>
       EVA Score — Puntaje general financiero</h3>
     <QueryMessage query={query}/>
@@ -283,7 +304,14 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
     </div>
     {row?.points!=null&&!metrics?.pending&&metrics?.activity_state!=="inactive"&&
       <ScoreGauge label={metrics?.reliability==="certified"?"Financiero vigente":"Financiero conciliado · provisional"} score={row?.points} bands={policy.settings.bands}/>}
-    {row&&<PaymentBehavior b={row.behavior} terms={row.terms} bands={policy.settings.bands}/>}
+    {row?.behavior&&<div className="grid gap-2 rounded-lg border p-3 text-sm">
+      <h4 className="font-semibold">Evaluación integral · {date(row.behavior.checked_at)}</h4>
+      {row.behavior.aligned&&row.behavior.proposed!=null&&<>
+        <ScoreGauge label="Estimación provisional · método 4" score={row.behavior.proposed} bands={policy.settings.bands}/>
+        <p>Confianza {value(row.behavior.coverage,"%")} · Sin efecto en alertas ni decisiones definitivas.</p>
+      </>}
+      <p>{reasons[row.behavior.reason]??"Evidencia en revisión"}</p>
+    </div>}
     {metrics?.fresh&&metrics.zero_balance_confirmed&&<Badge variant="outline">Saldo cero confirmado</Badge>}
     {metrics?.activity_state&&<Badge variant="outline">{activityLabels[metrics.activity_state]}</Badge>}
     {row?.points==null&&row?.last_evaluation&&<p className="m-0 text-sm">
@@ -327,14 +355,16 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
           contribution={points!=null&&factorWeights>0&&row?.points!=null?points*weight/factorWeights:undefined}/>;
       })}</ul>
     </details>
-    {data.history?.some(item=>item.score!=null)&&<details open>
-      <summary className="cursor-pointer text-sm font-medium">Histórico financiero</summary>
-      <AssessmentHistory label="Histórico financiero" values={data.history.map(item=>({day:item.business_day,score:item.score}))}/>
-    </details>}
+
     </>}
     </Card>
+    {row&&<FinancialEvolution history={data?.history}/>}
     <Card className={`min-w-0 gap-3 p-3 shadow-none ${styles.assessmentFull}`}>
       <h3 className="font-semibold">Exposición financiera observada</h3>
+      {row?.behavior?.aligned&&row.behavior.amount!=null&&<p className="text-sm tabular-nums">
+        Saldo de cuenta {currency(row.behavior.amount)} · {date(row.behavior.checked_at)}
+        {row.behavior.opened!=null&&` · ${row.behavior.opened} abiertas · ${row.behavior.expired??"—"} vencidas`}
+      </p>}
       <FinancialExposure metrics={exposure} limited={row?.points==null}/>
       {metrics?.older_open_documents!=null&&metrics.older_open_documents>0&&<p className="m-0 text-xs text-muted-foreground">
         La exposición incluye {metrics.older_open_documents} {metrics.older_open_documents===1?"obligación anterior al período":"obligaciones anteriores al período"}.

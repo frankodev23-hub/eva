@@ -1,3 +1,5 @@
+> Informe del primer corte. La [revisión de cobertura y actualización](eva-204-revision.md) recoge el corte posterior, la tercera migración y la validación final.
+
 # EVA 2.0.4 · Aceptación de EVA Score
 
 Candidata local sin publicar. Base de código c4ef7832af09d0d4c2228bd802983420d957899c, árbol efbc6223820ca5a81376a117f9dda9ea167dd717 verificado en el lanzamiento de c329f6376a81ab6ec46c4550386bda4026a15d05. Se trabajó en un clon independiente. No se cambiaron el despliegue, los datos productivos, los permisos de cartera ni la instalación de Chrome.

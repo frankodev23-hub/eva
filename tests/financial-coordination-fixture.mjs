@@ -125,6 +125,32 @@ export async function coordinatedRecovery(db,read,c,h,zeroRun,balanceRun){
  assert.equal(adjusted.factors.timeliness,89);
  assert.equal(adjusted.score,95);
  assert.equal((await one("select metrics from private.eva_score_current where customer_id='Z101'")).metrics.factors.timeliness,undefined);
+ await sql(await read("supabase/migrations/20261216216000_eva_score_queue_resume.sql"));
+ await sql(`insert into public.customers select '${c}', 'Q'||n,'{}',null,null from generate_series(1,902)n;
+   update private.eva_intelligence_policies set approved_at=null where version=3 and model='financial';
+   insert into private.eva_intelligence_queue(company_id,model,policy_version,customer_id,source_run_id,queued_at)
+   select '${c}','financial',2,'Q'||n,'${zeroRun}',now()-interval '1 hour' from generate_series(1,902)n;`);
+ const cohort=()=>one(`select count(*)::int n,count(distinct customer_id)::int customers,
+   count(processed_at)::int done,count(original_source_run_id)::int tracked,
+   count(*) filter(where queued_at<=now()-interval '59 minutes')::int preserved
+   from private.eva_intelligence_queue where model='financial' and policy_version=2 and customer_id like 'Q%'`);
+ await next();
+ const started=performance.now();
+ assert.equal(await step(35),35);
+ assert.deepEqual(await cohort(),{n:902,customers:902,done:35,tracked:902,preserved:902});
+ await sql("begin;update eva_sync.publication_pilot set run_id=gen_random_uuid() where source='payments'");
+ assert.equal(await step(),0);
+ await sql("rollback");
+ await next();
+ for(let i=0;i<60;i++)if(await step()<35)break;
+ const recovered=await cohort();
+ assert.equal(recovered.done,902);
+ assert.equal(recovered.n,902);
+ assert.equal(recovered.tracked,902);
+ assert.equal(recovered.preserved,902);
+ assert.equal(await step(),0);
+ assert.equal((await one("select count(*)::int n from private.eva_intelligence_snapshots where customer_id like 'Q%'")).n,0);
+ console.log('Isolated 902 pending customers ms',performance.now()-started);
  await sql(await read("diagnostics/eva-financial-coordination-revert.sql"));
 }
 

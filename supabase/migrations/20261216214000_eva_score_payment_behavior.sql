@@ -26,7 +26,30 @@ language sql immutable set search_path='' as $policy$
 $policy$;
 revoke all on function private.eva_payment_policy() from public,anon,authenticated,service_role;
 
-create function private.eva_behavior_batch(company uuid, affected text[]) returns table(customer_id text,metrics jsonb)
+create function private.eva_payment_inputs(c uuid) returns jsonb
+language sql volatile set search_path='' as $$
+ with locked as materialized (
+   select p.source,p.run_id,p.published_at
+   from eva_sync.publication_pilot p
+   join eva_sync.sync_runs r on (r.company_id,r.source,r.id)=(p.company_id,p.source,p.run_id)
+   join eva_sync.publication_history ph on (ph.company_id,ph.source,ph.run_id,ph.published_at)=
+     (p.company_id,p.source,p.run_id,p.published_at)
+   where p.company_id=c and p.source in ('invoices','payments','paymentApplications')
+     and p.published_at between now()-interval '48 hours' and clock_timestamp()
+     and r.finished_at between now()-interval '48 hours' and clock_timestamp()
+     and r.status in ('validated','published') and r.expected_rows=r.received_rows
+     and r.expected_rows::text=p.result->>'rows' and ph.result->>'rows'=p.result->>'rows'
+     and (r.expected_rows>0 or (r.expected_rows=0 and p.source not in ('customerBalances','openInvoices')))
+     and (r.stage_manifest is not null or p.source in ('openInvoices','openCreditMemos','unappliedPayments'))
+   order by p.source for share of p
+ )
+ select jsonb_object_agg(source,run_id) from locked
+ having count(*)=3 and count(distinct source)=3
+   and max(published_at)-min(published_at)<=interval '10 minutes'
+$$;
+revoke all on function private.eva_payment_inputs(uuid) from public,anon,authenticated,service_role;
+
+create function private.eva_behavior_batch(company uuid, affected text[], with_exposure boolean default true) returns table(customer_id text,metrics jsonb)
 language sql stable set search_path='' set datestyle='ISO, MDY' set enable_nestloop=off as $batch$
 with cad_company as materialized (select company id),
 policy as (select * from private.eva_payment_policy()),
@@ -34,14 +57,14 @@ cutoff as (select (now() at time zone 'America/New_York')::date today),
 latest as materialized (
  select o.internal_id,o.amount_remaining from eva_sync.open_balance_seen o join eva_sync.publication_pilot op
  on (op.company_id,op.source,op.run_id)=(o.company_id,o.source,o.last_seen_run)
- where o.source='openInvoices' and o.company_id=(select id from cad_company)
+ where with_exposure and o.source='openInvoices' and o.company_id=(select id from cad_company)
 ), balances as (
  select b.customer_id k,(b.run_id=bp.run_id or st.payload=b.payload) linked,
  (b.payload->>'balance')::numeric amount,(b.payload->>'current_balance')::numeric current_amount,
  (b.payload->>'overdue_balance')::numeric late
  from eva_sync.publication_pilot bp join eva_sync.customer_balances b using(company_id)
  left join eva_sync.staging_rows st on st.run_id=(select run_id from eva_sync.publication_pilot where company_id=(select id from cad_company) and source='customerBalances') and (st.company_id,st.run_id,st.row_key)=(bp.company_id,bp.run_id,jsonb_build_array(b.customer_id))
- where bp.company_id=(select id from cad_company) and bp.source='customerBalances'
+ where with_exposure and bp.company_id=(select id from cad_company) and bp.source='customerBalances'
 ),
 inv as materialized (
  select i.internal_id id,i.payload->>'terms' terms,i.payload->>'status' status,i.payload->>'amount_remaining' rem,i.payload->>'customer_id' k,i.payload->>'document_number' number,
@@ -126,7 +149,7 @@ inv as materialized (
  and i.original>=i.rem::numeric and i.rem::numeric>0 and i.currency='USD' and o.amount_remaining=i.rem) is true) consistent
  from inv i left join activity a using(k) cross join cutoff
  left join latest o on o.internal_id=i.id
- where lower(i.status)='open' or o.internal_id is not null or not i.paid group by i.k
+ where with_exposure and (lower(i.status)='open' or o.internal_id is not null or not i.paid) group by i.k
 ), summary as (
  select x.internal_id k,p.term,p.deadline,p.margin,a.state,coalesce(h.h,0) h,h.binary_points,
  b.sample,b.proportional,b.mean_days,b.punctual,b.within_margin,b.outside_margin,
@@ -151,7 +174,7 @@ inv as materialized (
  from summary
 )
 
-select k,to_jsonb(scored)-'k'-'base'-'previous'-'binary_points'||jsonb_build_object('method',4)
+select k,to_jsonb(scored)-'k'-'base'-'previous'-'binary_points'||jsonb_build_object('method',4,'payment_score',case when sample>=3 then proportional end)
 from scored
 $batch$;
 
@@ -160,6 +183,7 @@ language plpgsql security definer set search_path='' as $refresh$
 declare
  prior private.eva_behavior_checkpoint%rowtype;
  stamp jsonb;
+ complete boolean:=true;
  affected text[];
  today date:=(now() at time zone 'America/New_York')::date;
  n integer;
@@ -180,9 +204,14 @@ begin
       or exists(select from eva_sync.document_exclusions ex where ex.company_id=c and ex.document_type='invoice' and ex.internal_id=o.internal_id))
  ) or (select count(*) from eva_sync.open_balance_seen where company_id=c and source='openInvoices'
   and last_seen_run=(stamp->>'openInvoices')::uuid) is distinct from (select (result->>'rows')::integer
-  from eva_sync.publication_pilot where company_id=c and source='openInvoices') then return 0; end if;
+  from eva_sync.publication_pilot where company_id=c and source='openInvoices') then
+   -- A closed invoice has its own evidence. Never wait for the exposure rotation to read it.
+   complete:=false;
+   stamp:=private.eva_payment_inputs(c);
+   if stamp is null then return 0; end if;
+ end if;
  select * into prior from private.eva_behavior_checkpoint where company_id=c for update;
- if prior.business_day=today then
+ if prior.business_day=today and (not complete or prior.inputs ? 'openInvoices') then
    if prior.inputs=stamp then return 0; end if;
    -- Includes every currently open account and accounts that just closed.
    -- Revisit payments by invoice as well as customer if a posting was corrected.
@@ -207,29 +236,35 @@ begin
    ) select array(select k from changed where k is not null) into affected;
  end if;
  insert into private.eva_behavior_cache as v(company_id,customer_id,metrics)
- select c,b.customer_id,b.metrics from private.eva_behavior_batch(c,affected) b
+ select c,b.customer_id,case when complete then b.metrics else
+   (b.metrics - array['amount','opened','expired','total','overdue','age','documents','reason','coverage','proposed'])
+   ||'{"reason":"rotation"}'::jsonb end
+ from private.eva_behavior_batch(c,affected,complete) b
  on conflict(company_id,customer_id) do update set metrics=excluded.metrics where v.metrics is distinct from excluded.metrics;
  get diagnostics n=row_count;
- if private.eva_open_cert_lease(c,h) is not true or stamp is distinct from private.eva_financial_inputs(c)
+ if private.eva_open_cert_lease(c,h) is not true or stamp is distinct from (case when complete then private.eva_financial_inputs(c) else private.eva_payment_inputs(c) end)
  then raise exception 'Financial rotation changed'; end if;
  insert into private.eva_behavior_checkpoint values(c,stamp,now(),today)
  on conflict(company_id) do update set inputs=excluded.inputs,checked_at=excluded.checked_at,business_day=excluded.business_day;
  return n;
 end $refresh$;
-revoke all on function private.eva_behavior_batch(uuid,text[]),public.eva_score_preview_refresh(uuid,uuid)
+revoke all on function private.eva_behavior_batch(uuid,text[],boolean),public.eva_score_preview_refresh(uuid,uuid)
  from public,anon,authenticated,service_role;
 grant execute on function public.eva_score_preview_refresh(uuid,uuid) to authenticated;
 
 -- Project only inside the existing scoped reader. No public access to the cache.
 create function private.eva_behavior_detail(c uuid,k text) returns jsonb
 language sql stable set search_path='' as $detail$
- select v.metrics||jsonb_build_object('checked_at',s.checked_at,'aligned',g.ok)
+ select v.metrics||jsonb_build_object('checked_at',s.checked_at,'aligned',g.ok,'payments_current',g.payments_current)
  || case when g.ok then '{}'::jsonb else '{"proposed":null,"coverage":null,"reason":"rotation"}'::jsonb end
  from private.eva_behavior_cache v join private.eva_behavior_checkpoint s using(company_id)
- cross join lateral (select s.business_day=(now() at time zone 'America/New_York')::date
-  and s.checked_at between now()-interval '48 hours' and now()
-  and (select count(*)=8 from eva_sync.publication_pilot p where p.company_id=c
-   and s.inputs->>p.source=p.run_id::text and p.published_at>=now()-interval '48 hours') ok) g
+ cross join lateral (
+   select count(*)=8 ok, count(*) filter(where p.source in ('payments','paymentApplications','invoices'))=3 payments_current
+   from eva_sync.publication_pilot p where p.company_id=c and s.inputs->>p.source=p.run_id::text
+    and p.published_at between now()-interval '48 hours' and now()
+    and s.business_day=(now() at time zone 'America/New_York')::date
+    and s.checked_at between now()-interval '48 hours' and now()
+ ) g
  where v.company_id=c and v.customer_id=k
 $detail$;
 revoke all on function private.eva_behavior_detail(uuid,text) from public,anon,authenticated,service_role;

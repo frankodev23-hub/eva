@@ -37,6 +37,9 @@ test('Payment behavior in isolated PostgreSQL',async t=>{
  insert into private.eva_intelligence_policies values('${c}','financial',3,'{"minimum_documents":3,"minimum_coverage":35,"factors":[["timeliness","",30],["overdue","",20],["age","",15]]}');
  insert into private.eva_201_release_gates values('${c}',true,true);
  insert into eva_sync.publication_pilot select '${c}',src,gen_random_uuid(),now() from unnest(array['customerBalances','openInvoices','invoices','creditMemos','payments','paymentApplications','unappliedPayments','openCreditMemos']) src;
+ create table eva_sync.publication_history as select * from eva_sync.publication_pilot;
+ create table eva_sync.sync_runs as select company_id,source,run_id id,published_at finished_at,'validated'::text status,
+   1 expected_rows,1 received_rows,'ok'::text stage_manifest from eva_sync.publication_pilot;
  create function private.eva_financial_inputs(uuid) returns jsonb language sql as $$select jsonb_object_agg(source,run_id) from eva_sync.publication_pilot where company_id=$1 having count(*)=8$$;
  create function private.eva_open_cert_lease(uuid,uuid) returns boolean language sql as $$select $1=$2$$;
  create function public.ev_stage_authorize(uuid) returns void language sql as $$select 1$$;
@@ -78,6 +81,12 @@ test('Payment behavior in isolated PostgreSQL',async t=>{
    insert into eva_sync.open_balance_seen select company_id,source,run_id,'4','50' from eva_sync.publication_pilot where source='openInvoices';
    update eva_sync.customer_balances set payload=payload||'{"balance":"50","current_balance":"50"}';`);
   await sql("update eva_sync.publication_pilot set result='{\"rows\":2}' where source='openInvoices'");
+  assert.equal(await refresh(),2);
+  const partial=(await detail()).behavior;
+  assert.equal(partial.payment_score,77);
+  assert.equal(partial.payments_current,true);
+  assert.equal(partial.proposed,null);
+  assert.equal(partial.aligned,false);
   assert.equal(await refresh(),0);
   await sql("update eva_sync.publication_pilot set result='{\"rows\":1}' where source='openInvoices'");
   assert.equal(await refresh(),2);
@@ -85,14 +94,34 @@ test('Payment behavior in isolated PostgreSQL',async t=>{
   assert.equal(await detail('b'),null);
   const current=(await detail()).behavior;
   assert.equal(current.sample,3);assert.equal(current.proposed,89);
+  await sql("begin;update eva_sync.publication_pilot set run_id=gen_random_uuid() where source='openInvoices'");
+  const rotated=(await detail()).behavior;
+  assert.equal(rotated.payments_current,true);
+  assert.equal(rotated.payment_score,current.payment_score);
+  assert.equal(rotated.proposed,null);
+  await sql("rollback");
   const start=performance.now();
   for(let i=0;i<30;i++)await detail();
   console.log('Isolated scoped read ms',(performance.now()-start)/30);
   await sql("update eva_sync.publication_pilot set run_id=gen_random_uuid() where source='payments'");
   assert.equal((await detail()).behavior.proposed,null);
+  assert.equal((await detail()).behavior.payments_current,false);
+  assert.equal((await detail()).behavior.payment_score,77);
   await sql("update eva_sync.customer_balances set payload=payload||'{\"balance\":\"-10\"}'");
   assert.equal(await refresh(),1);
   assert.equal((await detail()).behavior.reason,'conflict');
+ });
+ await t.test('A full directory has one card per customer without synthetic scores',async()=>{
+  await sql(`insert into public.customers select '${c}','u'||i,'{}' from generate_series(1,4630) i;
+   update private.eva_behavior_checkpoint set business_day=current_date-1`);
+  const started=performance.now();
+  assert.equal(await refresh(),4630);
+  const counts=await one(`select count(*)::int n,count(distinct customer_id)::int distinct_n,
+   count(metrics->>'payment_score')::int scored,count(metrics->>'proposed')::int integrated
+   from private.eva_behavior_cache`);
+  console.log('Isolated 4632 cache ms',performance.now()-started);
+  assert.deepEqual(counts,{n:4632,distinct_n:4632,scored:1,integrated:0});
+  assert.equal(await refresh(),0);
  });
  await t.test('Undo before activation restores the original scoped reader',async()=>{
   await sql('create table private.eva_intelligence_snapshots(model text,basis jsonb)');
@@ -100,5 +129,29 @@ test('Payment behavior in isolated PostgreSQL',async t=>{
   assert.equal((await detail()).behavior,undefined);
   assert.equal(await detail('b'),null);
  });
+ }finally{await db.close()}
+});
+
+test('Ordinary and delegated sales portfolios keep both location and representative filters',async()=>{
+ const db=new PGlite();
+ try{
+  const source=await readFile('supabase/migrations/20261216163000_eva_intelligence_read_performance.sql','utf8');
+  const scope=source.slice(source.indexOf('create function private.eva_intelligence_customers'),source.indexOf('revoke all on function private.eva_intelligence_customers'));
+  await db.exec(`create schema private;create schema auth;
+   create table public.customers(company_id uuid,internal_id text,location_key text,sales_rep_key text);
+   insert into public.customers values ('${c}','authorized','NJ','A'),('${c}','other seller','NJ','B'),
+   ('${c}','other location','NC','A'),(gen_random_uuid(),'other company','NJ','A');
+   create function auth.uid() returns uuid language sql as $$select '${c}'::uuid$$;
+   create function private.eva_employee_permissions(uuid,uuid) returns table(workspace text,access_level text,locations text[],sales_rep_key text)
+   language sql as $$select 'seller','employee',string_to_array(current_setting('test.locations'),','),current_setting('test.rep')$$;
+   ${scope}
+   set test.locations='NJ';set test.rep='A';`);
+  const portfolio=async()=> (await db.query("select internal_id from private.eva_intelligence_customers($1,null) order by 1",[c])).rows.map(x=>x.internal_id);
+  assert.deepEqual(await portfolio(),['authorized']);
+  await db.exec("set test.locations='NJ,NC'");
+  assert.deepEqual(await portfolio(),['authorized','other location']);
+  await db.exec("set test.rep='B'");
+  assert.deepEqual(await portfolio(),['other seller']);
+  assert.equal((await db.query("select * from private.eva_intelligence_customers($1,'authorized')",[c])).rows.length,0);
  }finally{await db.close()}
 });
