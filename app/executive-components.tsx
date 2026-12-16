@@ -1,3 +1,4 @@
+import { OpsLoader } from "./ops-loader";
 import type { ComponentProps, ReactNode } from "react";
 import { Icon } from "./eva-icon";
 import { Badge } from "./ui/shadcn/badge";
@@ -64,5 +65,5 @@ export function EmptyState({ children, icon = "folder" }: { children: ReactNode;
 }
 
 export function LoadingSkeleton({ children }: { children: ReactNode }) {
-  return <div className="eva-loading executive-loading" role="status"><Skeleton className="size-2.5 rounded-full" aria-hidden="true"/>{children}</div>;
+  return <div className="eva-loading executive-loading" role="status"><OpsLoader variant="card">{children}</OpsLoader></div>;
 }

@@ -1,0 +1,13 @@
+.ops-loader {display:inline-flex;align-items:center;max-width:100%;vertical-align:middle}
+.ops-spinner,.ops-spin {display:inline-block;width:1em;height:1em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:ops-turn .85s linear infinite}
+.ops-table,.ops-card,.ops-chart {display:block;width:min(26rem,70vw);height:4rem;border-radius:.5rem;background:currentColor;opacity:.12;animation:ops-pulse 1.4s ease-in-out infinite alternate}
+.ops-table {background:repeating-linear-gradient(currentColor 0 12px,transparent 12px 22px)}
+.ops-chart {background:repeating-linear-gradient(90deg,currentColor 0 12px,transparent 12px 22px);clip-path:polygon(0 60%,25% 20%,50% 55%,75% 0,100% 20%,100% 100%,0 100%)}
+@keyframes ops-turn {to{transform:rotate(1turn)}}
+@keyframes ops-pulse {to{opacity:.26}}
+@media(prefers-reduced-motion:reduce){.ops-loader span,.ops-spin{animation:none}}
+.eva-employee-editor.ops-invite, .ops-invite :is(form,footer,.eva-employee-fields,label,fieldset,legend,h2,p,small,span:not(button *),input,select,option,textarea) {color:#15243b!important;background-color:#fff!important;color-scheme:light}
+.ops-invite :is(input,select,textarea){border:1px solid #64748b!important}
+.ops-invite input::placeholder{color:#475569!important;opacity:1}
+.ops-invite button:not([aria-label]){background-color:#174579!important;color:white!important}
+.ops-invite [role=alert]{color:#991b1b!important}

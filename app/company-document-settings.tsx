@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
 import { useEffect, useState } from "react";
 import { ImagePlus, Trash2 } from "lucide-react";
 import { supabase } from "./client";
@@ -63,7 +64,7 @@ export function CompanyDocumentSettings({companyId}: {companyId:string}) {
     <CardHeader><CardTitle>{t("Información de la empresa","Company information")}</CardTitle></CardHeader>
     <CardContent>
       {notice === "load" && <p role="alert">{t("No se pudo consultar la información empresarial.","Company information could not be loaded.")}</p>}
-      {!draft && !notice && <p role="status">{t("Cargando información…","Loading company information…")}</p>}
+      {!draft && !notice && <OpsLoader variant="table">{t("Cargando información…","Loading company information…")}</OpsLoader>}
       {draft && <form className="grid min-w-0 gap-4" onSubmit={async event => {
         event.preventDefault();
         if (busy) return;

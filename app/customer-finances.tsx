@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
 import { usePortalText } from "./account-menu";
 import { useEffect, useState, type ReactNode } from "react";
 import { supabase } from "./client";
@@ -121,7 +122,7 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
   function documents(kind: Kind) {
     if (denied) return <p className={cardStyles.note}>{t("Saldos fuera de tu asignación.", "Balances outside your assignment.")}</p>;
     const snapshot = cached.find((row) => row.kind === kind);
-    if (pending) return <p role="status">{t("Cargando documentos…", "Loading documents…")}</p>;
+    if (pending) return <OpsLoader variant="table">{t("Cargando documentos…", "Loading documents…")}</OpsLoader>;
     if (!snapshot?.documents.length) return <p className={cardStyles.note}>{snapshot
       ? t("No hay documentos abiertos.", "No open documents.") : t("Sin consulta guardada.", "No saved report.")}</p>;
     return <Table>
@@ -162,7 +163,7 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
         {!denied && cached.some((report) => report.kind === kind)
           ? ` · ${cached.find((report) => report.kind === kind)?.documents.length} · ${total(kind)}` : ""}</h3>
       {errorNotice || (!(kind === "invoices" ? invoices : credits) && documents(kind))}
-      {(kind === "invoices" ? invoices : credits) && <><Separator/>{kind === "invoices" ? invoices : credits}</>}
+      {(kind === "invoices" ? invoices : credits) && <><Separator/><h3>{kind==="invoices"?t("Historial de facturas","Invoice history"):t("Historial de notas de crédito","Credit memo history")}</h3>{kind === "invoices" ? invoices : credits}</>}
       {!!cached.find((report) => report.kind === kind)?.documents.length && !denied
         && (kind === "invoices" ? invoices : credits) && <Accordion type="single" collapsible>
           <AccordionItem value="accounting">

@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
 import { ActionTooltip } from "./ui/action-tooltip";
 import { usePortalText } from "./account-menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/shadcn/tabs";
@@ -314,7 +315,7 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
                 <DropdownMenuContent align="end">{columns.map(column=><DropdownMenuCheckboxItem key={column} checked={visibleColumns.includes(column)} disabled={column==="customer"}
                   onCheckedChange={checked=>setVisibleColumns(previous=>checked?[...previous,column]:previous.filter(item=>item!==column))}>{columnLabels[column]}</DropdownMenuCheckboxItem>)}</DropdownMenuContent>
               </DropdownMenu>
-              <Button type="button" variant="outline" size="sm" disabled={exporting || !visible.length} onClick={()=>void exportPortfolio()}>{exporting?t("Exportando…","Exporting…"):t("Exportar cartera CSV","Export portfolio CSV")}</Button>
+              <Button type="button" variant="outline" size="sm" disabled={exporting || !visible.length} onClick={()=>void exportPortfolio()}>{exporting?<OpsLoader>{t("Exportando…","Exporting…")}</OpsLoader>:t("Exportar cartera CSV","Export portfolio CSV")}</Button>
             </div>
             <ReceivablesFilters onOpen={()=>setTermsRequested(true)} value={tableFilters} rows={summarizePortfolio(filtered.map(row=>({...row,terms:row.id?terms[row.id]:row.terms})),today)}
               onChange={next=>{setExplicitTableFilters(true);setTableFilters(next);setPage(0);}}/>
