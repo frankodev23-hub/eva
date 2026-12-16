@@ -32,7 +32,7 @@ export function InstallProvider({ children }: { children: ReactNode }) {
     }
     const clear = () => { setPrompt(null); refresh(); };
     refresh();
-    if (window.isSecureContext && "serviceWorker" in navigator) {
+    if (process.env.NODE_ENV === "production" && window.isSecureContext && "serviceWorker" in navigator) {
       void navigator.serviceWorker.register("/eva-sw.js").catch(() => undefined);
     }
     modes.forEach((mode) => mode.addEventListener("change", refresh));

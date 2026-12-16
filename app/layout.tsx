@@ -13,6 +13,11 @@ export const metadata: Metadata = { title: "Eva Business", description: "Adminis
 export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
 
 export default function Layout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const localIdentity = process.env.NODE_ENV === "development" ? process.env.EVA_LOCAL_IDENTITY : undefined;
   return <html lang="es" data-theme="light" suppressHydrationWarning>
-    <body><DialogDismissal /><TooltipProvider delayDuration={300}><InstallProvider>{children}</InstallProvider></TooltipProvider><OperationToaster/></body></html>;
+    <body><DialogDismissal /><TooltipProvider delayDuration={300}><InstallProvider>{children}</InstallProvider></TooltipProvider><OperationToaster/>
+      {localIdentity && <span className="pointer-events-none fixed bottom-0 right-0 z-50 max-w-full truncate rounded-tl bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
+        {localIdentity}
+      </span>}
+    </body></html>;
 }

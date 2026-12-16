@@ -1,8 +1,27 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { PHASE_DEVELOPMENT_SERVER } from "next/constants.js";
+
+const root = fileURLToPath(new URL(".", import.meta.url));
+
+function gitRevision(...args) {
+  try {
+    return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return "desconocido";
+  }
+}
 
 export default function config(phase) {
   const mobileHost = process.env.EVA_MOBILE_HOST;
+  const development = phase === PHASE_DEVELOPMENT_SERVER;
+  const localIdentity = development
+    ? `EVA ${JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version} ? Local ? ${gitRevision("rev-parse", "--abbrev-ref", "HEAD")} ? ${gitRevision("rev-parse", "--short", "HEAD")}`
+    : undefined;
   return {
+    turbopack: { root },
+    ...(localIdentity ? { env: { EVA_LOCAL_IDENTITY: localIdentity } } : {}),
     async headers() {
       const headers = [{ key: "Permissions-Policy", value: "camera=(self)" }];
       return [
