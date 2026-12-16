@@ -8,13 +8,13 @@ import {reports} from '../integrations/netsuite-browser/ev-csv.mjs';
 const pilot='ev-sync-pilot', retry='ev-sync-retry';
 const response=(body,status=200)=>new Response(JSON.stringify(body),{status});
 
-function harness(t,{expired=false,invoiceDue=false,documentsDue=false}={}){
+function harness(t,{expired=false,invoiceDue=false,documentsDue=false,company="11111111-1111-4111-8111-111111111111"}={}){
  let now=Date.now();
  t.mock.method(Date,'now',()=>now);
  t.mock.timers.enable({apis:['setTimeout']});
  const data={
   evBackground:{enabled:true,mode:'financial',deletedRecordsDue:documentsDue?0:now+3600000,log:[],due:Object.fromEntries(financialSources.map(source=>[source,invoiceDue&&source==='invoices'?0:now+3600000]))},
-  evBackgroundAuth:{url:'https://tqeufbxwkjnrkdsfnvcf.supabase.co',company:'11111111-1111-4111-8111-111111111111',key:'test-key',token:'old-test-token',refresh:'old-test-refresh',expires:now/1000+(expired?-1:3600)},
+  evBackgroundAuth:{url:'https://tqeufbxwkjnrkdsfnvcf.supabase.co',company,key:'test-key',token:'old-test-token',refresh:'old-test-refresh',expires:now/1000+(expired?-1:3600)},
  };
  const storage={
   get:async key=>({[key]:structuredClone(data[key])}),
@@ -319,4 +319,140 @@ test('commercial capacity stop returns before NetSuite download or staging', asy
  assert.ok(calls.includes('eva_sales_live_window'));
  assert.ok(!calls.some(name=>name.startsWith('ev_stage_begin')||name==='eva_sales_live_publish'));
  assert.match((await h.status()).log.at(-1),/Capacity stop/);
+});
+test('a restarted documentary worker closes the same unbound attempt with its last safe phase',async t=>{
+ const {cadOpenInvoicePolicy}=await import('../integrations/netsuite-browser/ev-open-invoice-certification.mjs');
+ const h=harness(t,{company:cadOpenInvoicePolicy.companyId});
+ const holder='00000000-0000-4000-8000-000000000042';
+ const attempt='00000000-0000-4000-8000-000000000043';
+ h.data.evBackgroundAuth.company=cadOpenInvoicePolicy.companyId;
+ h.data.evDocumentaryAttempt={company:cadOpenInvoicePolicy.companyId,holder,attempt,
+  started:Date.now()-30000,diagnostic:{phase:'2883 descarga 3/4',captures:[]}};
+ const rejected=[];
+ globalThis.fetch=async(url,options)=>{
+  const name=url.split('/').at(-1);
+  if(name==='eva_open_cert_claim'||name==='eva_open_cert_publish_documentary')assert.fail(name);
+  if(name==='eva_documentary_reject'){
+   rejected.push(JSON.parse(options.body));
+   if(rejected.length===1)return response({code:'57014',message:'timeout'},500);
+  }
+  return response(true);
+ };
+ h.install(async()=>true);
+ await h.fire(pilot);
+ assert.equal(h.data.evDocumentaryAttempt.attempt,attempt);
+ await h.fire(pilot);
+ assert.equal(h.data.evDocumentaryAttempt,undefined);
+ assert.equal(rejected.length,2);
+ for(const r of rejected){
+  assert.equal(r.h,holder);
+  assert.equal(r.attempt,attempt);
+  assert.equal(r.diagnostic.phase,'2883 descarga 3/4');
+  assert.equal(r.diagnostic.code,'interrupted_before_publication');
+  assert.equal(r.diagnostic.elapsedMs,30000);
+ }
+});
+
+test('four completed documentary captures bind before yielding to a newly due ordinary source',async t=>{
+ const {cadOpenInvoicePolicy}=await import('../integrations/netsuite-browser/ev-open-invoice-certification.mjs');
+ const h=harness(t,{company:cadOpenInvoicePolicy.companyId});
+ const attempt='00000000-0000-4000-8000-000000000043';
+ let downloads=0,publication;
+ globalThis.fetch=async(url,options)=>{
+  const name=url.split('/').at(-1);
+  if(name==='eva_open_cert_claim')return response(attempt);
+  if(name==='eva_documentary_reject')assert.fail('Unexpected rejection');
+  if(name==='eva_open_cert_publish_documentary'){
+   publication=JSON.parse(options.body);
+   return response({run_id:'controlled-run',pending:[],reasons:[]});
+  }
+  return response(true);
+ };
+ h.install(async()=>true,async({report})=>{
+  downloads++;
+  if(downloads===4)h.data.evBackground.due.invoices=Date.now();
+  const {headers}=reports[report];
+  const row={internal_id:'11',customer_id:'10',document_number:'INV11',location:'NJ',location_id:'3',
+   currency:'USD',amount:'100.00',amount_paid:'20.00',amount_remaining:'80.00',created_at:'12/14/2026 8:49 pm',
+   last_modified_at:'12/14/2026 8:49 pm',transaction_date:'12/14/2026',due_date:'12/30/2026',status:'Open'};
+  return {csv:headers.join(',')+'\n'+headers.map(key=>row[key]??'').join(','),total:1,rawSha256:'a'.repeat(64)};
+ });
+ await h.fire(pilot);
+ assert.equal(downloads,4);
+ assert.equal(publication?.attempt,attempt);
+ assert.deepEqual(publication.manifests.map(({report})=>report),[2895,2883,2883,2895]);
+ assert.equal(h.data.evDocumentaryAttempt,undefined);
+});
+
+test('large commercial capture resumes from its persisted cursor before publishing',async t=>{
+ const h=harness(t);
+ h.data.evBackground.mode='normal';
+ h.data.evBackground.due.salesDetails=0;
+ const csv=reports.salesDetails.headers.join(',')+'\n';
+ const cursors=[];
+ let published=0,downloads=0;
+ globalThis.fetch=async(url,options)=>{
+  const name=url.split('/').at(-1), body=JSON.parse(options.body);
+  if(name==='eva_sales_live_window')return response({mode:'modified',from:'2026-12-13',to:'2026-12-13',opened_at:new Date(Date.now()-1000).toISOString()});
+  if(name==='ev_stage_begin_window')return response({run_id:'large-run'});
+  if(name==='ev_stage_finish')return response({run_id:'large-run',rows:6000});
+  if(name==='eva_sales_prepare_batch'){
+   cursors.push(body.cursor_doc);
+   return response({cursor:body.cursor_doc+1,prepared:(body.cursor_doc+1)*1000,total:6000,ready:body.cursor_doc===5});
+  }
+  if(name==='eva_sales_live_publish'){published++;return response({documents:60});}
+  return response(true);
+ };
+ const download=async()=>{downloads++;return {rows:6000,csv};};
+ h.install(async()=>true,download);
+ await h.fire(pilot);
+ assert.equal(published,0);
+ assert.equal(h.data.evBackground.commercialCapture.cursor,4);
+ h.install(async()=>true,download);
+ await h.fire(pilot);
+ assert.equal(published,1);
+ assert.equal(downloads,1);
+ assert.deepEqual(cursors,[0,1,2,3,4,5]);
+ assert.equal(h.data.evBackground.commercialCapture,null);
+});
+
+test('inventory guard defers bootstrap before downloading when the measured margin is insufficient',async t=>{
+ const h=harness(t);
+ h.data.evBackground.mode='normal';
+ h.data.evBackground.due.inventory=0;
+ globalThis.fetch=async url=>{
+  const name=url.split('/').at(-1);
+  if(name==='eva_sync_operations_status')return response({capacity:{state:'warning',assumed_limit_bytes:10e9,database_bytes:8443400000}});
+  if(name==='ev_pending_recovery')return response(null);
+  if(name==='ev_recovery_window')return response({mode:'all'});
+  if(name.startsWith('ev_stage_')&&name!=='ev_stage_authorize')assert.fail(name);
+  return response(true);
+ };
+ h.install(async()=>true);
+ await h.fire(pilot);
+ assert.match((await h.status()).log.at(-1),/margen interno 57 MB.*64 MB/);
+});
+
+test('missing source counter or capture hash never falls back to legacy inventory staging',async t=>{
+ const h=harness(t);
+ h.data.evBackground.mode='normal';
+ h.data.evBackground.due.inventory=0;
+ let captures=0;
+ globalThis.fetch=async url=>{
+  const name=url.split('/').at(-1);
+  if(name==='eva_sync_operations_status')return response({capacity:{state:'warning',assumed_limit_bytes:10e9,database_bytes:8400000000}});
+  if(name==='ev_pending_recovery')return response(null);
+  if(name==='ev_recovery_window')return response({mode:'all'});
+  if(name==='eva_inventory_publish_complete'||name.startsWith('ev_stage_')&&name!=='ev_stage_authorize')assert.fail(name);
+  return response(true);
+ };
+ h.install(async()=>true,async request=>{
+  assert.equal(request.certificationTotal,true);
+  return ++captures===1?{total:null}:{total:20603,rawSha256:null};
+ });
+ await h.fire(pilot);
+ assert.match((await h.status()).log.at(-1),/TOTAL de NetSuite no verificable/);
+ h.data.evBackground.due.inventory=0;
+ await h.fire(pilot);
+ assert.match((await h.status()).log.at(-1),/SHA-256 de captura no verificable/);
 });

@@ -455,7 +455,7 @@ export const reports = {
 };
 reports.unappliedPayments = {id:2889, keys:["payment_id"], headers:["payment_id", "payment_number", "customer_name", "customer_id", "amount", "applied_amount", "unapplied_amount", "payment_date", "last_modified_at", "line_unique_key", "memo", "transaction_type"], snapshot:true};
 reports.openInvoices = {...reports.invoices, id:2883, snapshot:true};
-reports.openInvoiceIds = {id:2895,snapshot:true,headers:["internal_id","document_number","location","location_id","amount","amount_paid","amount_remaining","created_at","last_modified_at"]};
+reports.openInvoiceIds = {id:2895,snapshot:true,keys:["internal_id"],headers:["internal_id","document_number","location","location_id","amount","amount_paid","amount_remaining","created_at","last_modified_at"]};
 reports.openInvoicesControl = {id:2894,snapshot:true,headers:["location","location_id","Count of invoice_count","Sum of amount","Sum of amount_paid","Sum of amount_remaining","Maximum of last_modified_at"]};
 reports.openCreditMemos = {...reports.creditMemos, id:2884, snapshot:true};
 

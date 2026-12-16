@@ -347,7 +347,7 @@ async function diagnoseEv(request, signal) {
         }));
         return execution?.result??{state:"unavailable"};
       }
-      const [execution] = await withAbort(signal,()=>chrome.scripting.executeScript({target:{tabId:tab.id},func:readEvCsv,args:[url,id,request.certificationTotal===true&&["openInvoices","openInvoiceIds"].includes(request.report)]}));
+      const [execution] = await withAbort(signal,()=>chrome.scripting.executeScript({target:{tabId:tab.id},func:readEvCsv,args:[url,id,request.certificationTotal===true&&["inventory","openInvoices","openInvoiceIds"].includes(request.report)]}));
       signal.throwIfAborted();
       if (execution?.result?.error) throw new Error(`NetSuite /app/common/search/searchresults.csv (${request.report}): ${execution.result.error} ${JSON.stringify(execution.result.timings??{})}`);
       if (typeof execution?.result?.text !== "string") throw new Error("No se recibió CSV.");

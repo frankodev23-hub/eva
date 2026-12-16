@@ -1,14 +1,16 @@
+import {documentaryRejectionSummary} from './ev-documentary-diagnostics.mjs';
 import {recoverDocumentaryInvoices} from "./ev-documentary-recovery.mjs";
 import {stageDirect} from './ev-direct-stage.mjs';
 import {readJson,publishWithFreshCommercialLease,canRetryCommercialPublish,canResumeCommercialCapture,selectModeSource,historyRetryDelay,withAbort,refreshHttpError,refreshRetryDelay} from './ev-session.mjs';
 import {historyStep} from './ev-auto-history.mjs';
 import {cadOpenInvoicePolicy,invoiceControlBudgetMs,prepareDocumentaryReconciliation} from './ev-open-invoice-certification.mjs';
 import {openConsensus,retryNavigation} from './ev-open-consensus.mjs';
-import {parseUnapplied,parseOpenDocuments} from './ev-csv.mjs';
+import {parseCsv,parseUnapplied,parseOpenDocuments,validateEvCsv} from './ev-csv.mjs';
 import {nextBackgroundSource,nextDue,intervals,financialSources,backgroundSources} from './ev-scheduler.mjs';
 import {syncDeletedRecords} from './ev-deleted-records.mjs';
 export function installBackground(download, probeSession) {
  const key='evBackground', authKey='evBackgroundAuth', alarm='ev-sync-pilot';
+ const documentaryBookmark="evDocumentaryAttempt";
  let activity=null, waitUntil=0, pendingCertification=null;
  let running=false, changing=false, pauseRequested=false, scoreProbeDue=0, certificationProbeDue=0;
  let queue=Promise.resolve();
@@ -72,9 +74,12 @@ export function installBackground(download, probeSession) {
 
  source=Date.now()>=(s.deletedRecordsDue??0)?'deletedRecords':selectModeSource(current,nextBackgroundSource(current,Date.now()));
  const recovery=current.documentaryRecovery;
+ const savedAttempt=(await getLocal(documentaryBookmark))[documentaryBookmark];
+ const interruptedAttempt=!pendingCertification && savedAttempt?.company===a.company
+  && savedAttempt?.attempt && savedAttempt?.holder ? savedAttempt : null;
  if(!source&&!pendingCertification&&a.company===cadOpenInvoicePolicy.companyId&&current.mode!=='intensive'
    &&recovery?.ids?.length&&(recovery.failures??0)<3&&Date.now()<recovery.expiresAt&&Date.now()>=recovery.retryAt)source='openCertificationRecovery';
- if(!source && a.company===cadOpenInvoicePolicy.companyId && current.mode!=='intensive' && (pendingCertification||Date.now()>=certificationProbeDue)){
+ if(!source && a.company===cadOpenInvoicePolicy.companyId && current.mode!=='intensive' && (pendingCertification||interruptedAttempt||Date.now()>=certificationProbeDue)){
   source='openCertificationCapture';certificationProbeDue=Date.now()+300000;
  }
  if(!source && a.company===cadOpenInvoicePolicy.companyId && Date.now()>=scoreProbeDue){
@@ -83,7 +88,7 @@ export function installBackground(download, probeSession) {
  if(!source)return;
  activity={source,phase,started,phaseStarted:Date.now()};
  pulse=setInterval(()=>{void chrome.storage.session.get(authKey).catch(()=>{});},20000);
- holder=source==='openCertificationCapture'&&pendingCertification?pendingCertification.holder:crypto.randomUUID();const base={target_company:a.company};
+ holder=source==='openCertificationCapture'?(pendingCertification?.holder??interruptedAttempt?.holder??crypto.randomUUID()):crypto.randomUUID();const base={target_company:a.company};
  await rpc(a,'ev_stage_authorize',base);
  leased=await rpc(a,'ev_background_lease',{...base,holder},15000);if(!leased){waitUntil=Date.now()+30000;await mutate(s=>({...s,log:s.log.at(-1)?.includes('turno ocupado')?s.log:[...s.log.slice(-999),`${new Date().toISOString()} — espera — turno ocupado; reintento automático`]}));return;}
  waitUntil=0;
@@ -155,9 +160,8 @@ export function installBackground(download, probeSession) {
   }
   const saved=(await read()).commercialCapture;
   const resume=canResumeCommercialCapture(saved,a.company,window);
-  const capture=resume?saved:{
-   company:a.company,window,runId:(await stageCommercial(window)).run_id,
-  };
+  const staged=resume?null:await stageCommercial(window);
+  const capture=resume?saved:{company:a.company,window,runId:staged.run_id,rows:staged.rows};
   if(!resume)await mutate(v=>({...v,commercialCapture:capture}));
   await check();step('publicación comercial');
   const publication={...base,holder,target_run:capture.runId,observed_day:capture.window.from,opened_at:capture.window.opened_at};
@@ -184,6 +188,41 @@ export function installBackground(download, probeSession) {
    }
   }
   try{
+   if(capture.rows>=4500){
+    let cursor=capture.cursor??0, cap=capture.lineCap??5000, ready=false;
+    for(let block=0;block<4&&!ready;block++){
+     await check();
+     step('preparación comercial por documentos');
+     let progress;
+     try{
+      progress=await publishWithFreshCommercialLease({
+       suspend:()=>clearInterval(heartbeat),
+       renew:async()=>{
+        await renewLease();
+        if(leaseLost)throw Error('Turno perdido; preparación cancelada');
+       },
+       publish:()=>rpc(a,'eva_sales_prepare_batch',{c:a.company,h:holder,r:capture.runId,cursor_doc:cursor,line_cap:cap},15000),
+       resume:()=>{heartbeat=setInterval(()=>void renewLease(),15000);},
+      });
+     }catch(error){
+      if(error.code==='PGRST202'&&cursor===0){ready=true;break;}
+      if(error.code==='57014'&&cap>100){
+       cap=Math.max(100,Math.floor(cap/2));
+       await mutate(v=>({...v,commercialCapture:{...capture,cursor,lineCap:cap}}));
+       return;
+      }
+      throw error;
+     }
+     if(!Number.isSafeInteger(progress?.cursor)||progress.cursor<cursor
+        ||!Number.isInteger(progress.prepared)||progress.prepared>capture.rows
+        ||progress.total!==capture.rows||Boolean(progress.ready)!==(progress.prepared===capture.rows))
+      throw Error('Progreso comercial incompatible con la captura');
+     cursor=progress.cursor;
+     ready=progress.ready;
+     await mutate(v=>({...v,commercialCapture:{...capture,cursor,lineCap:cap}}));
+    }
+    if(!ready)return;
+   }
    let result=await publish(publication);
    if(result.confirmation_dates){
     const confirmationRuns=[];
@@ -206,12 +245,24 @@ export function installBackground(download, probeSession) {
   return;
  }
  if(source==='openCertificationCapture'){
+  const clearBookmark=()=>chrome.storage.local.remove(documentaryBookmark);
+  if(interruptedAttempt){
+   await rpc(a,'eva_documentary_reject',{c:a.company,h:holder,attempt:interruptedAttempt.attempt,
+    diagnostic:{...interruptedAttempt.diagnostic,code:'interrupted_before_publication',
+     message:'El proceso se reinició antes de vincular la evidencia documental',
+     elapsedMs:Math.max(0,Date.now()-interruptedAttempt.started),
+    }},4500);
+   await clearBookmark();
+   completed=true;
+   return;
+  }
   if(pendingCertification && Date.now()-pendingCertification.started>=12*60000){
    const {attempt}=pendingCertification;
    await rpc(a,'eva_documentary_reject',{c:a.company,h:holder,attempt,diagnostic:{
     message:'Ventana documental vencida durante la espera de un turno libre',
    }},4500);
    pendingCertification=null;
+   await clearBookmark();
    completed=true;
    return;
   }
@@ -221,6 +272,16 @@ export function installBackground(download, probeSession) {
    pendingCertification={attempt,holder,started:Date.now(),captures:[]};
   }
   const {attempt,captures}=pendingCertification;
+  const bookmark=async(stepName)=>{
+   await protect();
+   await chrome.storage.local.set({[documentaryBookmark]:{company:a.company,attempt,holder,
+    started:pendingCertification.started,
+    diagnostic:documentaryRejectionSummary({captures:captures.map(({report,rawSha256,total,startedAt,capturedAt})=>({
+     report,hash:rawSha256,total,startedAt,capturedAt
+    }))},null,stepName),
+   }});
+  };
+  await bookmark("inicio de conciliación");
   const stopped=async()=>{
    const state=await read();
    return pauseRequested||leaseLost||state.pausePending||!state.enabled||state.mode==='intensive';
@@ -246,6 +307,7 @@ export function installBackground(download, probeSession) {
    await chrome.storage.local.set({[auditKey]:[...earlier,record]});
   };
   try{
+
    let index=0;
    const prepared=await prepareDocumentaryReconciliation({guard:async()=>{},onStage:step,
     onRejected:async evidence=>{
@@ -267,18 +329,24 @@ export function installBackground(download, probeSession) {
      await guard();
      if(index<captures.length)return captures[index++];
      await beforeStage();
+     await bookmark(String(id)+" descarga "+String(index+1)+"/4");
      const startedAt=new Date().toISOString();
      const response=await callDownload({type:'eva-stage-ev-csv',report,mode:'all',certificationTotal:true},
       AbortSignal.any([controller.signal,AbortSignal.timeout(id===2894?invoiceControlBudgetMs+5000:170000)]));
-     const capture={...response,startedAt,capturedAt:new Date().toISOString()};
+     const capture={...response,report:id,startedAt,capturedAt:new Date().toISOString()};
      captures[index++]=capture;
      return capture;
     }});
-   await beforeStage();
+   await guard();
+   if(await stopped()) controller.abort(new Error('Publicación documental interrumpida'));
+   controller.signal.throwIfAborted();
+   await bookmark('publicación documental');
+   step('publicación documental');
    const publication=await rpc(a,'eva_open_cert_publish_documentary',
     {c:a.company,h:holder,attempt,rows:prepared.rows,manifests:prepared.manifests},15000);
    await mutate(v=>({...v,documentaryRecovery:{ids:publication.pending??[],failures:0,retryAt:Date.now()+60000,expiresAt:Date.now()+55*60000},log:[...v.log.slice(-999),`${new Date().toISOString()} - conciliacion 2883/2895 ${publication.run_id}: ${publication.reasons.join(', ')}`]}));
    pendingCertification=null;
+   await clearBookmark();
    completed=true;
   }catch(error){
    if(error!==deferred){
@@ -286,7 +354,12 @@ export function installBackground(download, probeSession) {
      captures:captures.map(item=>({hash:item.rawSha256,total:item.total,startedAt:item.startedAt,capturedAt:item.capturedAt})),documents:[]};
     try{
      if(!rejection)await saveRejected(record);
-     if(!leaseLost)await rpc(a,'eva_documentary_reject',{c:a.company,h:holder,attempt,diagnostic:record},4500);
+     if(!leaseLost){
+      const diagnostic={...documentaryRejectionSummary(record,error,phase),
+       elapsedMs:Date.now()-pendingCertification.started};
+      await rpc(a,'eva_documentary_reject',{c:a.company,h:holder,attempt,diagnostic},4500);
+      await clearBookmark();
+     }
     }catch(auditError){reportError(auditError);}
     pendingCertification=null;
     throw error;
@@ -326,8 +399,45 @@ export function installBackground(download, probeSession) {
   completed=true;await record(source,true,started,`${source}: publicación recuperada; nuevos ${p.new_rows}; modificados ${p.modified_rows}; idénticos ${p.unchanged_rows} [${detail()}]`);
   return;
  }
+ let inventoryOpened=null;
+ if(source==='inventory'){
+  step('capacidad de inventario');
+  const {capacity}=await rpc(a,'eva_sync_operations_status',{c:a.company},10000);
+  const stop=Math.floor(Number(capacity?.assumed_limit_bytes)*0.85);
+  const margin=stop-Number(capacity?.database_bytes);
+  const reserve=(await read()).inventoryArchiveCompany===a.company?32_000_000:64_000_000;
+  if(capacity?.state==='stop'||!Number.isFinite(margin)||margin<reserve)
+   throw Error('Inventario diferencial aplazado: margen interno '+(Number.isFinite(margin)?Math.round(margin/1e6)+' MB':'desconocido')+'; mínimo '+reserve/1e6+' MB');
+  inventoryOpened=new Date().toISOString();
+ }
  step('descarga');
- const result=await callDownload({type:'eva-stage-ev-csv',report:source,mode:w.mode,from:w.from,to:w.to},AbortSignal.timeout(["customers","customerBalances"].includes(source)?200000:110000));
+ const result=await callDownload({type:'eva-stage-ev-csv',report:source,mode:w.mode,from:w.from,to:w.to,
+  certificationTotal:source==='inventory'},AbortSignal.timeout(source==='inventory'?175000:["customers","customerBalances"].includes(source)?200000:110000));
+ if(source==='inventory'){
+  if(!Number.isSafeInteger(result.total)||result.total<1)
+   throw Error('Inventario diferencial rechazado: TOTAL de NetSuite no verificable');
+  if(!/^[a-f0-9]{64}$/.test(result.rawSha256??""))
+   throw Error('Inventario diferencial rechazado: SHA-256 de captura no verificable');
+  if(pauseRequested||!(await read()).enabled)return;
+  const validated=validateEvCsv("inventory",result.csv);
+  if(validated.rows!==result.total)throw Error('El contador de NetSuite no coincide con el inventario descargado');
+  const parsed=parseCsv(result.csv), headers=parsed.shift().map(key=>key.trim());
+  const rows=parsed.map(values=>Object.fromEntries(headers.map((key,index)=>[key,values[index]])));
+  await guard();
+  step('publicación diferencial de inventario');
+  const published=await publishWithFreshCommercialLease({
+   suspend:()=>clearInterval(heartbeat),
+   renew:async()=>{await renewLease();if(leaseLost)throw Error('Turno perdido');},
+   publish:()=>rpc(a,'eva_inventory_publish_complete',{c:a.company,h:holder,attempt:crypto.randomUUID(),
+    opened:inventoryOpened,source_total:result.total,source_sha256:result.rawSha256,rows},20000),
+   resume:()=>{heartbeat=setInterval(()=>void renewLease(),15000);},
+  });
+  await mutate(v=>({...v,inventoryArchiveCompany:a.company}));
+  completed=true;
+  await record(source,true,started,'Inventario diferencial: '+published.modified_rows+' modificados, '+published.new_rows+
+   ' nuevos, '+published.unchanged_rows+' idénticos, '+published.missing_retained+' ausencias conservadas');
+  return;
+ }
  if(pauseRequested) return;
  step('procesamiento');
  const output=await stageDirect({source,window:w,csv:result.csv,onStaging:()=>step('staging'),rpc:(name,body)=>rpc(a,name,{...base,...body}),guard:async()=>{if(pauseRequested||!(await read()).enabled)throw Error('Pausado: staging conservado');await guard();}});

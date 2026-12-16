@@ -89,5 +89,69 @@ test("v2 scores only approved recent run-bound evidence, preserves Commercial an
     assert.deepEqual((await db.query("select recipient_id,event_type from private.eva_intelligence_alerts")).rows,[{recipient_id:owner,event_type:"deterioro"}]);
     assert.equal((await db.query("select score from private.eva_intelligence_snapshots where model='commercial'")).rows[0].score,57);
     assert.equal((await db.query("select result from eva_sync.publication_history")).rows[0].result.completeness_verified,false);
+    await db.exec(`
+      create function private.eva_customer_history_date(text) returns date language sql as 'select private.legacy_route_date($1)';
+      create table private.eva_201_release_gates(company_id uuid primary key, rolling_year boolean, verified_history boolean);
+      insert into private.eva_201_release_gates values('${c}',true,true);
+      create table eva_sync.invoices(company_id uuid,internal_id text,payload jsonb);
+      create table eva_sync.payment_applications(company_id uuid,payment_id text,applied_transaction_id text,line_unique_key text,applied_link_type text,payload jsonb);
+      create table eva_sync.payments(company_id uuid,internal_id text,payload jsonb);
+      create function private.eva_financial_period_at(uuid,timestamptz) returns table(first_day date,last_day date,zone text)
+      language sql as $$select (($2 at time zone 'America/New_York')::date-interval '12 months')::date,
+         ($2 at time zone 'America/New_York')::date,'America/New_York'$$;
+      create function private.eva_exact_document_rows(uuid,text,text) returns table(id text,kind text,show_financial_detail boolean)
+      language sql as $$select substr($2,4),'invoice',true where $1='${c}' and auth.uid()='${owner}'$$;
+      create function public.eva_customer_document_page(c uuid,k text,kind text,first_day date,last_day date,page integer,filter text)
+      returns table(id text,document jsonb) language sql as $$
+        with source as (
+          select i.internal_id id,jsonb_build_object('number',i.payload->>'document_number','amount',10000,'balance',0,'currency','USD')
+            doc,(i.payload->>'transaction_date')::date issued from eva_sync.invoices i
+          where i.company_id=c and i.payload->>'customer_id'=k and auth.uid()='${owner}'
+        )
+        select s.id,s.doc from source s where true
+  order by s.issued desc nulls last,s.id
+        limit 26
+      $$;
+      update private.eva_intelligence_policies set rules=jsonb_set(rules,'{factors}',rules->'factors'||'[[ "timeliness","Timeliness",30 ]]'::jsonb);
+      insert into eva_sync.invoices
+      select '${c}',g::text,jsonb_build_object('document_number','INV'||g,'customer_id','20','currency','USD',
+        'status','Paid In Full','due_date',current_date-20,'transaction_date',current_date-40,
+        'amount','100.00','amount_remaining','.00') from generate_series(101,106) g;
+      insert into eva_sync.payments
+      select '${c}',(g+1000)::text,jsonb_build_object('customer_id','20','currency','USD','status','Deposited',
+        'transaction_date',current_date-case when g<=103 then 22 else 19 end) from generate_series(101,106) g;
+      insert into eva_sync.payment_applications
+      select '${c}',(g+1000)::text,g::text,g::text,'Payment',jsonb_build_object(
+        'customer_id','20','applied_document_number','INV'||g,'applied_transaction_type','Invoice','transaction_type','Payment',
+        'is_posting','Yes','exchange_rate','1.00','applied_amount',case when g=106 then '50.00' else '100.00' end,
+        'payment_date',current_date-case when g<=103 then 22 else 19 end) from generate_series(101,106) g;
+    `);
+    await db.exec(await read("supabase/migrations/20261216197000_eva_invoice_application_evidence.sql"));
+    await db.exec(await read("supabase/migrations/20261216202000_eva_verified_settlement_evidence.sql"));
+    const nextRun="00000000-0000-4000-8000-000000000022";
+    const oldDocument=document("7","20");
+    oldDocument[9]="2024-01-01";
+    const nextManifests=[{}, {documents:[...manifests[1].documents,oldDocument]}, {}, {}];
+    await db.query("insert into private.eva_open_cert_attempts values($1,$2,now(),now(),$3,array['independent_attestation_pending'],null,null)",
+      [c,nextRun,JSON.stringify(nextManifests)]);
+    await db.query(`insert into eva_sync.publication_history select company_id,'openInvoices',run_id,published_at,
+      '{"missing_retained":0,"completeness_verified":false}' from private.eva_open_cert_attempts where run_id=$1`,[nextRun]);
+    assert.equal(await run(),2);
+    const enriched=(await db.query("select metrics from private.eva_score_current where customer_id='20'")).rows[0].metrics;
+    assert.equal(enriched.documents,6);
+    assert.equal(enriched.history_documents,5);
+    assert.equal(enriched.older_open_documents,1);
+    assert.equal(enriched.open,160);
+    assert.equal(enriched.factors.timeliness,60);
+    assert.equal(enriched.confidence,65);
+    assert.equal((await db.query("select count(*)::integer n from private.eva_intelligence_snapshots where model='commercial'")).rows[0].n,1);
+    await db.query("select set_config('test.actor',$1,false)",[owner]);
+    const evidence=(await db.query("select * from public.eva_customer_invoice_evidence_page($1,'20',null,null,0,'all')",[c])).rows;
+    assert.equal(evidence.find(x=>x.id==="101").document.verifiedDaysLate,0);
+    assert.equal(evidence.find(x=>x.id==="105").document.verifiedDaysLate,1);
+    assert.equal(evidence.find(x=>x.id==="106").document.verifiedSettlementDay,null);
+    assert.equal(evidence.find(x=>x.id==="106").document.observedAppliedPayments,5000);
+    await db.exec(await read("diagnostics/eva-verified-settlement-evidence-revert.sql"));
+
   } finally {await db.close();}
 });
