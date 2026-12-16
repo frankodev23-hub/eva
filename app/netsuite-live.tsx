@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { message, supabase } from "./client";
 import type { Transaction } from "./transaction-csv";
 import { catalogTerritories, useRouteCatalog } from "./route-catalog";
+import { billingResourceOptions, driverLocationPriority, type BillingResource } from "./billing-resource-options";
 import { confirmOperation } from "./operation-feedback";
 import { InternalTab } from "./internal-tab";
 import { defaultSheetTitle, displayRouteDate, exportDocumentNumber, missingRouteFields, nextRouteDate, sheetDateSerial, routeAssignments, trailingInvoiceWeek } from "./route-export";
@@ -74,7 +75,7 @@ function exactRouteRow(doc: ExactDocument): RouteRow {
 export function NetSuiteLive({ companyId, user, token, territory, active }: { companyId: string; user: string; token: string; territory?: string | null; active: boolean }) {
   const t = usePortalText();
   const [matches, setMatches] = useState<RouteRow[]>([]);
-  const { entries, error: catalogError } = useRouteCatalog(companyId);
+  const { entries, error: catalogError, loading: catalogLoading, resourceError, reload: reloadCatalog } = useRouteCatalog(companyId, true);
   const [period, setPeriod] = useState<Period>("today");
   const [documentType, setDocumentType] = useState("all");
   const [invoiceTerritory, setInvoiceTerritory] = useState(territory || "");
@@ -518,10 +519,19 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
 
   const { locations, routes, sellers } = routeAssignments(rows.map((row) => row.assignment));
   const resourceTerritories = locations.length ? locations : invoiceTerritory ? [invoiceTerritory] : [];
-  const visibleLabels = (kind: string) => [...new Set(entries
-    .filter((entry) => entry.kind === kind && ((kind === "vehicle" && !entry.territory?.trim()) || !resourceTerritories.length ||
-      resourceTerritories.some((location) => key(entry.territory || "") === key(location))))
-    .map((entry) => entry.label))];
+  const driverTerritories = invoiceTerritory ? [invoiceTerritory] : resourceTerritories;
+  const resourceOptions = {
+    driver: billingResourceOptions(entries, "driver", driverTerritories),
+    vehicle: billingResourceOptions(entries, "vehicle", resourceTerritories),
+  };
+  const resourceName = (name: string, location: string | null) => `${name} — ${location?.trim() || t("Sin locación", "No location")}`;
+  const resourceOption = (entry: BillingResource) =>
+    <option key={entry.label} value={entry.label}>{resourceName(entry.display_name, entry.territory)}</option>;
+  const driverGroups = [
+    t("Locación seleccionada", "Selected location"), t("Otras locaciones", "Other locations"), t("Sin locación", "No location"),
+  ].map((label, priority) => ({
+    label, drivers: resourceOptions.driver.filter((entry) => driverLocationPriority(entry.territory, driverTerritories) === priority),
+  }));
   const routeHeader = {
     ...header, territory: locations.join(", "), route: header.route || routes.join(", "), sellers: header.sellers || sellers.join(", "),
   };
@@ -715,11 +725,22 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
         {fields[field]}
         <select value={header[field]} disabled={exporting || !readyToPersist}
           onChange={(event) => setHeader({ ...header, [field]: event.target.value })}>
-          <option value="">{t("Seleccionar", "Select")}</option>
-          {[...new Set([header[field], ...visibleLabels(field)])].filter(Boolean).map((name) =>
-            <option key={name} value={name}>{entries.find((entry) => entry.kind === field && entry.label === name)?.display_name ?? name}</option>)}
+          <option value="">{catalogLoading
+            ? (field === "driver" ? t("Cargando conductores…", "Loading drivers…") : t("Cargando vehículos…", "Loading vehicles…"))
+            : resourceError ? t("Error al cargar el catálogo", "Could not load the catalog")
+            : !resourceOptions[field].length
+              ? (field === "driver" ? t("No existen conductores activos", "No active drivers") : t("No hay vehículos disponibles", "No vehicles available"))
+              : t("Seleccionar", "Select")}</option>
+          {header[field] && !resourceOptions[field].some(({label}) => label === header[field]) &&
+            <option value={header[field]} disabled>{header[field]}</option>}
+          {field === "vehicle" ? resourceOptions.vehicle.map(resourceOption) : driverGroups.map(({label, drivers}) =>
+            drivers.length > 0 && <optgroup key={label} label={label}>{drivers.map(resourceOption)}</optgroup>)}
         </select>
       </label>)}
+      {resourceError && <div role="alert">
+        <span>{t("No se pudo cargar el catálogo de conductores y vehículos.", "Could not load drivers and vehicles.")}</span>
+        <button type="button" onClick={() => void reloadCatalog()}>{t("Reintentar", "Retry")}</button>
+      </div>}
     </div>
     </div>
       {storageError && <p role="alert">{storageError}</p>}
@@ -885,7 +906,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
         </dl>
         <div className="customer-fields">
           {(["driver", "vehicle"] as const).map((kind) => <datalist key={kind} id={`route-preview-${kind}`}>
-            {visibleLabels(kind).map((label) => <option key={label} value={label} label={entries.find((entry) => entry.kind === kind && entry.label === label)?.display_name ?? label} />)}
+            {resourceOptions[kind].map((entry) => <option key={entry.label} value={entry.label} label={resourceName(entry.display_name, entry.territory)} />)}
           </datalist>)}
           {catalogError && <p role="alert">No se pudo cargar el catálogo de rutas.</p>}
           {previewFields.map((field) => <label key={field}>{field === "mileage" ? "Millas" : fields[field]}

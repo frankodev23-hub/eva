@@ -6,29 +6,64 @@ import { usePortalText } from "./account-menu";
 import { message, supabase } from "./client";
 import { Icon } from "./eva-icon";
 import { operationSaved, showOperationNotice } from "./operation-feedback";
+import { activeBillingResources, type BillingResource, type LogisticsResource } from "./billing-resource-options";
 
-export type CatalogEntry = {
-  kind: "route" | "driver" | "vehicle" | "seller";
-  label: string;
-  territory: string | null;
-  display_name: string;
-};
+export type CatalogEntry = BillingResource;
 
-export function useRouteCatalog(companyId: string) {
-  const [entries, setEntries] = useState<CatalogEntry[]>([]);
-  const [error, setError] = useState("");
+export function useRouteCatalog(companyId: string, billing = false) {
+  const [snapshot, setSnapshot] = useState<{
+    company: string; entries: CatalogEntry[]; error: string; resourceError: boolean;
+  }>();
   const request = useRef(0);
   const reload = useCallback(async () => {
     const id = ++request.current;
-    const result = await supabase!.rpc("eva_logistics_picker", { c: companyId });
-    if (request.current !== id) return;
-    if (result.error) setError(result.error.message);
-    else {
-      setEntries((result.data as CatalogEntry[]).filter((entry) =>
-        entry.kind !== "driver" || Boolean(entry.territory?.trim())));
-      setError("");
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (!supabase) throw new Error("missing_client");
+      const client = supabase;
+      const args = { c: companyId };
+      const base = client.rpc("eva_logistics_picker", args).abortSignal(controller.signal);
+      const queries = billing ? Promise.all([
+        base,
+        client.rpc("eva_logistics_catalog", args).abortSignal(controller.signal),
+        client.rpc("eva_billing_driver_options", args).abortSignal(controller.signal),
+      ] as const) : Promise.all([base, null, null] as const);
+      const [picker, resources, drivers] = await Promise.race([queries, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error("timeout"));
+        }, 10000);
+      })]);
+      if (request.current !== id) return;
+      const legacy = drivers?.error?.code === "PGRST202" || drivers?.error?.code === "42883";
+      const active = activeBillingResources((resources?.data ?? []) as LogisticsResource[]);
+      const resourceError = billing && (Boolean(resources?.error) || Boolean(drivers?.error && !legacy));
+      const entries: CatalogEntry[] = (picker.data ?? []) as CatalogEntry[];
+      if (process.env.NODE_ENV === "development") {
+        for (const [rpc, response] of [
+          ["eva_logistics_picker", picker], ["eva_logistics_catalog", resources], ["eva_billing_driver_options", legacy ? null : drivers],
+        ] as const) {
+          if (response?.error) console.warn("[EVA catalog]", rpc, response.status, response.error.code);
+        }
+      }
+      setSnapshot({ company: companyId, error: picker.error?.message ?? "", resourceError,
+        entries: billing ? [
+          ...entries.filter(({kind}) => kind === "route" || kind === "seller"),
+          ...active.filter(({kind}) => kind === "vehicle" || legacy),
+          ...(legacy ? [] : (drivers?.data ?? []) as CatalogEntry[]),
+        ] : entries });
+    } catch {
+      if (request.current !== id) return;
+      setSnapshot((previous) => ({
+        company: companyId, entries: previous?.company === companyId ? previous.entries : [],
+        error: "No se pudo cargar el catálogo.", resourceError: billing,
+      }));
+      if (process.env.NODE_ENV === "development") console.warn("[EVA catalog] request failed or timed out");
+    } finally {
+      clearTimeout(timer);
     }
-  }, [companyId]);
+  }, [billing, companyId]);
   useEffect(() => {
     const refresh = () => { if (document.visibilityState === "visible") void reload(); };
     void reload();
@@ -42,7 +77,9 @@ export function useRouteCatalog(companyId: string) {
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [reload]);
-  return { entries, error, reload };
+  const current = snapshot?.company === companyId ? snapshot : undefined;
+  return { entries: current?.entries ?? [], error: current?.error ?? "",
+    resourceError: current?.resourceError ?? false, loading: !current, reload };
 }
 
 export function RouteCatalogAdmin({ companyId }: { companyId: string }) {
