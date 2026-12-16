@@ -1,6 +1,9 @@
 "use client";
 
 import { fixedPrice as midwayPrice, midwayProduct, type MidwayProduct, type MidwayStatus } from "./midway";
+import { createPortal } from "react-dom";
+import { es, enUS } from "react-day-picker/locale";
+import { Calendar } from "./ui/shadcn/calendar";
 import { DatePicker } from "./ui/date-picker";
 import { ActionTooltip } from "./ui/action-tooltip";
 import { usePortalText } from "./account-menu";
@@ -59,6 +62,53 @@ function catalogPresentation(unit?: string | null) {
 }
 const presentations = { piece: "Unitario", "six-pack": "Six pack", dozen: "Docena", case: "Caja" };
 const money = (cents: number) => (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
+
+// The product editor uses showModal(). A body popover outside its top layer is inert.
+function MobileCreditExpiry({ value, disabled, onChange }: {
+  value: string; disabled: boolean; onChange: (day: string) => void;
+}) {
+  const t = usePortalText();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<Date>();
+  const selected = value ? new Date(value + "T12:00:00") : undefined;
+  const label = t("Fecha de vencimiento", "Expiration date");
+  const formatted = selected?.toLocaleDateString(t("es-US", "en-US"), { dateStyle: "medium" });
+  function show() {
+    setDraft(selected);
+    setOpen(true);
+  }
+  useLayoutEffect(() => {
+    const picker = dialog.current;
+    if (!open || !picker) return;
+    picker.showModal();
+    return () => picker.close();
+  }, [open]);
+  return <>
+    <input type="date" className="sr-only" aria-hidden="true" tabIndex={-1} required disabled={disabled}
+      value={value} onChange={event => onChange(event.target.value)}
+      onInvalid={event => { event.preventDefault(); show(); }} />
+    <button type="button" className="secondary" disabled={disabled} aria-haspopup="dialog"
+      aria-label={formatted ? label + " · " + formatted : label} onClick={show}>{formatted || label}</button>
+    {open && createPortal(
+      <dialog ref={dialog} aria-label={label} className="m-auto max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] overflow-auto rounded-xl border bg-background p-2 text-foreground backdrop:bg-black/50"
+        onCancel={event => { event.preventDefault(); event.stopPropagation(); setOpen(false); }}>
+        <h3 className="px-3 pt-2 font-semibold">{label}</h3>
+        <Calendar mode="single" required locale={t("es", "en") === "es" ? es : enUS}
+          selected={draft} defaultMonth={selected} onSelect={setDraft} />
+        <div className="flex justify-between gap-2 p-1">
+          <button type="button" className="secondary" aria-label={t("Cancelar fecha", "Cancel date")}
+            onClick={() => setOpen(false)}>{t("Cancelar", "Cancel")}</button>
+          <button type="button" disabled={!draft || disabled} aria-label={t("Confirmar fecha", "Confirm date")}
+            onClick={() => {
+              if (!draft) return;
+              onChange([draft.getFullYear(), draft.getMonth()+1, draft.getDate()].map(n => String(n).padStart(2,"0")).join("-"));
+              setOpen(false);
+            }}>{t("Confirmar", "Confirm")}</button>
+        </div>
+      </dialog>, document.body)}
+  </>;
+}
 
 export function CreditWorkspace({ companyId, token, userLocation }: { companyId: string; token: string; userLocation?: string | null }) {
   const t = usePortalText();
@@ -284,16 +334,19 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
     return () => controller.abort();
   }, [companyId, draftId, metadataMonth, metadataRequestKey, metadataTargets]);
 
-  function reportFields(entry: Entry, update: (changes: Partial<Entry>) => void, product?: CreditProduct, required = false) {
+  function reportFields(entry: Entry, update: (changes: Partial<Entry>) => void, product?: CreditProduct, required = false, mobile = false) {
     const category = groupFor(entry,product);
     if (!category) return null;
     const waiting = metadataLoading && metadataTarget(entry, product) !== null;
     const loader = waiting ? <small className={styles.loading} role="status">
       <span aria-hidden="true" />{t("Buscando…", "Searching…")}
     </small> : null;
+    const expiryProps = { value: entry.expiry ?? "", disabled: waiting,
+      onChange: (expiry: string) => update({expiry,expiryMonth:undefined}) };
     return <div className={styles.reportFields}>
-      <div><span>Fecha de vencimiento</span>{loader}<DatePicker label="Fecha de vencimiento" disabled={waiting} required={required} clearable={!required}
-        value={entry.expiry ?? ""} onChange={(expiry)=>update({expiry,expiryMonth:undefined})} /></div>
+      <div><span>Fecha de vencimiento</span>{loader}{mobile
+        ? <MobileCreditExpiry {...expiryProps} />
+        : <DatePicker label="Fecha de vencimiento" {...expiryProps} required={required} clearable={!required} />}</div>
       {category !== "PH" && <label>Número de lote{loader}<input disabled={waiting} pattern={String.raw`.*\S.*`} title="Ingresa un número de lote" required={required} value={entry.lot ?? ""} maxLength={100}
         onChange={(event) => update({lot:event.target.value, lotMonth:undefined})} /></label>}
     </div>;
@@ -835,7 +888,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
         <option value="expired">Vencido</option><option value="damage">Dañado</option>
       </select></label>
 </div>
-      {reportFields(mobileEntry, (changes) => setMobileEntry({ ...mobileEntry, ...changes }), mobileProduct, true)}
+      {reportFields(mobileEntry, (changes) => setMobileEntry({ ...mobileEntry, ...changes }), mobileProduct, true, true)}
     </MobileCreditProduct>}
     <div className={`table-scroll ${styles.desktop}`}><table className={styles.items}>
       <colgroup><col className={styles.code} /><col /><col className={styles.quantity} /><col className={styles.presentation} />
