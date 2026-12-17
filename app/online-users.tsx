@@ -176,7 +176,7 @@ export function OnlineUsers({companyId}:{companyId:string}) {
           <TableHead key={label} className={index>2?"hidden lg:table-cell":undefined}>{label}</TableHead>)}</TableRow></TableHeader>
         <TableBody>{matching.map(user=><TableRow key={user.id}>
           <TableCell className="whitespace-normal"><div className="flex items-start gap-2">
-            <Avatar className="size-8"><AvatarFallback>{user.name.split(/\s+/).slice(0,2).map(part=>part[0]).join("").toUpperCase() || "?"}</AvatarFallback></Avatar>
+            <Avatar className="size-8"><AvatarFallback>{user.name.split(/\s+/).slice(0,2).map(part=>part[0]).join("").toUpperCase() || "—"}</AvatarFallback></Avatar>
             <div className="min-w-0"><strong className="break-words">{user.name || t("Nombre sin registrar","Name unavailable")}</strong>
               <div className="text-xs text-muted-foreground">{user.role}{user.location && " · "+user.location}</div>
               <div className="grid text-xs text-muted-foreground lg:hidden">

@@ -1,0 +1,16 @@
+.shell{max-width:66rem;margin:auto;padding:clamp(.75rem,3vw,2rem);color:var(--ink);overflow-wrap:anywhere}
+.shell header,.shell nav{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
+.shell header{position:sticky;top:0;background:var(--surface);border:1px solid var(--border);border-radius:1rem;padding:.5rem;z-index:5}
+.shell header strong{margin-right:auto}
+.shell header span{color:var(--action);font-size:.85rem}
+.shell nav button:not([aria-pressed=true]){color:var(--ink);background:var(--surface);border:1px solid var(--border)}
+.shell form,.shell section{display:grid;gap:.75rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));align-items:end;margin:1rem 0}
+.shell article,.shell form{background:var(--surface);padding:1rem;border-radius:.9rem;border:1px solid var(--border)}
+.shell h1,.shell form p{grid-column:1/-1}
+.shell button,.shell input,.shell select{min-width:0;max-width:100%;padding:.6rem;border-radius:.55rem;min-height:2.5rem}
+.shell input,.shell select{border:1px solid var(--border);background:var(--surface);color:var(--ink)}
+.shell label{display:grid;gap:.25rem}
+.shell button{background:var(--action);color:var(--on-action)}
+.shell p{margin:.6rem 0}
+.shell button:disabled{opacity:.62}
+.shell :focus-visible{outline:2px solid var(--action);outline-offset:2px}

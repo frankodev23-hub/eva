@@ -207,13 +207,13 @@ export function RouteReviewTable({companyId,outstanding=false}:{companyId:string
     {!outstanding && !invalid && planned?.key===plannedKey && (planned.error || planned.rows.length>0 || plannedPage>0) &&
       <section className="grid min-w-0 gap-2 rounded-md border p-3">
         <h3 className="m-0 text-sm font-semibold">Hojas sin conductor asignado</h3>
-        {planned.error ? <p role="alert" className="m-0 text-sm text-destructive">No se pudieron consultar las hojas pendientes de asignaci?n.</p>
+        {planned.error ? <p role="alert" className="m-0 text-sm text-destructive">No se pudieron consultar las hojas pendientes de asignación.</p>
           : <ul className="m-0 grid list-none gap-1 p-0">
             {planned.rows.slice(0,25).map(row=><li key={JSON.stringify([row.day,row.sheet_id])} className="flex flex-wrap items-center gap-2 border-b py-2 text-sm last:border-b-0">
               <strong>{row.sheet_name || row.route || row.sheet_id}</strong>
               <time dateTime={row.day}>{row.day}</time>
               <span className="text-muted-foreground">{row.documents} {row.documents===1?"documento autorizado":"documentos autorizados"}</span>
-              <Badge variant="outline">Sin asignaci?n</Badge>
+              <Badge variant="outline">Sin asignación</Badge>
             </li>)}
           </ul>}
         {(plannedPage>0||planned.rows.length>25)&&<div className="flex flex-wrap gap-2">

@@ -5,6 +5,12 @@ const palette = ["#dc2626", "#ea580c", "#ca8a04", "#65a30d", "#16a34a", "#047857
 
 type Band = readonly [number, string, string];
 
+export function assessmentColor(score:number|null,bands:readonly Band[]){
+  if(score==null||!Number.isFinite(score)||score<0||score>100)return undefined;
+  const i=[...bands].sort(([a],[b])=>a-b).filter(([from])=>score>=from).length-1;
+  return palette[i];
+}
+
 export function ScoreGauge({ score, bands, label }: {
   score: number | null | undefined;
   bands: readonly Band[];

@@ -108,7 +108,7 @@ export function BusinessDashboard({ company, onNavigate }: {
       </div>
       <div className="grid grid-cols-2 gap-3 @4xl:grid-cols-4">
         {([["Clientes activos",stats?.activeCustomers,"customers"],["Por cobrar",stats?.receivable,"receivables"],["Vencido",stats?.overdue,"receivables"],["Créditos del mes",stats?.monthCredits,"credits"]] as const).map(([label,value,target])=>
-          <button key={label} type="button" className="rounded-xl border border-border bg-card p-3 text-left hover:bg-muted" onClick={()=>onNavigate(target)}>
+          <button key={label} type="button" className="eva-home-stat rounded-xl border border-border bg-card p-3 text-left text-card-foreground hover:bg-muted" onClick={()=>onNavigate(target)}>
             <span className="text-xs text-muted-foreground">{label}</span>
             {!stats?<Skeleton className="h-6 w-14"/>:<strong className="block text-lg tabular-nums">{value==null?"—":target==="receivables"?value.toLocaleString(locale,{style:"currency",currency:"USD"}):value.toLocaleString(locale)}</strong>}
           </button>)}

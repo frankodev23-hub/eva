@@ -1,5 +1,6 @@
 "use client";
 
+import {DemoGuests} from "./demo-guests";
 import { OpsLoader } from "./ops-loader";
 import { AccountMenu, PortalLanguage, usePortalText } from "./account-menu";
 import { readPendingInvitations, type InvitationResult } from "./pending-invitations";
@@ -658,6 +659,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     {panel === "config" && data && <>
       <header className="eva-page-heading"><h1>{t("Configuración", "Settings")}</h1></header>
       <div className="eva-button-group" role="group" aria-label={t("Secciones de configuración", "Settings sections")}>
+        {isAdmin&&<button type="button" className="secondary" onClick={()=>setPanel("team")}>{t("Equipo","Team")}</button>}
         {settingsSections.map(([value, label]) => <InternalTab key={value} active={settingsPane === value}
           onClick={() => setSettingsPane(value)}>{label}</InternalTab>)}
       </div>
@@ -698,6 +700,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     {status && <p className="eva-feedback" role="status">{status}</p>}
     <div className="eva-workbench-pair eva-workbench-directory">
     <Section title="Empleados" className={teamStyles.directory}>
+      {isAdmin&&<DemoGuests company={id} key={id}/>}
       <div className={teamStyles.filters}>
         <label>{t("Buscar empleado", "Find an employee")}
           <input type="search" placeholder={t("Correo del empleado", "Employee email")} value={teamSearch}

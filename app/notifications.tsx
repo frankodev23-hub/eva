@@ -316,7 +316,7 @@ export function Notifications({ company, sellerAccount, collections = false }: {
       </div>
     </SharedModal>}
     {customer && <CustomerDialog customer={customer} companyId={company} account={sellerAccount ?? null}
-      internalOnly showHistory onClose={() => setCustomer(undefined)} />}
+      sellerView={seller} internalOnly showHistory onClose={() => setCustomer(undefined)} />}
     {selectedDocument && <ExactDocumentDialog companyId={company} document={selectedDocument} reference={selectedDocument.number}
       context="sales" onClose={() => setSelectedDocument(undefined)} />}
   </section>;
