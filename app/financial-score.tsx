@@ -541,7 +541,7 @@ function ScoreAlerts({companyId,onOpenCustomer}:{companyId:string;onOpenCustomer
 
 
 export function FinancialScoreDashboard({companyId,onOpenCustomer}:{companyId:string;onOpenCustomer:(id:string)=>void}) {
-  const [state,setState]=useState<CustomerStatus>("active");
+  const [state,setState]=useState<CustomerStatus>("all");
   const [input,setInput]=useState("");
   const [search,setSearch]=useState("");
   const [page,setPage]=useState(0);

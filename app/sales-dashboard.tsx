@@ -74,7 +74,7 @@ const paymentLabels: Record<string, string> = {
   cash: "Efectivo", check: "Cheque", transfer: "Transferencia", invoice: "Factura",
   pending: "Pendiente", unpaid: "No pagó", other: "Otro",
 };
-const normalized = (value: string) => value.trim().toLocaleLowerCase();
+const normalized = (value: string) => (value ?? "").trim().toLocaleLowerCase();
 function SortHeader({ label, active, direction, onClick, compact }: { label: string; active: boolean; direction: "asc" | "desc"; onClick: () => void; compact?: boolean }) {
   if (compact) {
     const Indicator = !active ? ArrowDownUp : direction==="asc" ? ArrowUp : ArrowDown;
@@ -188,7 +188,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const seller=cross.seller??baseSeller;
   const [selectedLocation, setLocation] = useState("");
   const locations = [...new Map(assignedLocations.map((name) => [normalized(name), name])).values()];
-  const restrictLocations=personal||scopedGeneral;
+  const restrictLocations=personal;
   const requestedLocation=cross.location??selectedLocation;
   const location = restrictLocations && locations.length === 1 ? locations[0] :
     restrictLocations && !locations.includes(requestedLocation) ? "" : requestedLocation;
@@ -449,7 +449,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
       setSalesDates({from:view.from,to:view.to});setRange("custom");
     }
     setSeller(typeof view.seller==="string"?view.seller:"");
-    setLocation(typeof view.location==="string"&&(!scopedGeneral||locations.includes(view.location))?view.location:"");
+    setLocation(typeof view.location==="string"&&(!personal||locations.includes(view.location))?view.location:"");
     setRoute(typeof view.route==="string"?view.route:"");
     setCustomer(typeof view.customer==="string"?view.customer:"");
     setPayment(typeof view.payment==="string"?view.payment:"");
@@ -463,7 +463,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
     setPage(0);
   }
   function selectChartLocation(label:string) {
-    if(!scopedGeneral){switchCross("location",label);return;}
+    if(!personal){switchCross("location",label);return;}
     const exact=locations.find(name=>normalized(name)===normalized(label));
     const short=locations.filter(name=>normalized(name.split(":").at(-1)??"")===normalized(label));
     const authorized=exact??(short.length===1?short[0]:undefined);
@@ -545,7 +545,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {scopedGeneral&&locations.length===1&&<Badge variant="secondary">{t("Locación","Location")}: {locations[0]}</Badge>}
+          {personal&&locations.length===1&&<Badge variant="secondary">{t("Locación","Location")}: {locations[0]}</Badge>}
           {([[!cross.seller&&baseSeller,setSeller,"Vendedor"],[!cross.location&&locations.length!==1&&selectedLocation,setLocation,"Locación"],[!cross.route&&baseRoute,setRoute,"Ruta"],[!cross.customer&&baseCustomer,setCustomer,"Cliente"],[payment,setPayment,"Pago"],
             [minimum,setMinimum,"Mín."],[maximum,setMaximum,"Máx."],[query,setQuery,"Búsqueda"]] as const).map(([value,set,label])=>value&&
             <Badge key={label} variant="secondary" asChild><button type="button" onClick={()=>{set("");setPage(0);}}>{label}: {value}<X/></button></Badge>)}
@@ -564,9 +564,9 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
               choices={[["day","Hoy"],["week","Últimos 7 días"],["month","Este mes"],["year","Este año"],["rolling","Últimos 30 días"],["custom","Personalizado"]]}/>
             <DateRangePicker from={firstMonth} to={lastDate} min="2025-01-01" max={businessDay} clearable={false}
               onApply={(from,to)=>{switchCross("day");setSalesDates({from,to});setRange("custom");setPage(0);}} />
-            {([["Locación",location,setLocation,scopedGeneral?locations:options("location")],["Vendedor",seller,setSeller,options("seller")],["Ruta",route,setRoute,routes],
+            {([["Locación",location,setLocation,personal?locations:options("location")],["Vendedor",seller,setSeller,options("seller")],["Ruta",route,setRoute,routes],
               ["Cliente",customer,setCustomer,customers],["Tipo de pago",payment,setPayment,payments]] as const).map(([label,value,set,list])=><AnalysisFilter key={label} label={label} value={value}
-                fixed={label==="Locación"&&scopedGeneral&&locations.length===1}
+                fixed={label==="Locación"&&personal&&locations.length===1}
                 onChange={next=>{const dimension=label==="Locación"?"location":label==="Vendedor"?"seller":label==="Ruta"?"route":label==="Cliente"?"customer":null;if(dimension)switchCross(dimension);set(next);setPage(0);}} choices={[...new Set([...list,value].filter(Boolean))]}/>)}
             {([[minimum,setMinimum,"Importe mínimo"],[maximum,setMaximum,"Importe máximo"]] as const).map(([value,set,label])=>
               <label key={label} className="grid gap-1 text-xs">{label}<Input type="number" min="0" step=".01" value={value} aria-invalid={invalidAmount}
@@ -734,7 +734,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
         previous={referenceResult?.status==="ready"?referenceResult.total:undefined}/>}
       {!personal&&(!general||generalTab==="segments")&&<SalesChartLayout key={"layout-segments"+chartRevision} storageKey={chartKey("layout-segments")} items={[
         {id:"seller",name:t("Ventas por vendedor","Sales by rep"),chart:<SalesBarChart storageKey={chartKey("seller")} period={reportPeriod} filters={chartFilters} title={t("Ventas por vendedor","Sales by rep")} rows={rank("seller")} color="var(--finance-invoice)" onSelect={label=>switchCross("seller",label)}/>},
-        {id:"location",name:t("Ventas por locación","Sales by location"),chart:<SalesBarChart storageKey={chartKey("location")} period={reportPeriod} filters={chartFilters} title={t("Ventas por locación","Sales by location")} rows={rank("location")} color="var(--finance-open)" onSelect={!scopedGeneral||locations.length>1?selectChartLocation:undefined}/>},
+        {id:"location",name:t("Ventas por locación","Sales by location"),chart:<SalesBarChart storageKey={chartKey("location")} period={reportPeriod} filters={chartFilters} title={t("Ventas por locación","Sales by location")} rows={rank("location")} color="var(--finance-open)" onSelect={!personal||locations.length>1?selectChartLocation:undefined}/>},
         {id:"route",name:t("Ventas por ruta","Sales by route"),chart:<SalesBarChart storageKey={chartKey("route")} period={reportPeriod} filters={chartFilters} title={t("Ventas por ruta","Sales by route")} rows={routeRows}
           color="var(--finance-customer)" onSelect={label=>switchCross("route",label)}/>},
       ]}/>}
@@ -797,7 +797,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
               {columns.includes("customer")&&<TableCell className="whitespace-normal"><SalesCustomerLink name={row.customer}/>
                 {row.customerId&&commercial?.rows?.has(row.customerId)&&<CommercialBadge score={commercial.rows.get(row.customerId)?.score??null}/>}
               </TableCell>}
-              {columns.includes("seller")&&<TableCell><ActionTooltip label={row.seller}><span tabIndex={row.seller?0:undefined}>{row.seller.trim().split(/\s+/)[0]||"—"}</span></ActionTooltip><span className="block text-xs text-muted-foreground">{saleRoute(row)||"—"}</span></TableCell>}
+              {columns.includes("seller")&&<TableCell><ActionTooltip label={row.seller || "—"}><span tabIndex={row.seller?0:undefined}>{row.seller?.trim().split(/\s+/)[0]||"—"}</span></ActionTooltip><span className="block text-xs text-muted-foreground">{saleRoute(row)||"—"}</span></TableCell>}
               {columns.includes("location")&&<TableCell>{row.location||"—"}</TableCell>}
               {columns.includes("amount")&&<TableCell className="text-right tabular-nums">{formatCents(row.amount)}</TableCell>}
               <TableCell><ActionTooltip label={t("Ver factura","Open invoice")}><Button type="button" size="icon" variant="ghost" aria-label={t("Ver factura","Open invoice")+" "+row.number}
