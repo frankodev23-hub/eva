@@ -1,4 +1,6 @@
 "use client";
+import { useFinancialRevision } from "./use-financial-revision";
+
 
 
 import { CustomerStatusFilter, type CustomerStatus } from "./customer-status";
@@ -94,6 +96,7 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
   const [loaded, setLoaded] = useState(false);
   const [paging, setPaging] = useState(view!=="agenda");
   const [metrics, setMetrics] = useState<{ customers: number; locations: number; routes: number; withoutSeller: number }>();
+  const metricsRevision=useFinancialRevision(id,mode==="sales"&&customers.length>0);
   const portfolioIds = useMemo(() => mode === "sales" ? customers.map(({internal_id}) => internal_id).slice(0,26) : [], [customers,mode]);
   useEffect(() => {
     setPortfolioMetrics({});
@@ -105,7 +108,7 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
           (data ?? []).map((row: {customer_id: string}) => [row.customer_id,row])));
       });
     return () => controller.abort();
-  }, [id, portfolioIds]);
+  }, [id, portfolioIds, metricsRevision]);
 
   const [customerStatus,setCustomerStatus]=useState<CustomerStatus>("all");
   const filterStatus = mode==="business" || mode==="sales";
@@ -704,7 +707,8 @@ function CustomerPayments({companyId,customerId}:{companyId:string;customerId:st
   const t=usePortalText();
   const [page,setPage]=useState(0);
   const [revision,reload]=useState(0);
-  const key=JSON.stringify([companyId,customerId,page,revision]);
+  const paymentsRevision=useFinancialRevision(companyId,true,"payments,paymentApplications");
+  const key=JSON.stringify([companyId,customerId,page,revision,paymentsRevision]);
   const [result,setResult]=useState<{key:string;rows:Payment[];failed:boolean}>();
   useEffect(()=>{
     const request=new AbortController();

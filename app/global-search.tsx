@@ -1,4 +1,6 @@
 "use client";
+import { useFinancialRevision } from "./use-financial-revision";
+
 
 import { usePortalText } from "./account-menu";
 import styles from "./global-search.module.css";
@@ -44,6 +46,7 @@ export function GlobalSearch({ readOnly = false, company, sellerOnly = false, co
   const [documentMissing, setDocumentMissing] = useState(false);
 
   const [open, setOpen] = useState(false);
+  const revision=useFinancialRevision(company.id,open && query.trim().length>=2 && company.netsuite_account==="5616726");
   useEffect(() => {
     const term = query.trim();
     if (!open || term.length < 2) return;
@@ -82,7 +85,7 @@ export function GlobalSearch({ readOnly = false, company, sellerOnly = false, co
       } finally { if (!request.signal.aborted) setBusy(false); }
     }
     return () => { request.abort(); window.clearTimeout(timer); };
-  }, [open, page, category, query, company.id, company.netsuite_account, sellerOnly, context, allowNetSuite, t]);
+  }, [open, revision, page, category, query, company.id, company.netsuite_account, sellerOnly, context, allowNetSuite, t]);
 
   function changeQuery(value: string) {
     setPage(0); setMore(false); setQuery(value);
@@ -194,7 +197,7 @@ export function GlobalSearch({ readOnly = false, company, sellerOnly = false, co
                       </div>
                     </div>
                     {customer && <>
-                        <span className={styles.balance}><small className={styles.mobileAmountLabel}><Icon name="wallet"/>{t("Balance","Balance")}</small>{catalogBalance(customer)}</span>
+                        <span className={styles.balance}><small className={styles.mobileAmountLabel}><Icon name="wallet"/>{t("Balance","Balance")}</small>{catalogBalance(customer,company.netsuite_account==="5616726")}</span>
                         <span className={styles.invoices}><small className={styles.mobileAmountLabel}><Icon name="invoice"/>{t("Facturas","Invoices")}</small>—</span>
                         <span className={styles.credits}><small className={styles.mobileAmountLabel}><Icon name="credit"/>{t("Créditos","Credits")}</small>—</span>
                       </>}
@@ -238,14 +241,19 @@ function DocumentAmounts({ document: doc }: { document: ExactDocument }) {
       {doc.balance != null && <small>{t("Saldo","Balance")} {exactDocumentMoney(doc.balance,doc.currency)}</small>}
     </div>
     <div className={styles.documentStatus}>
-      <FinancialStatusBadge document={doc} className={styles.status} />
+      {doc.balancePending ? <small>{t("Actualización pendiente","Update pending")}</small> : <FinancialStatusBadge document={doc} className={styles.status} />}
       {status && <small>NetSuite · {status}</small>}
     </div>
   </div>;
 }
 
-function catalogBalance(customer: Customer) {
-  const raw = String(customer.fields.Balance ?? "").trim();
-  const value = raw ? Number(raw.replace(/[$,]/g, "")) : NaN;
-  return Number.isFinite(value) ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value) : "—";
+function catalogBalance(customer: Customer,cad:boolean) {
+  const fields=customer.fields;
+  const observed=typeof fields.evaBalanceObserved==="string"?fields.evaBalanceObserved:null;
+  const raw=String(fields.Balance??"").trim();
+  const value=raw?Number(raw.replace(/[$,]/g,"")):NaN;
+  if(cad&&(!observed||!fields.evaBalanceRun||!Number.isFinite(value)||Date.now()-Date.parse(observed)>1800000))
+    return <small>— · Pendiente</small>;
+  const text=Number.isFinite(value)?new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(value):"—";
+  return <span title={observed?"NetSuite · "+new Date(observed).toLocaleString():undefined}>{text}</span>;
 }

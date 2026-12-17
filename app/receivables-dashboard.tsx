@@ -1,4 +1,6 @@
 "use client";
+import { useFinancialRevision } from "./use-financial-revision";
+
 
 import { OpsLoader } from "./ops-loader";
 import { ActionTooltip } from "./ui/action-tooltip";
@@ -89,6 +91,7 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
 
+  const publication=useFinancialRevision(companyId,true,"invoices,openInvoices,paymentApplications");
   useEffect(() => {
     let active = true;
     setRestoring(true);
@@ -105,7 +108,7 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
         }
       });
     return () => { active = false; };
-  }, [companyId, revision]);
+  }, [companyId, revision,publication]);
 
   useEffect(()=>{
     setTerms({});

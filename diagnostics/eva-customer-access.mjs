@@ -1,6 +1,7 @@
-import {readFileSync as read} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {PGlite} from '@electric-sql/pglite';
 import {pg_trgm} from '@electric-sql/pglite/contrib/pg_trgm';
+const read=(file)=>readFileSync(file,'utf8').replaceAll('\r','');
 const db=new PGlite({extensions:{pg_trgm}});
 const sql=q=>db.exec(q);
 const query=async(q,p=[])=> (await db.query(q,p)).rows;
@@ -89,6 +90,77 @@ await sql('set check_function_bodies=off;');
 await sql(read('supabase/migrations/20261216214000_eva_score_payment_behavior.sql','utf8'));
 await sql('set check_function_bodies=on;');
 await sql(read('supabase/migrations/20261217000400_eva_customer_read_scope.sql','utf8'));
+const migration=read('supabase/migrations/20261217051000_eva_financial_consistency.sql','utf8');
+await sql(migration);
+await sql(migration);
+await sql(`
+insert into eva_sync.sync_runs(company_id,id,source,started_at,finished_at)
+values ('${c}','${other}','customerBalances',now()-interval '5 minutes',now()-interval '4 minutes');
+insert into eva_sync.publication_pilot(company_id,source,run_id,published_at)
+values ('${c}','customerBalances','${other}',now()-interval '3 minutes');
+update public.customers set fields=fields||'{"Balance":"783.51"}';
+insert into eva_sync.customer_balances(company_id,run_id,source,payload,customer_id,updated_at)
+select company_id,'${other}','customerBalances',jsonb_build_object('customer_id',internal_id,'balance',
+ case internal_id when '101' then '-13.04' when '102' then '0.00' when '201' then '25.00' when '202' then '40.50' else '' end),
+ internal_id,now()-interval '2 days' from public.customers where company_id='${c}';
+`);
+// All mutations below are in-memory PGlite fixtures, never remote data.
+const assert=(await import("node:assert/strict")).default;
+const financeMember=members.find(m=>m.role==='Facturación'&&m.loc==='nj');
+const balanceRead=async id=>(await query(`select
+ (select (fields->>'Balance')::numeric from public.search_customers($1,$2,0) where internal_id=$2) search,
+ (public.ev_customer_reconciliation($1,$2)->>'official')::numeric card,
+ public.ev_customer_reconciliation($1,$2)->>'status' reconciliation,
+ public.eva_card_observation($1,$2)->'balance'->>'publication' publication`,[c,id]))[0];
+async function verifyAmount(id,want){
+ const r=await balanceRead(id);
+ for(const key of ['card','search'])assert.equal(r[key]==null?null:Number(r[key]),want,id+' '+key+' '+JSON.stringify(r));
+}
+await as(financeMember);
+for(const [id,v] of [['101',-13.04],['102',0],['201',25],['202',40.5],['301',null]])await verifyAmount(id,v);
+const simulate=async query=>{await sql('reset role;begin;'+query);await as(financeMember)};
+const undo=async()=>{await sql('rollback;');await as(financeMember)};
+await simulate(`update eva_sync.payment_applications set updated_at=now();
+insert into eva_sync.payments(company_id,internal_id,payload,updated_at) values ('${c}','99','{"customer_id":"101"}',now());`);
+await verifyAmount('101',null);
+await verifyAmount('102',0);
+await undo();
+await simulate("update eva_sync.sync_runs set started_at=now()-interval '1 hour';");
+await verifyAmount('101',-13.04);await undo();
+await simulate(`update eva_sync.publication_pilot set published_at=now()-interval '1 hour' where source='customerBalances';`);
+await verifyAmount('101',null);await undo();
+await simulate(`insert into eva_sync.sync_runs(company_id,id,source,started_at,status) values ('${c}','${c}','customerBalances',now(),'validated');`);
+await verifyAmount('101',null);await undo();
+await simulate(`
+insert into eva_sync.sync_runs(company_id,id,source,started_at,finished_at,status,expected_rows,received_rows)
+select '${c}','${c}',src,now(),now(),'validated',n,n from (values ('openInvoices',6),('openCreditMemos',1)) t(src,n);
+update eva_sync.publication_pilot set result='{"rows":6}' where source='openInvoices';
+insert into eva_sync.publication_pilot(company_id,source,run_id,published_at,result)
+values ('${c}','openCreditMemos','${c}',now(),'{"rows":1}');
+insert into eva_sync.open_balance_seen(company_id,source,internal_id,last_seen_run,amount_remaining)
+values ('${c}','openCreditMemos','80101','${c}','10'),('${c}','openInvoices','7777','${c}','5');
+insert into eva_sync.invoices(company_id,internal_id,payload) values ('${c}','7777','{"customer_id":"101","currency":"USD","status":"Open","amount_remaining":"5","document_number":"INV7777"}');
+`);
+const totals=(await query("select public.ev_customer_reconciliation($1,'101') a",[c]))[0].a;
+assert.equal(totals.open,30);assert.equal(totals.credits,10);assert.equal(totals.unapplied,5);
+assert.equal(totals.calculated,15);assert.equal(totals.official,-13.04);assert.equal(totals.status,'pending');
+await undo();
+await simulate(`update eva_sync.customer_balances set run_id='${c}' where customer_id='101';
+insert into eva_sync.staging_rows(company_id,run_id,row_key,payload)
+select company_id,'${other}',jsonb_build_array(customer_id),payload from eva_sync.customer_balances;`);
+await verifyAmount('101',-13.04);
+await sql("reset role;update eva_sync.staging_rows set payload='{}';");
+await as(financeMember);await verifyAmount('101',null);await undo();
+await simulate(`update eva_sync.invoices set payload=payload||'{"status":"Paid In Full","amount_remaining":".00"}'::jsonb where internal_id='70101';`);
+const paid=await query("select document from public.eva_ops_search($1,'INV70101','general',0,'all')",[c]);
+assert.equal(paid[0].document.balance,0);assert.equal(paid[0].document.status,'Paid In Full');
+await undo();
+await simulate(`update eva_sync.open_balance_seen set amount_remaining='19.00' where internal_id='70101';`);
+const pending=await query("select document from public.eva_ops_search($1,'INV70101','general',0,'all')",[c]);
+assert.equal(pending[0].document.balancePending,true);assert.equal(pending[0].document.balance,null);
+await undo();
+await sql('reset role;');
+console.log('P0 balance freshness, unchanged staging, late data, settlement, conflicting open receipt OK');
 const all=['101','102','201','202','301'];
 const claims={};
 const failures=[];
@@ -106,6 +178,7 @@ for(const m of members){
  for(const [company,k] of [...all.map(id=>[c,id]),[other,'101']]){
    const want=company===c&&allowed(k);
    const checks={
+     account:"public.ev_customer_reconciliation($1,$2) is not null",
      detailsTable:"exists(select from public.customer_eva_details where company_id=$1 and customer_id=$2)",
      paid:"exists(select from public.eva_customer_payments($1,$2,0) where id='60'||$2)",
      overdue:"(public.eva_financial_observations($1,array[$2]) -> $2 ->>'overdue')::numeric=25",
@@ -183,21 +256,21 @@ if(process.env.EVA_SCOPE_BROWSER){
      {user_id:m.u,role_id:role,active:true,sales_rep:'alpha',customer_location:'nj',additional_role_ids:[],operational_roles:[],additional_locations:[]});
    if(f==='eva_dispatch_candidates')return reply({drivers:[],sheets:[],routes:[],vehicles:[]});
    if(['eva_seller_sales_health','eva_sales_live_status','eva_receivables_portfolio','eva_sales_products'].includes(f))return reply(null);
-   const permitted=['eva_sales_summary','eva_sales_page','customer_dashboard_counts','customer_catalog_filter_options','eva_ops_search','search_customers','filtered_customer_catalog','eva_catalog_filtered','eva_catalog_seller','eva_history_page','eva_card_observation','eva_customer_payments'];
+   const permitted=['eva_financial_revision','ev_customer_reconciliation','can_read_customer_finances','load_customer_financial_summary','eva_sales_summary','eva_sales_page','customer_dashboard_counts','customer_catalog_filter_options','eva_ops_search','search_customers','filtered_customer_catalog','eva_catalog_filtered','eva_catalog_seller','eva_history_page','eva_card_observation','eva_customer_payments'];
    if(permitted.includes(f)&&r.method()==='POST'){
      const data=r.postDataJSON(),keys=Object.keys(data);
      if(keys.some(k=>!/^[a-z_]+$/.test(k)))return reply({},400);
      try{
        const rows=await query('select * from public.'+f+'('+keys.map((k,i)=>k+'=> $'+(i+1)).join(',')+')',Object.values(data));
        if(f.includes('catalog')||f==='search_customers')calls++;
-       return reply(['eva_card_observation','eva_sales_summary','eva_sales_page','customer_dashboard_counts','customer_catalog_filter_options'].includes(f)?rows[0][f]:rows);
+       return reply(['eva_financial_revision','ev_customer_reconciliation','can_read_customer_finances','eva_card_observation','eva_sales_summary','eva_sales_page','customer_dashboard_counts','customer_catalog_filter_options'].includes(f)?rows[0][f]:rows);
      }catch(e){console.log('RPC',f,e.message);return reply({code:e.code},403)}
    }
    return reply([]);
   });
-  const page=await ctx.newPage();page.on('pageerror',e=>console.log('runtime',e.stack.slice(0,380)));page.setDefaultTimeout(12000);
+  const page=await ctx.newPage();page.on('pageerror',e=>console.log('runtime',e.stack.slice(0,380)));page.setDefaultTimeout(30000);
   try{
-   await page.goto(base+'/employee?customerId=202&company='+c,{waitUntil:'domcontentloaded'});
+   await page.goto(base+(m.loc==='nj'?'/employee':'/business')+'?customerId=202&company='+c,{waitUntil:'domcontentloaded'});
    const btn=page.getByRole('button',{name:/Buscar en EVA|Search EVA/i}).first();
    await btn.waitFor();
    if(personal&&await page.getByText('Customer 202',{exact:true}).count())throw Error('Direct URL leaked');
@@ -215,7 +288,32 @@ if(process.env.EVA_SCOPE_BROWSER){
     await search(m.loc==='nj'?'101':'201');
    }
    const k=personal?(m.loc==='nj'?'101':'201'):away;
-   await page.locator('[cmdk-item][data-value="'+k+'"]').first().click();
+   const item=page.locator('[cmdk-item][data-value="'+k+'"]').first();
+   const due={'101':'-$13.04','102':'$0.00','201':'$25.00','202':'$40.50'}[k];
+   const live=m.role==='Facturación'&&m.loc==='nj';
+   const publish=async amount=>{
+    const start=Date.now();
+    await sql(`reset role;
+      update eva_sync.customer_balances set payload=payload||jsonb_build_object('balance','${amount}'::text) where customer_id='${k}';
+      update eva_sync.publication_pilot set published_at=clock_timestamp() where source='customerBalances';
+      set role authenticated;`);
+    return start;
+   };
+   await item.getByText(due,{exact:true}).first().waitFor();
+   if(live){
+     const at=await publish('0.00');
+     await item.getByText('$0.00',{exact:true}).first().waitFor({timeout:32000});
+     console.log('P0 search refresh ms',Date.now()-at);
+   }
+   await item.click();
+   const card=page.locator('[data-finance="balance"] dd');
+   await card.getByText(live?'$0.00':due,{exact:true}).first().waitFor();
+   if(live){
+     const at=await publish('-13.04');
+     await card.getByText('-$13.04',{exact:true}).first().waitFor({timeout:32000});
+     console.log('P0 open card refresh ms',Date.now()-at);
+     await publish('40.50');
+   }
    await page.getByRole('tab',{name:/^Facturas$|^Invoices$/}).click();
    await page.getByRole('button',{name:new RegExp('^(Abrir|Open) INV70'+k+'$')}).waitFor();
    await page.getByRole('tab',{name:/^Historial$|^History$/}).click();
