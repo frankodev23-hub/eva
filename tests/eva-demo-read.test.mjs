@@ -39,4 +39,10 @@ test("Demo browser transports only allowlisted reads, never a JWT or mutating re
    assert.equal((await demo.demoFetch(url+"/rest/v1/rpc/"+op,{method:"POST",body:JSON.stringify(args)})).status,403);
  }
  assert.equal(requests.length,before);
+ globalThis.fetch.mock.mockImplementation(async()=>Response.json({code:"57014"},{status:500}));
+ const timed=await demo.demoFetch(url+"/rest/v1/rpc/eva_history_page",{method:"POST",body:"{}"});
+ assert.equal((await timed.json()).code,"57014");
+ globalThis.fetch.mock.mockImplementation(async()=>{throw new TypeError("offline")});
+ const offline=await demo.demoFetch(url+"/rest/v1/rpc/eva_score_read",{method:"POST",body:"{}"});
+ assert.equal((await offline.json()).code,"NETWORK");
 });

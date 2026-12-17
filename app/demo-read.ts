@@ -15,7 +15,11 @@ export function demoAddress(mail:string){
 async function rpc(name:string,body:object,signal?:AbortSignal|null){
   const response=await fetch(base+"/rest/v1/rpc/"+name,{method:"POST",cache:"no-store",credentials:"omit",
     redirect:"error",signal,headers:{apikey:key!,"Content-Type":"application/json"},body:JSON.stringify(body)});
-  if(!response.ok)throw new Error("Consulta no disponible para esta cuenta Demo.");
+  if(!response.ok){
+    const detail=await response.json().catch(()=>null);
+    const code=typeof detail?.code==="string"&&/^[A-Z0-9]{5,9}$/.test(detail.code)?detail.code:"DEMO_QUERY";
+    throw Object.assign(new Error("Consulta no disponible para esta cuenta Demo."),{code});
+  }
   return response.json();
 }
 export async function enterDemo(mail:string,secret:string){
@@ -149,7 +153,7 @@ const reads=new Set([
 export async function demoFetch(input:RequestInfo|URL,init?:RequestInit){
   const path=new URL(input instanceof Request?input.url:String(input));
   const op=path.pathname.split("/").pop()!;
-  const denied=()=>Response.json({message:'Consulta no disponible en Demo.',code:"42501"},{status:403});
+  const denied=(write=false)=>Response.json({message:write?demoWarning:"No se pudo abrir esta consulta con el perfil actual.",code:write?"42501":"DEMO_UNSUPPORTED"},{status:403});
   if(path.origin!==new URL(base!).origin||!path.pathname.startsWith("/rest/v1/"))return denied();
   const signal=init?.signal;
   try{
@@ -159,7 +163,7 @@ export async function demoFetch(input:RequestInfo|URL,init?:RequestInit){
       if(op==="my_company_invitations")return Response.json([]);
       if(op==="eva_demo_manage"&&args.op==="list")return Response.json(await read("guest_directory"));
       if(op==="eva_open_cert_status"&&args.request_now===false)return Response.json(await read("certification_status"));
-      if(!reads.has(op)){denyDemo();return denied()}
+      if(!reads.has(op)){denyDemo();return denied(true)}
       return Response.json(await read(op,args));
     }
     const q=path.searchParams;
@@ -173,7 +177,7 @@ export async function demoFetch(input:RequestInfo|URL,init?:RequestInit){
       const count=["admin","ventas"].includes(p.profile)?0:await read("unread");
       return new Response(null,{headers:{"Content-Range":"*/"+count}});
     }
-    if((init?.method??"GET")!=="GET"){denyDemo();return denied()}
+    if((init?.method??"GET")!=="GET"){denyDemo();return denied(true)}
     switch(op){
       case "company_location_settings":case "customer_imports":case "billing_route_folders":
         return Response.json(await read(op));
@@ -206,5 +210,9 @@ export async function demoFetch(input:RequestInfo|URL,init?:RequestInit){
     if(op==="company_roles")return Response.json([p.role]);
     if(["departments","company_invitations","driver_route_assignments"].includes(op))return Response.json([]);
     return denied();
-  }catch(e){if(signal?.aborted)throw e;return denied()}
+  }catch(e){
+    if(signal?.aborted)throw e;
+    const code=e instanceof Error&&"code" in e?e.code:"NETWORK";
+    return Response.json({message:"No se pudo completar la consulta.",code},{status:code==="42501"?403:503});
+  }
 }
