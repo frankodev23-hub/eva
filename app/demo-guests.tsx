@@ -3,6 +3,12 @@ import {useState,type FormEvent} from "react";
 import {supabase} from "./client";
 import {Button} from "./ui/shadcn/button";
 
+function validatePassword(input:HTMLInputElement){
+ const value=input.value;
+ input.setCustomValidity(Array.from(value).length<8?"La contraseña debe tener al menos 8 caracteres.":
+  new TextEncoder().encode(value).length>72?"La contraseña no puede superar los 72 bytes.":"");
+}
+
 const roles=["Vendedor","Subvendedor","Administrador","Facturación","Cuentas por cobrar","Ventas General","Conductor","Despachos","Secretaría","Créditos y Retornos","Operaciones","Empleado"];
 type Guest={id:string;email:string;role:string;active:boolean;created:string;last:string|null;expires:string|null;revoked:string|null};
 const date=(value:string|null)=>value?new Date(value).toLocaleString("es"):"—";
@@ -22,7 +28,7 @@ export function DemoGuests({company}:{company:string}){
    if(error)throw error;
    setRows(data);edit(undefined);setReset(false);
    if(op!=="list")notice("Acceso Demo actualizado.");
-  }catch{notice("No se pudo completar la solicitud. Verifica el permiso, el correo y la contraseña (12 caracteres como mínimo, 72 bytes como máximo).")}
+  }catch{notice("No se pudo completar la solicitud. Verifica el permiso, el correo y la contraseña (8 caracteres como mínimo, 72 bytes como máximo).")}
   finally{setBusy(false)}
  }
  function save(e:FormEvent<HTMLFormElement>){
@@ -40,7 +46,8 @@ export function DemoGuests({company}:{company:string}){
     {!reset&&<><label>Correo<input type="email" autoComplete="off" name="mail" defaultValue={editing?.email} required/></label>
     <label>Rol simulado<select name="role" defaultValue={editing?.role}>{roles.map(r=><option key={r}>{r}</option>)}</select></label>
     <label>Expira al final del día (UTC, opcional)<input type="date" name="expiry" defaultValue={editing?.expires?.slice(0,10)}/></label></>}
-    {(!editing||reset)&&<label>Contraseña nueva<input type="password" name="secret" autoComplete="new-password" required minLength={12} maxLength={72}/></label>}
+    {(!editing||reset)&&<label>Contraseña nueva (mínimo 8 caracteres)<input type="password" name="secret" autoComplete="new-password" required minLength={8} maxLength={72}
+      onInput={e=>validatePassword(e.currentTarget)} onInvalid={e=>validatePassword(e.currentTarget)}/></label>}
     <Button disabled={busy} type="submit">{editing?"Guardar":"Crear invitado"}</Button>
     {editing&&<Button type="button" variant="outline" onClick={()=>{edit(undefined);setReset(false)}}>Cancelar</Button>}
    </form>
