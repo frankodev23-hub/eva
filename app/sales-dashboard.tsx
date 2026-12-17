@@ -1,5 +1,6 @@
 "use client";
 
+import { demoMode } from "./demo-read";
 import { OpsLoader } from "./ops-loader";
 import { CommercialBadge, CommercialMethodology } from "./commercial-methodology";
 import { useCommercial } from "./commercial-reader";
@@ -48,6 +49,7 @@ import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbS
 
 type CrossDimension="seller"|"location"|"route"|"customer"|"product"|"day";
 
+type PeriodAmount = Pick<Summary,"total"|"count"|"pending">;
 type Summary = {
   count: number; available: number; customers_count: number; total: number;
   months: Record<string, number>; pending: string[];
@@ -235,7 +237,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
   const [trendReport,setTrendReport]=useState<{key:string;data?:ChartDataset}>();
   const reportTrend=useCallback((data:ChartDataset|undefined)=>setTrendReport({key:comparisonKey,data}),[comparisonKey]);
   const [products, setProducts] = useState<{ key: string; data?: ProductBreakdown; error?: string }>();
-  const [periodTotals, setPeriodTotals] = useState<{ key: string; entries: Record<string, Summary> }>();
+  const [periodTotals, setPeriodTotals] = useState<{ key: string; entries: Record<string, PeriodAmount> }>();
   const quickPeriods = useMemo(() => {
     const monday = new Date(businessDay + "T00:00:00Z");
     monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
@@ -250,11 +252,30 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
     const client = supabase;
     const controller = new AbortController();
     async function loadPeriods() {
-      const byStart = new Map<string, Summary>();
-      const entries: Record<string, Summary> = {};
+      const byStart = new Map<string, PeriodAmount>();
+      const entries: Record<string, PeriodAmount> = {};
       for (const [periodId, from] of Object.entries(quickPeriods)) {
         if (controller.signal.aborted) return;
         let result = byStart.get(from);
+        if(!result&&demoMode&&periodId==="year"){
+          // Anonymous read sessions have a shorter query budget. Only combine disjoint periods.
+          const sum:PeriodAmount={total:0,count:0,pending:[]};
+          let cursor=from;
+          while(cursor<=businessDay){
+            const boundary=new Date(cursor+"T00:00:00Z");
+            boundary.setUTCMonth(boundary.getUTCMonth()+3);
+            const next=boundary.toISOString().slice(0,10);
+            boundary.setUTCDate(boundary.getUTCDate()-1);
+            const end=next>businessDay?businessDay:boundary.toISOString().slice(0,10);
+            const {data,error}=await client.rpc("eva_sales_summary",{target_company:companyId,
+              first_day:cursor,last_day:end,portfolio_from:cursor,portfolio_to:end,filters}).abortSignal(controller.signal);
+            if(controller.signal.aborted)return;
+            if(error||!Number.isSafeInteger(data?.total)||!Number.isSafeInteger(data?.count))return;
+            sum.total+=data.total;sum.count+=data.count;sum.pending.push(...(data.pending??[]));
+            cursor=next;
+          }
+          result=sum;
+        }
         if (!result) {
           const response = await client.rpc("eva_sales_summary", {
             target_company: companyId, first_day: from, last_day: businessDay,

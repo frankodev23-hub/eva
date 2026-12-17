@@ -3,7 +3,7 @@
 import { OpsLoader } from "./ops-loader";
 import {useEffect,useState,type FormEvent} from "react";
 import {SharedModal} from "./shared-modal";
-import {Banknote,Camera,Paperclip,ReceiptText} from "lucide-react";
+import {Camera,Paperclip,ReceiptText} from "lucide-react";
 import {supabase,message} from "./client";
 import {submitEvent} from "./retry-event";
 import {DatePicker} from "./ui/date-picker";
@@ -234,8 +234,7 @@ export function ExtraReceiptRouteSummary({companyId,day,sheet,revision,methods}:
   return <>
     <Button variant="ghost" type="button" className="h-auto! whitespace-normal! justify-start! px-1! min-w-0 max-w-[54%]! cursor-pointer gap-1 border-l pl-2 text-left text-xs tabular-nums hover:underline [overflow-wrap:anywhere]" onClick={()=>{select("Todos");show(true)}}>
       <span className="grid min-w-0 gap-1 text-left"><span>Total recibido</span><strong>{total}</strong>
-      <span className="flex items-center gap-1 text-emerald-800 dark:text-emerald-300"><Banknote size={14}/>Cash {money(groups[0].cents)}</span>
-      <span className="flex items-center gap-1 text-blue-800 dark:text-blue-300"><ReceiptText size={14}/>Check {money(groups[1].cents)}</span></span>
+      </span>
     </Button>
     {open&&<SharedModal title="Detalle de dinero recibido" onClose={()=>show(false)}>
       <div className="grid gap-3 p-3 text-sm tabular-nums [overflow-wrap:anywhere]">

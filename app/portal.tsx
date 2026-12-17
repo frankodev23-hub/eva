@@ -1,5 +1,6 @@
 "use client";
 
+import {demoAddress,demoMode,demoProfile,demoWarning,enterDemo,leaveDemo} from "./demo-read";
 import {DemoGuests} from "./demo-guests";
 import { OpsLoader } from "./ops-loader";
 import { AccountMenu, PortalLanguage, usePortalText } from "./account-menu";
@@ -63,6 +64,7 @@ function Section({ title, children, className = "" }: { title: string; children:
 }
 
 export function Portal({ mode }: { mode: PortalMode }) {
+  const [blocked,setBlocked]=useState(false);
   const main = useRef<HTMLElement>(null);
   const [language, setLanguage] = useState<"es" | "en">("es");
   const [session, setSession] = useState<Session | null>(null);
@@ -73,6 +75,30 @@ export function Portal({ mode }: { mode: PortalMode }) {
   const [searchSlot, setSearchSlot] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!supabase) return;
+    if(demoMode){
+      let active=true;
+      const warn=()=>setBlocked(true);
+      function intercept(event:MouseEvent){
+        const target=event.target instanceof Element?event.target.closest("button,a,input[type=submit]"):null;
+        if(!target)return;
+        const label=target.getAttribute("aria-label")||target.textContent?.trim()||"";
+        const external=target instanceof HTMLAnchorElement&&target.origin!==location.origin;
+        if(external||/^(guardar|enviar|confirmar|eliminar|iniciar ruta|reasignar|importar|sincronizar|publicar|exportar|descargar|restablecer contraseña|revocar|desactivar)( |$)/i.test(label)){
+          event.preventDefault();event.stopImmediatePropagation();warn();
+        }
+      }
+      document.addEventListener("click",intercept,true);
+      const check=()=>demoProfile().then(p=>{
+        if(!active)return;
+        setSession(current=>current??({access_token:"",user:{id:p.id,email:p.email,user_metadata:{}}} as Session));
+        setReady(true);
+      }).catch(()=>{if(active)void leaveDemo()});
+      void check();
+      const interval=setInterval(check,30000);
+      window.addEventListener("focus",check);
+      window.addEventListener("eva-demo-denied",warn);
+      return ()=>{document.removeEventListener('click',intercept,true);active=false;clearInterval(interval);window.removeEventListener("focus",check);window.removeEventListener("eva-demo-denied",warn)};
+    }
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, current) => {
       setSession(current);
       setReady(true);
@@ -80,12 +106,13 @@ export function Portal({ mode }: { mode: PortalMode }) {
     return () => subscription.unsubscribe();
   }, []);
   return <PortalLanguage.Provider value={language}>
+    {blocked&&<div role="alert" className="fixed inset-x-2 top-3 z-[9999] mx-auto max-w-md rounded-md border bg-background p-3 text-foreground shadow-lg">{demoWarning} <button onClick={()=>setBlocked(false)}>Cerrar</button></div>}
     <AppShell authenticated={Boolean(session)} contentRef={main}
       brand={<span ref={setBranding}/>}
       navigation={<div ref={setNavigation}/>}
       search={<div className="eva-search-slot" ref={setSearchSlot}/>}
       account={<><div className="eva-header-actions" ref={setSyncSlot}/>
-        {session ? <AccountMenu key={session.user.id} userId={session.user.id} email={session.user.email ?? ""}
+        {demoMode&&session?<button type="button" onClick={()=>void leaveDemo()}>Demo · Salir</button>:session ? <AccountMenu key={session.user.id} userId={session.user.id} email={session.user.email ?? ""}
           profile={session.user.user_metadata} setLanguage={setLanguage}/> : <ThemeButton portal/>}</>}>
       {!supabase ? <p role="alert">Configura las variables públicas de Supabase para iniciar EVA.</p>
         : !ready ? <Loading>Cargando sesión…</Loading>
@@ -112,6 +139,7 @@ function Login({ mode }: { mode: PortalMode }) {
     setStatus("");
     setError("");
     try {
+      if(demoAddress(email)){await enterDemo(email,password);return}
       const result = register
         ? await supabase.auth.signUp({ email, password, options: { emailRedirectTo: new URL("/business", window.location.origin).href } })
         : await supabase.auth.signInWithPassword({ email, password });
@@ -301,7 +329,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const id = company.id;
-  usePresenceReporting(id,session.user.id,Boolean(accessData?.current?.active));
+  usePresenceReporting(id,session.user.id,!demoMode&&Boolean(accessData?.current?.active));
   const userId = session.user.id;
   const adminAccess = accessData?.roles.find(({ id }) => id === accessData.current?.role_id)?.access_level;
   const needsTeam = (adminAccess === "owner" || adminAccess === "admin") &&
@@ -653,9 +681,9 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     {panel === "dashboard" && <BusinessDashboard key={syncRevision} company={company.id} onNavigate={setPanel} />}
     {panel === "customers" && <CustomerCatalog key={id} catalogRevision={syncRevision} company={company} token={session.access_token} user={session.user.id} mode="business" />}
     <div hidden={panel !== "config" || settingsPane !== "netsuite"}>
-      <MasterSync key={id} companyId={id} token={session.access_token} admin={isAdmin} cad={hasNetSuiteSettings}
+      {!demoMode&&<MasterSync key={id} companyId={id} token={session.access_token} admin={isAdmin} cad={hasNetSuiteSettings}
         manualVisible={panel === "config" && settingsPane === "netsuite" && hasNetSuiteSettings}
-        reload={() => setSyncRevision((version) => version + 1)} />
+        reload={() => setSyncRevision((version) => version + 1)} />}
     </div>
     {panel === "config" && data && <>
       <header className="eva-page-heading"><h1>{t("Configuración", "Settings")}</h1></header>

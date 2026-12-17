@@ -59,13 +59,13 @@
 .dock{position:fixed;left:var(--route-left,10px);width:var(--route-width,calc(100% - 20px));bottom:0;z-index:14;display:grid;gap:4px;padding:8px 2px calc(10px + env(safe-area-inset-bottom,0px));background:linear-gradient(transparent,var(--chrome-background,var(--surface)) 38%)}
 .dock button{box-shadow:0 3px 12px #0002}
 .dock select{width:100%;min-width:0;height:40px;background:var(--chrome-background,var(--surface));color:inherit;border-radius:8px}
-.card.card[data-next=true]{border-color:#16a34a!important;box-shadow:0 0 0 1px #16a34a!important;background:color-mix(in srgb,#16a34a 5%,var(--card))}
+.card.card[data-next=true]{border-color:var(--eva-site-primary, var(--primary))!important;box-shadow:0 0 0 1px var(--eva-site-primary, var(--primary))!important;background:color-mix(in srgb,var(--eva-site-primary, var(--primary)) 5%,var(--card))}
 @media(prefers-reduced-motion:no-preference){
  .card[data-next=true]{animation:next-stop 2.5s ease-in-out infinite}
 }
 @keyframes next-stop{
- 0%,100%{transform:scale(1);background:color-mix(in srgb,#16a34a 3%,var(--card))}
- 50%{transform:scale(1.015);background:color-mix(in srgb,#16a34a 9%,var(--card))}
+ 0%,100%{transform:scale(1);background:color-mix(in srgb,var(--eva-site-primary, var(--primary)) 3%,var(--card))}
+ 50%{transform:scale(1.015);background:color-mix(in srgb,var(--eva-site-primary, var(--primary)) 9%,var(--card))}
 }
 @container(max-width:580px){
  .head h2{font-size:16px;gap:4px}
@@ -124,3 +124,8 @@
 .info,.info h4{min-width:0;max-width:100%}.client,.address{cursor:pointer;text-align:left;color:inherit;overflow-wrap:anywhere;min-height:32px}.client{font:inherit}.address{display:flex;align-items:flex-start;gap:4px;text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px}.address svg{width:16px;height:16px;flex:none}.client:hover,.address:hover{text-decoration:underline}
 
 .info .client.client{display:block!important;height:auto!important;padding:0!important;white-space:normal!important;font:inherit!important;border:0!important;box-shadow:none!important;max-width:100%;color:inherit!important;background:transparent!important}
+
+.stop .number{width:26px;height:26px;align-self:start}
+.stop .info{gap:2px;align-content:start}
+.stop .info h4{margin:0!important;line-height:26px}
+.stop .info .client.client{min-height:26px!important;line-height:26px!important;text-align:left!important}

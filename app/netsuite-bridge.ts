@@ -1,3 +1,4 @@
+import {demoMode,denyDemo} from "./demo-read";
 import { NETSUITE_EXTENSION_ID } from "./netsuite-extension-id";
 
 type Runtime = {
@@ -6,6 +7,7 @@ type Runtime = {
 };
 
 export function requestNetSuite<T>(payload: object, signal?: AbortSignal): Promise<T> {
+  if(demoMode)return Promise.reject(denyDemo());
   return new Promise((resolve, reject) => {
     const runtime = (globalThis as { chrome?: { runtime?: Runtime } }).chrome?.runtime;
     const origin = globalThis.location?.origin;
