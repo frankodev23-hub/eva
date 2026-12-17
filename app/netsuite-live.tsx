@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
 import { DatePicker, DateRangePicker } from "./ui/date-picker";
 import { WindowClose } from "./ui/window-close";
 import { ActionTooltip } from "./ui/action-tooltip";
@@ -937,7 +938,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
           })}</tbody>
         </table></div>
         {previewError && <p role="alert">{previewError}</p>}
-        <button disabled={exporting || missingGoogleFields.length > 0 || !sheetName.trim()}>{exporting ? "Exportando…" : "Confirmar exportación"}</button>
+        <button disabled={exporting || missingGoogleFields.length > 0 || !sheetName.trim()}>{exporting ? <OpsLoader>Exportando…</OpsLoader> : "Confirmar exportación"}</button>
       </form>
     </dialog>
   </div>;
@@ -947,4 +948,3 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
 function exportRow({ customer, document, kind, invoiceId, amount, payment, check, received, comments }: RouteRow) {
   return { customer, document: exportDocumentNumber(document), kind, invoice_id: invoiceId, amount, payment, check, received: received === "" ? null : Number(received), comments };
 }
-

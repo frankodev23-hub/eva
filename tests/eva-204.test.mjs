@@ -20,6 +20,7 @@ test('Payment behavior in isolated PostgreSQL',async t=>{
  const one=async(q,args=[])=>(await db.query(q,args)).rows[0];
  try{
  await sql(`
+ set time zone 'America/New_York';
  create schema private; create schema eva_sync;
  create role anon; create role authenticated; create role service_role;
  create table public.customers(company_id uuid,internal_id text,fields jsonb);

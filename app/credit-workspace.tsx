@@ -1,11 +1,15 @@
 "use client";
 
 import { fixedPrice as midwayPrice, midwayProduct, type MidwayProduct, type MidwayStatus } from "./midway";
+import { createPortal } from "react-dom";
+import { es, enUS } from "react-day-picker/locale";
+import { Calendar } from "./ui/shadcn/calendar";
 import { DatePicker } from "./ui/date-picker";
 import { ActionTooltip } from "./ui/action-tooltip";
 import { usePortalText } from "./account-menu";
 import { CreditMonthlyReports, type MonthlyReportLine } from "./credit-monthly-reports";
 import { MobileCreditProduct } from "./mobile-credit-product";
+import { transactionLink } from "./document-links";
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { message, supabase } from "./client";
 import { creditLine, creditMemoItem, editCreditPreview, defaultCreditPercentage, piecesInSaleUnit, type CreditPreviewEdits, type CreditPresentation, type CreditReason } from "./credit-pricing";
@@ -33,7 +37,7 @@ function CreditStatus({ status, documentNumber }: { status: DraftStatus; documen
   </span>;
 }
 
-type SavedCredit = { workflow_status: DraftStatus; netsuite_document_number: string | null; id: string; credit_date: string; po: string; customer_name: string; updated_at: string };
+type SavedCredit = { cm_id:string|null; match_state:string|null; workflow_status: DraftStatus; netsuite_document_number: string | null; id: string; credit_date: string; po: string; customer_name: string; updated_at: string };
 const draftPageSize = 20;
 const sections = [
   { id: "dashboard", icon: "grid", label: "Resumen", short: "Resumen" },
@@ -59,6 +63,53 @@ function catalogPresentation(unit?: string | null) {
 }
 const presentations = { piece: "Unitario", "six-pack": "Six pack", dozen: "Docena", case: "Caja" };
 const money = (cents: number) => (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
+
+// The product editor uses showModal(). A body popover outside its top layer is inert.
+function MobileCreditExpiry({ value, disabled, onChange }: {
+  value: string; disabled: boolean; onChange: (day: string) => void;
+}) {
+  const t = usePortalText();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<Date>();
+  const selected = value ? new Date(value + "T12:00:00") : undefined;
+  const label = t("Fecha de vencimiento", "Expiration date");
+  const formatted = selected?.toLocaleDateString(t("es-US", "en-US"), { dateStyle: "medium" });
+  function show() {
+    setDraft(selected);
+    setOpen(true);
+  }
+  useLayoutEffect(() => {
+    const picker = dialog.current;
+    if (!open || !picker) return;
+    picker.showModal();
+    return () => picker.close();
+  }, [open]);
+  return <>
+    <input type="date" className="sr-only" aria-hidden="true" tabIndex={-1} required disabled={disabled}
+      value={value} onChange={event => onChange(event.target.value)}
+      onInvalid={event => { event.preventDefault(); show(); }} />
+    <button type="button" className="secondary" disabled={disabled} aria-haspopup="dialog"
+      aria-label={formatted ? label + " · " + formatted : label} onClick={show}>{formatted || label}</button>
+    {open && createPortal(
+      <dialog ref={dialog} aria-label={label} className="m-auto max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] overflow-auto rounded-xl border bg-background p-2 text-foreground backdrop:bg-black/50"
+        onCancel={event => { event.preventDefault(); event.stopPropagation(); setOpen(false); }}>
+        <h3 className="px-3 pt-2 font-semibold">{label}</h3>
+        <Calendar mode="single" required locale={t("es", "en") === "es" ? es : enUS}
+          selected={draft} defaultMonth={selected} onSelect={setDraft} />
+        <div className="flex justify-between gap-2 p-1">
+          <button type="button" className="secondary" aria-label={t("Cancelar fecha", "Cancel date")}
+            onClick={() => setOpen(false)}>{t("Cancelar", "Cancel")}</button>
+          <button type="button" disabled={!draft || disabled} aria-label={t("Confirmar fecha", "Confirm date")}
+            onClick={() => {
+              if (!draft) return;
+              onChange([draft.getFullYear(), draft.getMonth()+1, draft.getDate()].map(n => String(n).padStart(2,"0")).join("-"));
+              setOpen(false);
+            }}>{t("Confirmar", "Confirm")}</button>
+        </div>
+      </dialog>, document.body)}
+  </>;
+}
 
 export function CreditWorkspace({ companyId, token, userLocation }: { companyId: string; token: string; userLocation?: string | null }) {
   const t = usePortalText();
@@ -284,16 +335,19 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
     return () => controller.abort();
   }, [companyId, draftId, metadataMonth, metadataRequestKey, metadataTargets]);
 
-  function reportFields(entry: Entry, update: (changes: Partial<Entry>) => void, product?: CreditProduct, required = false) {
+  function reportFields(entry: Entry, update: (changes: Partial<Entry>) => void, product?: CreditProduct, required = false, mobile = false) {
     const category = groupFor(entry,product);
     if (!category) return null;
     const waiting = metadataLoading && metadataTarget(entry, product) !== null;
     const loader = waiting ? <small className={styles.loading} role="status">
       <span aria-hidden="true" />{t("Buscando…", "Searching…")}
     </small> : null;
+    const expiryProps = { value: entry.expiry ?? "", disabled: waiting,
+      onChange: (expiry: string) => update({expiry,expiryMonth:undefined}) };
     return <div className={styles.reportFields}>
-      <div><span>Fecha de vencimiento</span>{loader}<DatePicker label="Fecha de vencimiento" disabled={waiting} required={required} clearable={!required}
-        value={entry.expiry ?? ""} onChange={(expiry)=>update({expiry,expiryMonth:undefined})} /></div>
+      <div><span>Fecha de vencimiento</span>{loader}{mobile
+        ? <MobileCreditExpiry {...expiryProps} />
+        : <DatePicker label="Fecha de vencimiento" {...expiryProps} required={required} clearable={!required} />}</div>
       {category !== "PH" && <label>Número de lote{loader}<input disabled={waiting} pattern={String.raw`.*\S.*`} title="Ingresa un número de lote" required={required} value={entry.lot ?? ""} maxLength={100}
         onChange={(event) => update({lot:event.target.value, lotMonth:undefined})} /></label>}
     </div>;
@@ -354,7 +408,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
     if (section !== "saved") return;
     let current = true;
     const offset = savedPage * draftPageSize;
-    let request = supabase!.from("credit_drafts").select("id,credit_date,po,customer_name,updated_at,workflow_status,netsuite_document_number").eq("company_id", companyId);
+    let request = supabase!.from("eva_linked_credits").select("id,credit_date,po,customer_name,updated_at,workflow_status,netsuite_document_number,cm_id,match_state").eq("company_id", companyId);
     const filter = savedQuery.trim().replace(/[(),"]/g, "").replace(/[%_\\]/g, "\\$&");
     if (savedStatus === "confirmed") request = request.not("netsuite_document_number", "is", null);
     else if (savedStatus) request = request.eq("workflow_status", savedStatus).is("netsuite_document_number", null);
@@ -366,11 +420,12 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
         else { setSaved(data.slice(0, draftPageSize)); setMoreSaved(data.length > draftPageSize); }
       });
     loadSaved();
+    const poll=setInterval(()=>{if(!document.hidden)loadSaved()},60000);
     function refresh(event: Event) {
       if ((event as CustomEvent<string>).detail === companyId) loadSaved();
     }
     window.addEventListener("eva-sync-complete", refresh);
-    return () => { current = false; window.removeEventListener("eva-sync-complete", refresh); };
+    return () => { current = false; clearInterval(poll);window.removeEventListener("eva-sync-complete", refresh); };
   }, [companyId, section, savedPage, savedQuery, savedStatus]);
 
   const primary = shops[0];
@@ -470,7 +525,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
   async function restoreDraft(id: string) {
     setBusy(true); setError(""); setNotice("");
     try {
-      const result = await supabase!.from("credit_drafts").select("credit_date,po,details,workflow_status,netsuite_document_number").eq("company_id", companyId).eq("id", id).single();
+      const result = await supabase!.from("eva_linked_credits").select("credit_date,po,details,workflow_status,netsuite_document_number").eq("company_id", companyId).eq("id", id).single();
       if (result.error) throw new Error(result.error.message);
       const details = result.data.details as DraftDetails;
       setDocumentNumber(result.data.netsuite_document_number ?? "");
@@ -613,7 +668,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
     try {
       let confirmedNumber = documentNumber;
       if (previouslySent && !confirmedNumber && draftId) {
-        const latest = await supabase!.from("credit_drafts").select("netsuite_document_number")
+        const latest = await supabase!.from("eva_linked_credits").select("netsuite_document_number")
           .eq("company_id", companyId).eq("id", draftId).single();
         if (latest.error) throw latest.error;
         confirmedNumber = latest.data.netsuite_document_number ?? "";
@@ -713,7 +768,8 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
       {!saved.length ? <p>No hay créditos para esta búsqueda.</p> : <ul>{saved.map((item) => <li key={item.id}>
         <div className={styles.savedInformation}>
           <ActionTooltip label={item.customer_name}><strong>{item.customer_name}</strong></ActionTooltip>
-          <div className={styles.savedMeta}><time dateTime={item.credit_date}>{item.credit_date}</time><span>PO {item.po || "—"}</span><span>{item.netsuite_document_number || "CM pendiente"}</span></div>
+          <div className={styles.savedMeta}><time dateTime={item.credit_date}>{item.credit_date}</time><span>PO {item.po || "—"}</span><span>{item.netsuite_document_number || (item.match_state==="ambiguous"?"CM ambiguo":item.match_state==="review"?"CM por verificar":"CM pendiente de importación")}</span></div>
+          {item.cm_id&&item.netsuite_document_number&&<a href={transactionLink(item.netsuite_document_number,item.cm_id)} target="_blank" rel="noreferrer">Ver CM en NetSuite</a>}
           <CreditStatus status={item.workflow_status} documentNumber={item.netsuite_document_number} />
         </div>
         <div className={styles.rowActions}>
@@ -835,7 +891,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
         <option value="expired">Vencido</option><option value="damage">Dañado</option>
       </select></label>
 </div>
-      {reportFields(mobileEntry, (changes) => setMobileEntry({ ...mobileEntry, ...changes }), mobileProduct, true)}
+      {reportFields(mobileEntry, (changes) => setMobileEntry({ ...mobileEntry, ...changes }), mobileProduct, true, true)}
     </MobileCreditProduct>}
     <div className={`table-scroll ${styles.desktop}`}><table className={styles.items}>
       <colgroup><col className={styles.code} /><col /><col className={styles.quantity} /><col className={styles.presentation} />

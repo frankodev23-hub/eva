@@ -1,0 +1,40 @@
+.ops-loader {display:inline-flex;align-items:center;max-width:100%;vertical-align:middle}
+.ops-spinner,.ops-spin {display:inline-block;width:1em;height:1em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:ops-turn .85s linear infinite}
+.ops-table,.ops-card,.ops-chart {display:block;width:min(26rem,70vw);height:4rem;border-radius:.5rem;background:currentColor;opacity:.12;animation:ops-pulse 1.4s ease-in-out infinite alternate}
+.ops-table {background:repeating-linear-gradient(currentColor 0 12px,transparent 12px 22px)}
+.ops-chart {background:repeating-linear-gradient(90deg,currentColor 0 12px,transparent 12px 22px);clip-path:polygon(0 60%,25% 20%,50% 55%,75% 0,100% 20%,100% 100%,0 100%)}
+@keyframes ops-turn {to{transform:rotate(1turn)}}
+@keyframes ops-pulse {to{opacity:.26}}
+@media(prefers-reduced-motion:reduce){.ops-loader span,.ops-spin{animation:none}}
+.eva-employee-editor.ops-invite, .ops-invite :is(form,footer,.eva-employee-fields,label,fieldset,legend,h2,p,small,span:not(button *),input,select,option,textarea) {color:#15243b!important;background-color:#fff!important;color-scheme:light}
+.ops-invite :is(input,select,textarea){border:1px solid #64748b!important}
+.ops-invite input::placeholder{color:#475569!important;opacity:1}
+.ops-invite button:not([aria-label]):not([role=checkbox]){background-color:#174579!important;color:white!important}
+.ops-invite [role=alert]{color:#991b1b!important}
+
+.eva-shared-modal.eva-employee-editor.ops-invite {
+ width:min(33rem,calc(100vw - 1.25rem))!important; height:auto!important;min-height:0!important;
+ max-height:90dvh;display:grid;grid-template-rows:auto minmax(0,auto);padding:1rem!important;gap:.75rem;align-content:start
+}
+.ops-invite > form,.ops-invite .eva-employee-fields {height:auto!important;min-height:0!important;display:grid;align-content:start;grid-auto-rows:max-content;gap:.65rem}
+.ops-invite > form {grid-template-rows:minmax(0,auto) auto!important}
+.ops-invite .eva-employee-fields {overflow:auto;overscroll-behavior:contain}
+.ops-invite :is(label,fieldset,.eva-option,footer) {margin:0!important;min-height:0!important;height:auto!important;gap:.3rem!important;font-size:.86rem;line-height:1.35}
+.ops-invite :is(input:not([type=checkbox]),select,button:not([aria-label]):not([role=checkbox])){min-height:2.25rem!important;height:2.25rem!important;padding:.35rem .6rem!important;max-width:100%;border-radius:.45rem}
+.ops-invite button span{color:inherit!important;background:transparent!important}
+.ops-invite footer{display:flex;justify-content:flex-end;flex-wrap:wrap;padding:.5rem 0 0!important}
+.ops-invite :is(h2,legend,small,label){color:#15243b!important}
+.ops-invite [role=alert]{color:#991b1b!important}
+.hf-customers thead{background:var(--muted);font-weight:600}
+.hf-customers tbody tr:nth-child(even){background:color-mix(in srgb,var(--muted) 45%,transparent)}
+.hf-customers tbody tr:hover{background:color-mix(in srgb,var(--primary) 10%,transparent)}
+.hf-customers td{border-bottom:1px solid var(--border);padding-block:.38rem;vertical-align:middle}
+@media(max-width:639px){.hf-customers td{padding-inline:.2rem;overflow-wrap:anywhere;white-space:normal;min-width:0}.hf-customers button{white-space:normal;max-width:100%}.ops-invite input,.ops-invite select{font-size:16px}}
+
+.eva-employee-editor.ops-invite {display:flex!important;flex-direction:column;overflow:hidden!important}
+.eva-employee-editor.ops-invite>form {display:flex!important;flex-flow:column;overflow:hidden!important;min-height:0;flex:0 1 auto}
+.ops-invite .eva-employee-fields {min-height:0;flex:1 1 auto;overflow-y:auto!important;align-items:start}
+.ops-invite footer{flex:none}
+.ops-invite .eva-option {padding:.3rem!important}
+.ops-invite button[role=checkbox]{padding:0!important;width:1.1rem!important;height:1.1rem!important;min-height:0!important;border:1px solid #64748b!important;background:white!important}
+.ops-invite button[role=checkbox][aria-checked=true]{background:#174579!important;color:#fff!important}

@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
 import {useEffect,useState,type FormEvent} from "react";
 import {Camera,Paperclip,ReceiptText} from "lucide-react";
 import {supabase,message} from "./client";
@@ -147,7 +148,7 @@ export function ExtraReceiptsReview({companyId}:{companyId:string}){
   return <section className="grid gap-3" aria-label="Cobros adicionales">
     <DatePicker label="Fecha de la hoja" value={day} onChange={next=>{setRows(undefined);setError("");setDay(next);}}/>
     {error&&<p role="alert">{error}</p>}
-    {!rows&&!error&&<p role="status">Cargando cobros adicionales…</p>}
+    {!rows&&!error&&<OpsLoader variant="table">Cargando cobros adicionales…</OpsLoader>}
     {rows?.length===0&&<p>Sin cobros adicionales para esta fecha.</p>}
     {rows?.map(receipt=><ExtraReceiptReviewRow key={receipt.id+":"+receipt.version} companyId={companyId} receipt={receipt}
       onSaved={()=>refresh(n=>n+1)}/>)}

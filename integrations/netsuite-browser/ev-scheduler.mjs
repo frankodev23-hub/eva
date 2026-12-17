@@ -34,3 +34,20 @@ export function nextSource(due, now, sources = Object.keys(intervals)) {
 export function nextDue(source, now, success, failures=1) {
  return now + (success ? intervals[source] : Math.min(15,2**Math.min(4,Math.max(1,failures))))*60000;
 }
+
+export async function captureIdControl(read,guard,notify,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+ for(let attempt=0;;attempt++){
+  await guard();
+  try{return await read()}
+  catch(error){
+   const message=String(error?.message);
+   if(attempt>=2||!message.includes('openInvoiceIds')||!message.includes('Failed to fetch'))throw error;
+   let detail;
+   try{detail=JSON.parse(message.slice(message.indexOf('{')))}catch{throw error}
+   if(detail.phase!=='headers'||detail.bytes!==0||detail.status!==null)throw error;
+   const delay=2000*2**attempt+Math.floor(Math.random()*500);
+   await notify(attempt+1,Date.now()+delay);
+   await wait(delay);
+  }
+ }
+}

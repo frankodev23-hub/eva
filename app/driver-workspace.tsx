@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
 import { usePortalText } from "./account-menu";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { supabase, message } from "./client";
@@ -325,7 +326,7 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
       </div>
     </DriverPanel>}
     {future && <p role="status">{t("Ruta futura. Podrás registrar actividad desde la fecha de la ruta.", "Future route. Activity opens on the route date.")}</p>}
-    {!current ? <p role="status">Cargando ruta…</p> : current.error ? <p role="alert">{current.error}</p>
+    {!current ? <OpsLoader variant="table">Cargando ruta…</OpsLoader> : current.error ? <p role="alert">{current.error}</p>
       : !routes.size && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-4 text-sm">
         <Route className="size-4" /> <span>{link === null ? "Conductor sin vincular en Equipo." : "Sin rutas para este día."}</span>
         {previousRoute && <Button variant="outline" size="sm" onClick={() => changeDay(previousRoute)}>{t("Ver ruta anterior","View previous route")}</Button>}
@@ -758,7 +759,7 @@ export function DispatchRoutes({ companyId, selectedDay, onAssigned }: {
       setStatus("");setFailure("");
     }} />}
     <button type="button" className="secondary" disabled={busy} onClick={() => setRevision((value) => value + 1)}>Actualizar progreso</button>
-    {!current ? <p role="status">Cargando rutas…</p> : current.error ? <p role="alert">{current.error}</p> :
+    {!current ? <OpsLoader variant="table">Cargando rutas…</OpsLoader> : current.error ? <p role="alert">{current.error}</p> :
       !current.data ? <p role="status">Sin permiso para publicar rutas.</p> :
         !current.data.routes.length && <p role="status">No hay hojas de ruta autorizadas para esta fecha.</p>}
     {current?.data?.routes.map((route) => <form key={`${day}:${route.id}:${route.driver_id}:${route.vehicle}`}
@@ -976,8 +977,8 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave, onExtraSaved }:
         </TabsList></div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2 sm:px-4">
           <TabsContent value="delivery" forceMount className="data-[state=inactive]:hidden">
-            {!result ? <p role="status" className="text-sm">Cargando entrega…</p> : result.error ? <p role="alert" className="text-sm text-destructive">{result.error}</p> :
-            correction&&!editState ? <p role="status">Cargando opciones de edición…</p> :
+            {!result ? <OpsLoader variant="table">Cargando entrega…</OpsLoader> : result.error ? <p role="alert" className="text-sm text-destructive">{result.error}</p> :
+            correction&&!editState ? <OpsLoader variant="table">Cargando opciones de edición…</OpsLoader> :
             editBlocked ? <p role="status">La entrega ya no está disponible para editar desde esta ruta y fecha.</p> :
             requiresCollections ? <p role="status" className="text-sm">Esta entrega tiene un cobro. Solicita a Cobranzas una corrección autorizada.</p> :
             <form id="driver-delivery-form" className="grid gap-3" onSubmit={save}>
@@ -1071,8 +1072,22 @@ function DeliveryEditor({ companyId, day, stop, onClose, onSave, onExtraSaved }:
 }
 
 export function DeliveryTable({ companyId, day, sheet = null, logistics = false }: { companyId: string; day: string; sheet?: string | null; logistics?: boolean }) {
-  const result = useDeliveries(companyId, day, sheet, 0, logistics);
-  if (!result) return <p role="status">Cargando entregas…</p>;
+  const [revision,refresh]=useState(0);
+  const [comments,setComments]=useState<string[]>([]);
+  useEffect(()=>{
+    if(!sheet||!logistics)return;
+    let active=true;
+    const update=async()=>{
+      if(document.hidden)return;
+      const {data,error}=await supabase!.rpc("eva_delivery_comment_keys",{c:companyId,d:day,s:sheet});
+      if(active&&!error)setComments((data??[]).map((row:{row_key:string})=>JSON.stringify([companyId,day,sheet,row.row_key])));
+    };
+    void update();
+    const timer=setInterval(()=>{if(!document.hidden){refresh(n=>n+1);void update()}},30000);
+    return ()=>{active=false;clearInterval(timer)};
+  },[companyId,day,sheet,logistics]);
+  const result = useDeliveries(companyId, day, sheet, revision, logistics);
+  if (!result) return <OpsLoader variant="table">Cargando entregas…</OpsLoader>;
   if (result.error) return <p role="alert">{result.error}</p>;
   if (!result.rows.length) return <p>Sin entregas asignadas para esta fecha.</p>;
   const groups=new Map<string,Delivery[]>();
@@ -1087,7 +1102,7 @@ export function DeliveryTable({ companyId, day, sheet = null, logistics = false 
       <ul className="m-0 list-none divide-y divide-border p-0">{rows.map(row=>
         <DeliverySummaryRow key={row.row_key} companyId={companyId} day={day} customer={row.customer} sheet={sheet}
           status={row.outcome??"pending"} documents={[{number:row.invoice,type:"INVOICE"}]} reports={[row]}
-          context="collections" knownAttachments={row.receipt_name?[row]:undefined} logistics={logistics}/>)}</ul>
+          driverComment={comments.includes(JSON.stringify([companyId,day,sheet,row.row_key]))} context="collections" knownAttachments={row.receipt_name?[row]:undefined} logistics={logistics}/>)}</ul>
     </Card>)}</div>;
 }
 
@@ -1109,8 +1124,10 @@ export function SellerDeliveries({ companyId, account }: { companyId: string; ac
         supabase!.rpc("eva_seller_delivery_comment_index",{c:companyId,d:day}).abortSignal(controller.signal),
       ]);
       if (controller.signal.aborted) return;
+      const onSheet = new Map<string,{sheet_id:string; document:string}>();
       const byDocument = new Map<string, {sheet_id:string; document:string} | null>();
       for (const row of comments.data ?? []) {
+        onSheet.set(JSON.stringify([row.sheet_id,row.document]),row);
         if (byDocument.has(row.document)) byDocument.set(row.document, null);
         else byDocument.set(row.document, row);
       }
@@ -1119,7 +1136,7 @@ export function SellerDeliveries({ companyId, account }: { companyId: string; ac
       for (const row of rows) occurrences.set(row.document, (occurrences.get(row.document) ?? 0) + 1);
       setResult({day,error:progress.error?.message,
         rows:(progress.data ?? []).map((row: {document:string;sheet_id?:string}) => {
-          const comment = byDocument.get(row.document);
+          const comment = row.sheet_id ? onSheet.get(JSON.stringify([row.sheet_id,row.document])) : byDocument.get(row.document);
           return !comment || (row.sheet_id ? row.sheet_id !== comment.sheet_id : occurrences.get(row.document) !== 1)
             ? row : {...row,comment_sheet_id:comment.sheet_id,driver_comment:true};
         })});
@@ -1309,7 +1326,7 @@ export function DriverRouteHistory({ companyId, initialDriver = "" }: { companyI
       }} /></label>
       <label>Conductor<input type="search" value={driver} onChange={(event) => { setDriver(event.target.value); setPage(0); }} /></label>
     </div>
-    {!current ? <p role="status">Cargando hojas de Facturación…</p> : current.error ? <p role="alert">{current.error}</p> :
+    {!current ? <OpsLoader variant="table">Cargando hojas de Facturación…</OpsLoader> : current.error ? <p role="alert">{current.error}</p> :
       <div className="table-scroll"><table>
         <thead><tr><th>Fecha</th><th>Conductor</th><th>Ruta</th><th>Vehículo</th><th>Hoja</th><th>Facturas</th><th>Detalle</th></tr></thead>
         <tbody>{current.rows.slice(0, historyPageSize).map((row) => <tr key={JSON.stringify([row.route_day,row.sheet_id])}>
@@ -1360,7 +1377,7 @@ export function DeliveryResults({ companyId }: { companyId: string }) {
       <h2 className="m-0 text-base font-semibold">{t("Entregas","Deliveries")}</h2>
       <DatePicker label={t("Fecha","Date")} value={day} onChange={value=>{if(value)setDay(value);}} />
     </header>
-    {!current ? <p role="status">{t("Cargando entregas…","Loading deliveries…")}</p>
+    {!current ? <OpsLoader variant="table">{t("Cargando entregas…","Loading deliveries…")}</OpsLoader>
       : current.error ? <p role="alert">{t("No se pudieron consultar las entregas de esta fecha.","Could not load deliveries for this date.")}</p>
       : !sheets.size ? <p role="status">{t("Sin entregas autorizadas para esta fecha.","No authorized deliveries for this date.")}</p>
       : [...sheets.entries()].map(([sheet,rows])=>{
@@ -1459,8 +1476,8 @@ function DeliverySummaryRow({companyId,day,customer,driver,vehicle,status,next,s
         {next&&<Badge variant="secondary" className="ml-1">{t("Próxima parada","Next stop")}</Badge>}</p>
     </div>
     <div className="flex shrink-0 items-center">
-      {(context==="sales"||commented)&&<ActionTooltip label={t("Ver comentarios","View comments")}><Button type="button" variant="ghost" size="icon"
-        className={context==="sales" ? (driverComment ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground") : "text-violet-700 dark:text-violet-300"} aria-label={t("Comentarios de","Comments for")+" "+customer} onClick={()=>setTab("comments")}><MessageSquare/></Button></ActionTooltip>}
+      {(driverComment || commented)&&<ActionTooltip label={t("Ver comentarios","View comments")}><Button type="button" variant="ghost" size="icon"
+        className="text-yellow-500! dark:text-yellow-300!" aria-label={t("Comentarios de","Comments for")+" "+customer} onClick={()=>setTab("comments")}><MessageSquare/></Button></ActionTooltip>}
       <ActionTooltip label={t("Ver detalle","View details")}><Button type="button" variant="ghost" size="icon"
         aria-label={t("Ver entrega de","View delivery for")+" "+customer} onClick={()=>setTab("detail")}><Eye/></Button></ActionTooltip>
       <DeliveryStatus state={status}/>
@@ -1511,7 +1528,7 @@ function DeliverySummaryRow({companyId,day,customer,driver,vehicle,status,next,s
           </TabsContent>
           <TabsContent value="comments" className="space-y-2">
             {reviewSheet&&reviews.map(review=><RouteComments key={review.row_key} companyId={companyId} day={day} sheet={reviewSheet} row={review.row_key}/>)}
-            {commented?reports.map((report,index)=>report.notes&&<Card key={index} className="gap-2 border-border bg-muted/35 p-3 shadow-none">
+            {commented?reports.map((report,index)=>report.notes?.trim()&&<Card key={index} className="gap-2 border-border bg-muted/35 p-3 shadow-none">
               <div className="flex items-center gap-2"><Avatar className="size-7"><AvatarFallback><MessageSquare className="size-3.5"/></AvatarFallback></Avatar>
                 <Badge variant="secondary">{t("Comentario de entrega","Delivery comment")}</Badge>
                 {report.recorded_at&&<time className="text-xs text-muted-foreground" dateTime={report.recorded_at}>{dateTime(report.recorded_at)}</time>}

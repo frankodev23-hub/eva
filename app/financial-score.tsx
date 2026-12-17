@@ -1,5 +1,7 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
+import {useCardObservation} from "./use-card-observation";
 import { useEffect, useState } from "react";
 import { ChartNoAxesCombined, Download, Eye, HeartPulse, Info } from "lucide-react";
 import { Cell, Pie, PieChart } from "recharts";
@@ -106,7 +108,7 @@ async function readObservations(companyId:string,customers:string[],signal?:Abor
   return data as Record<string,FinancialObservation>;
 }
 
-function useObservations(companyId:string,customerIds:string[]) {
+function useObservations(companyId:string,customerIds:string[],revision?:string) {
   const ids=JSON.stringify(customerIds);
   const key=JSON.stringify([companyId,ids]);
   const [result,setResult]=useState<{key:string;rows?:Record<string,FinancialObservation>;error?:boolean}>();
@@ -116,7 +118,7 @@ function useObservations(companyId:string,customerIds:string[]) {
       .then(rows=>{if(!controller.signal.aborted)setResult({key,rows});})
       .catch(()=>{if(!controller.signal.aborted)setResult({key,error:true});});
     return ()=>controller.abort();
-  },[companyId,ids,key]);
+  },[companyId,ids,key,revision]);
   return result?.key===key?result:undefined;
 }
 
@@ -138,7 +140,7 @@ function FinancialExposure({metrics,limited}:{metrics:FinancialObservation|null|
   </section>;
 }
 
-function useScore(companyId:string,customer:string|null,state:CustomerStatus="active",page=0,search=""): {data?:Result;error?:string}|undefined {
+function useScore(companyId:string,customer:string|null,state:CustomerStatus="active",page=0,search="",revision?:string): {data?:Result;error?:string}|undefined {
   const [query,setQuery]=useState<{key:string;data?:Result;error?:string}>();
   const key=JSON.stringify([companyId,customer,state,page,search]);
   useEffect(()=>{
@@ -149,7 +151,7 @@ function useScore(companyId:string,customer:string|null,state:CustomerStatus="ac
         if(!controller.signal.aborted)setQuery({key,data:error?undefined:data,error:error?(error.code||"query_failed"):undefined});
       });
     return ()=>controller.abort();
-  },[key,companyId,customer,state,page,search]);
+  },[key,companyId,customer,state,page,search,revision]);
   return !supabase?{error:"offline"}:query?.key===key?query:undefined;
 }
 
@@ -272,12 +274,14 @@ function FinancialEvolution({history}:{history:Result["history"]}){
 }
 
 export function FinancialScoreDetail({companyId,customerId}:{companyId:string;customerId:string}) {
-  const query=useScore(companyId,customerId);
+  const snapshot=useCardObservation(companyId,customerId);
+  const balance=snapshot?.reading?.balance;
+  const query=useScore(companyId,customerId,"active",0,"",String(snapshot?.reading?.financial)+String(snapshot?.reading?.evaluated));
   const data=query?.data;
   const row=data?.rows[0];
   const policy=row?.evaluated_policy??data?.policy;
   const metrics=row?.metrics;
-  const observation=useObservations(companyId,[customerId]);
+  const observation=useObservations(companyId,[customerId],snapshot?.reading?.financial);
   const observed=Boolean(!metrics?.pending&&metrics?.fresh&&metrics.verified);
   const factorWeights=policy?.settings.factors.reduce((sum,[id,,weight])=>sum+(observed&&metrics?.factors[id]!=null?weight:0),0)??0;
   const exposure:FinancialObservation|null|undefined=observation?.rows?.[customerId]??metrics;
@@ -334,7 +338,7 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
       <span className="font-medium">EVA Confidence <strong className="tabular-nums">{value(confidence,"%")}</strong></span>
       {confidence!=null&&<Progress value={confidence} aria-label="Cobertura de factores financieros"/>}
       <span className="text-xs text-muted-foreground">
-        {policy.settings.factors.filter(([id])=>observed&&metrics?.factors[id]!=null).length} de {policy.settings.factors.length} factores con evidencia en la evaluación registrada.
+        {policy.settings.factors.filter(([id])=>metrics?.factors[id]!=null).length} de {policy.settings.factors.length} factores registrados · {observed?"evidencia observada":"evidencia pendiente de actualización"}.
       </span>
     </div>
     <dl className="m-0 grid gap-1 text-xs text-muted-foreground">
@@ -365,6 +369,9 @@ export function FinancialScoreDetail({companyId,customerId}:{companyId:string;cu
         Saldo de cuenta {currency(row.behavior.amount)} · {date(row.behavior.checked_at)}
         {row.behavior.opened!=null&&` · ${row.behavior.opened} abiertas · ${row.behavior.expired??"—"} vencidas`}
       </p>}
+      {balance?.value!=null&&<p className="text-sm">Saldo registrado en Customer Balances · {balance.value.toLocaleString("es-US",{minimumFractionDigits:2,maximumFractionDigits:2})} · Último cambio {date(balance.updated)} · Observación sin confirmar conciliación</p>}
+      {snapshot?.error&&<p role="status">No se pudo actualizar la lectura de saldos.</p>}
+      {!facts&&!observation?.error&&observation&&<p>Sin desglose verificable de facturas abiertas. La exposición permanece pendiente.</p>}
       <FinancialExposure metrics={exposure} limited={row?.points==null}/>
       {metrics?.older_open_documents!=null&&metrics.older_open_documents>0&&<p className="m-0 text-xs text-muted-foreground">
         La exposición incluye {metrics.older_open_documents} {metrics.older_open_documents===1?"obligación anterior al período":"obligaciones anteriores al período"}.
@@ -591,7 +598,7 @@ export function FinancialScoreDashboard({companyId,onOpenCustomer}:{companyId:st
     <form className="flex flex-wrap items-end gap-2" onSubmit={event=>{event.preventDefault();setPage(0);setSearch(input.trim());}}>
       <CustomerStatusFilter value={state} onChange={next=>{setState(next);setPage(0);}}/>
       <Input aria-label="Buscar cliente, vendedor, ruta o locación" className="w-full sm:w-64" value={input} onChange={event=>setInput(event.target.value)} maxLength={120} placeholder="Cliente, vendedor, ruta o locación"/>
-      <Button variant="outline">Buscar</Button><Button type="button" variant="outline" disabled={!data?.matched||exporting} onClick={()=>void exportResults()}><Download/>{exporting?"Exportando…":"Exportar XLSX"}</Button>
+      <Button variant="outline">Buscar</Button><Button type="button" variant="outline" disabled={!data?.matched||exporting} onClick={()=>void exportResults()}><Download/>{exporting?<OpsLoader>Exportando…</OpsLoader>:"Exportar XLSX"}</Button>
     </form>
     {exportError&&<p role="alert">No se pudo completar la exportación.</p>}
     <CommercialMatrixPanel key={JSON.stringify([companyId,state,search])} companyId={companyId} state={state} search={search} onOpen={onOpenCustomer}/>

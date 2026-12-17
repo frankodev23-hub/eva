@@ -2,13 +2,11 @@
 
 import { ArrowUpRight, Building2, Ellipsis, Truck, UserRound, UsersRound } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { usePortalText } from "./account-menu";
 import { supabase } from "./client";
 import { Badge } from "./ui/shadcn/badge";
 import { Button } from "./ui/shadcn/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/shadcn/card";
-import { ChartContainer, ChartTooltip, ChartTooltipContent } from "./ui/shadcn/chart";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/shadcn/dropdown-menu";
 import { Separator } from "./ui/shadcn/separator";
 import { Skeleton } from "./ui/shadcn/skeleton";
@@ -18,6 +16,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/shadcn/tooltip";
 
 type BusinessStats = {
   customers: number;
+  activeCustomers:number; receivable:number|null; overdue:number|null; monthCredits:number;
   employees: number;
   sales: number;
   drivers: number;
@@ -27,7 +26,7 @@ type BusinessStats = {
   last_import: { name: string; date: string } | null;
 };
 
-type DashboardTarget = "customers" | "team" | "sellers" | "drivers";
+type DashboardTarget = "sales" | "customers" | "team" | "sellers" | "drivers" | "receivables" | "credits";
 
 export function BusinessDashboard({ company, onNavigate }: {
   company: string;
@@ -107,24 +106,14 @@ export function BusinessDashboard({ company, onNavigate }: {
           </Tooltip>
         </Card>)}
       </div>
-      <Card className="gap-3 border-border py-4">
-        <CardHeader className="px-4">
-          <CardTitle>{t("Pendientes del equipo", "Team to-dos")}</CardTitle>
-          <CardDescription>{t("Cuentas y asignaciones", "Accounts and assignments")}</CardDescription>
-        </CardHeader>
-        <CardContent className="px-4" aria-busy={!stats}>
-          {stats ? <ChartContainer className="h-40 w-full @3xl:h-48" config={{ count: { label: count, color: "var(--chart-1)" } }}>
-            <BarChart data={tasks} accessibilityLayer margin={{ left: 0, right: 8, top: 4 }}>
-              <CartesianGrid vertical={false} />
-              <XAxis dataKey="name" tickLine={false} axisLine={false} tickMargin={8} interval={0} />
-              <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={36}
-                domain={[0, (max: number) => Math.max(1, max)]} />
-              <ChartTooltip content={<ChartTooltipContent labelFormatter={(_, payload) => payload[0]?.payload.label} />} />
-              <Bar dataKey="count" fill="var(--color-count)" radius={[4, 4, 0, 0]} maxBarSize={72} />
-            </BarChart>
-          </ChartContainer> : <Skeleton className="h-40 w-full @3xl:h-48" />}
-        </CardContent>
-      </Card>
+      <div className="grid grid-cols-2 gap-3 @4xl:grid-cols-4">
+        {([["Clientes activos",stats?.activeCustomers,"customers"],["Por cobrar",stats?.receivable,"receivables"],["Vencido",stats?.overdue,"receivables"],["Créditos del mes",stats?.monthCredits,"credits"]] as const).map(([label,value,target])=>
+          <button key={label} type="button" className="rounded-xl border border-border bg-card p-3 text-left hover:bg-muted" onClick={()=>onNavigate(target)}>
+            <span className="text-xs text-muted-foreground">{label}</span>
+            {!stats?<Skeleton className="h-6 w-14"/>:<strong className="block text-lg tabular-nums">{value==null?"—":target==="receivables"?value.toLocaleString(locale,{style:"currency",currency:"USD"}):value.toLocaleString(locale)}</strong>}
+          </button>)}
+      </div>
+      <CompanyActivity key={company} company={company} onNavigate={onNavigate}/>
       <Tabs defaultValue="team" className="gap-3">
         <TabsList aria-label={t("Información administrativa", "Administrative information")} className="grid w-full grid-cols-2 @sm:w-fit">
           <TabsTrigger value="team">{t("Equipo", "Team")}</TabsTrigger>
@@ -181,4 +170,48 @@ export function BusinessDashboard({ company, onNavigate }: {
       </Tabs>
     </>}
   </section>;
+}
+
+function CompanyActivity({company,onNavigate}:{company:string;onNavigate:(target:DashboardTarget)=>void}){
+  const t=usePortalText();
+  const [trend,setTrend]=useState<{period:string;cents:number}[]|null>();
+  const [requested,request]=useState(false);
+  const [delivery,setDelivery]=useState<{routes:number;completed:number}|null>();
+  const day=new Intl.DateTimeFormat("sv-SE",{timeZone:"America/New_York"}).format(new Date());
+  useEffect(()=>{
+    const abort=new AbortController();
+    void supabase!.rpc("eva_logistics_routes",{c:company,d:day}).abortSignal(abort.signal).then(({data,error})=>{
+      if(abort.signal.aborted)return;
+      const rows=data as {status:string;delivered:number}[];
+      setDelivery(error||!rows?.length||!rows.every(r=>Number.isFinite(r.delivered))?null:{
+        routes:rows.filter(r=>r.status==="in_progress").length,completed:rows.reduce((v,r)=>v+r.delivered,0)
+      });
+    });
+    return ()=>abort.abort();
+  },[company,day]);
+  useEffect(()=>{
+    if(!requested)return;
+    const [year,month]=day.split("-").map(Number);
+    const first=new Date(Date.UTC(year,month-6,1)).toISOString().slice(0,10);
+    const abort=new AbortController();
+    void supabase!.rpc("eva_sales_trend",{c:company,first_day:first,last_day:day,filters:{},daily:false}).abortSignal(abort.signal).then(({data,error})=>{
+      if(!abort.signal.aborted)setTrend(error?null:(data??[]).filter((r:{cents:unknown})=>r.cents!=null&&Number.isFinite(Number(r.cents))));
+    });
+    return ()=>abort.abort();
+  },[requested,company,day]);
+  const max=Math.max(1,...(trend??[]).map(r=>Math.abs(Number(r.cents))));
+  return <div className="grid gap-2 sm:grid-cols-2">
+    <button type="button" className="rounded-xl border border-border bg-card p-3 text-left" onClick={()=>onNavigate("drivers")}>
+      {t("Rutas en curso","Routes in progress")} · {delivery===undefined?"…":delivery?.routes??"—"}<br/>
+      {t("Entregas completadas hoy","Deliveries completed today")} · {delivery===undefined?"…":delivery?.completed??"—"}
+    </button>
+    {!requested?<Button variant="outline" onClick={()=>request(true)}>{t("Ver ventas de los últimos seis meses","View six months of sales")}</Button>:
+      trend===undefined?<Skeleton className="h-16 w-full"/>:trend===null?<p role="alert">{t("Ventas no disponibles","Sales unavailable")}</p>:
+      !trend.length?<p>{t("Sin ventas documentadas","No sales records")}</p>:<button className="grid gap-1 text-xs" type="button" onClick={()=>onNavigate("sales")}>
+        {trend.map(r=><span key={r.period} className="grid grid-cols-[auto_1fr_auto] items-center gap-2">
+          {r.period.slice(0,7)}<span className="block h-2 rounded bg-primary" style={{width:Math.abs(Number(r.cents))*100/max+"%"}}/>
+          {(Number(r.cents)/100).toLocaleString("en-US",{style:"currency",currency:"USD"})}
+        </span>)}
+      </button>}
+  </div>
 }

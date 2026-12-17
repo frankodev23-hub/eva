@@ -1,8 +1,8 @@
 "use client";
 
 import { DatePicker } from "./ui/date-picker";
-import { WindowClose } from "./ui/window-close";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+
+import { useEffect, useState, type FormEvent } from "react";
 import { supabase } from "./client";
 import { DeliveryTable, DispatchRoutes, DriverRouteHistory } from "./driver-workspace";
 import { SharedModal } from "./shared-modal";
@@ -33,11 +33,11 @@ const kinds: Record<string, string> = { assigned: "Asignación", en_route: "En c
 const dateInNY = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York", dateStyle: "short" }).format(new Date());
 const locationKey = (value: string) => value.trim().toLocaleLowerCase();
 
-export function LogisticsCenter({ companyId, locations, management = true, onManageEmployees }: {
+export function LogisticsCenter({ companyId, locations, management = true, billing = false, onManageEmployees }: {
   companyId: string; onManageEmployees?: () => void;
-  locations: string[]; management?: boolean;
+  locations: string[]; management?: boolean; billing?: boolean;
 }) {
-  const [tab, setTab] = useState<Tab>("routes");
+  const [tab, setTab] = useState<Tab>(billing?"drivers":"routes");
   const [day, setDay] = useState(dateInNY);
   const [driver, setDriver] = useState("");
   const [location, setLocation] = useState("");
@@ -102,7 +102,7 @@ export function LogisticsCenter({ companyId, locations, management = true, onMan
   return <section aria-label="Operaciones logísticas">
     <div className="eva-page-heading"><h1><Icon name="truck" /> Conductores</h1></div>
     <nav className="eva-button-group" aria-label="Operaciones logísticas">
-      {tabs.filter(([value]) => management || (value !== "drivers" && value !== "fleet")).map(([value, title, icon]) =>
+      {tabs.filter(([value]) => management || billing || (value !== "drivers" && value !== "fleet")).map(([value, title, icon]) =>
         <InternalTab key={value} active={tab === value} onClick={() => setTab(value)}><Icon name={icon} />{title}</InternalTab>)}
     </nav>
     {catalogTab ? <section className="card">
@@ -117,7 +117,7 @@ export function LogisticsCenter({ companyId, locations, management = true, onMan
         <th>Estado</th><th>Acciones</th>
       </tr></thead><tbody>{inventory?.filter((row) => row.kind === resourceType).map((row) => <tr key={row.id}>
         <th scope="row">{row.name}</th><td>{row.location || "Sin locación"}</td>
-        <td>{resourceType === "driver" ? directory?.accounts.find(({ id }) => id === row.employee)?.email ?? (row.employee ? "Cuenta vinculada" : "Sin cuenta EVA")
+        <td>{resourceType === "driver" ? billing ? "—" : directory?.accounts.find(({ id }) => id === row.employee)?.email ?? (row.employee ? "Cuenta vinculada" : "Sin cuenta EVA")
           : [row.plate, inventory.find(({ id }) => id === row.usual_driver)?.name].filter(Boolean).join(" · ") || "—"}</td>
         <td>{row.ambiguous ? "Referencia histórica ambigua" : row.active ? "Activo" : "Inactivo"}</td>
         <td><button type="button" className="secondary" disabled={row.ambiguous}
@@ -161,7 +161,7 @@ export function LogisticsCenter({ companyId, locations, management = true, onMan
     </details>}
     {tab === "routes" && management && <details><summary>Historial de rutas</summary><DriverRouteHistory companyId={companyId} /></details>}
     {selected && <RouteActivityDialog companyId={companyId} {...selected} onClose={() => setSelected(undefined)} />}
-    {editor && <ResourceEditor companyId={companyId} {...editor} locations={locations} accounts={directory?.accounts} linkError={linkError}
+    {editor && <ResourceEditor billing={billing} companyId={companyId} {...editor} locations={locations} accounts={directory?.accounts} linkError={linkError}
       onManageEmployees={onManageEmployees}
       resources={inventory ?? []} onClose={() => setEditor(undefined)} onSaved={() => {
         setEditor(undefined); setRevision((value) => value + 1); showOperationNotice("Registro guardado.");
@@ -169,8 +169,8 @@ export function LogisticsCenter({ companyId, locations, management = true, onMan
   </section>;
 }
 
-function ResourceEditor({ companyId, kind, row, locations, accounts, linkError, resources, onClose, onSaved, onManageEmployees }: {
-  companyId: string; kind: Resource["kind"]; row?: Resource; locations: string[];
+function ResourceEditor({ billing, companyId, kind, row, locations, accounts, linkError, resources, onClose, onSaved, onManageEmployees }: {
+  billing: boolean; companyId: string; kind: Resource["kind"]; row?: Resource; locations: string[];
   accounts?: DriverAccount[]; linkError: string;
   resources: Resource[]; onClose: () => void; onSaved: () => void; onManageEmployees?: () => void;
 }) {
@@ -212,7 +212,7 @@ function ResourceEditor({ companyId, kind, row, locations, accounts, linkError, 
         <option value="">{kind === "driver" ? "Seleccionar" : "Sin locación asignada"}</option>
         {[...new Set([...(row?.location ? [row.location] : []), ...locations])].map((value) => <option key={value}>{value}</option>)}
       </select></label>
-      {kind === "driver" ? <><label>Empleado vinculado<select value={employee} disabled={!accounts || saving} onChange={(event) => setEmployee(event.target.value)}>
+      {kind === "driver" ? billing ? null : <><label>Empleado vinculado<select value={employee} disabled={!accounts || saving} onChange={(event) => setEmployee(event.target.value)}>
         <option value="">Sin cuenta EVA</option>
         {!accounts && employee && <option value={employee}>Cuenta vinculada</option>}
         {accounts?.map((item) => <option key={item.id} value={item.id}>
@@ -238,7 +238,7 @@ function ResourceEditor({ companyId, kind, row, locations, accounts, linkError, 
       </select></label>
       {error && <p role="alert">{error}</p>}
       <footer><DialogClose asChild><Button type="button" variant="outline" disabled={saving}>Cancelar</Button></DialogClose>
-        <Button type="submit" disabled={saving || (kind === "driver" && (!accounts || Boolean(issue) && (employee !== row?.employee || location !== row?.location)))}>{saving ? "Guardando…" : "Guardar"}</Button></footer>
+        <Button type="submit" disabled={saving || (kind === "driver" && (!billing && !accounts || Boolean(issue) && (employee !== row?.employee || location !== row?.location)))}>{saving ? "Guardando…" : "Guardar"}</Button></footer>
     </form>
   </SharedModal>;
 }
@@ -246,11 +246,11 @@ function ResourceEditor({ companyId, kind, row, locations, accounts, linkError, 
 function RouteActivityDialog({ companyId, route, day, incidentsOnly, onClose }: {
   companyId: string; route: Route; day: string; incidentsOnly: boolean; onClose: () => void;
 }) {
-  const modal = useRef<HTMLDialogElement>(null);
+
   const [entries, setEntries] = useState<Activity[]>();
   const [error, setError] = useState("");
   useEffect(() => {
-    modal.current?.showModal();
+
     const controller = new AbortController();
     void supabase!.rpc("eva_logistics_stop_activity", { c: companyId, d: day, s: route.sheet_id })
       .abortSignal(controller.signal).then(({ data, error }) => {
@@ -261,8 +261,7 @@ function RouteActivityDialog({ companyId, route, day, incidentsOnly, onClose }: 
     return () => controller.abort();
   }, [companyId, day, route.sheet_id]);
   const visible = entries?.filter((entry) => !incidentsOnly || ["issue", "return", "rescheduled"].includes(entry.kind));
-  return <dialog ref={modal} className="eva-profile-dialog eva-logistics-detail" onClose={onClose} aria-label="Detalle de ruta">
-    <header><h2>{route.route || "Detalle de ruta"}</h2><WindowClose label="Cerrar" onClick={() => modal.current?.close()} /></header>
+  return <SharedModal title={route.route || "Detalle de ruta"} onClose={onClose} mobileSheet className="max-h-[88dvh] overflow-y-auto sm:max-w-4xl">
     <p>{day} · {route.driver || "Sin conductor"} · {route.vehicle || "Sin vehículo"}</p>
     {!incidentsOnly && <DeliveryTable companyId={companyId} day={day} sheet={route.sheet_id} logistics />}
     <h3>{incidentsOnly ? "Incidencias y devoluciones" : "Actividad de la ruta"}</h3>
@@ -274,5 +273,5 @@ function RouteActivityDialog({ companyId, route, day, incidentsOnly, onClose }: 
           {entry.details.invoice && <> · {entry.details.invoice}</>}{entry.details.notes && <> · {entry.details.notes}</>}
           {entry.details.due && <> · Para {new Date(entry.details.due).toLocaleString("es-US")}</>}
         </li>)}</ul>}
-  </dialog>;
+  </SharedModal>;
 }

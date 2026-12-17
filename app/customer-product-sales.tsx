@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
 import { useEffect, useState, type FormEvent } from "react";
 import { supabase } from "./client";
 import { Icon } from "./eva-icon";
@@ -160,11 +161,11 @@ export function CustomerProductSales({ companyId, customerId }: { companyId: str
       <DateRangePicker from={filter.from} to={filter.to} onApply={apply} />
       <Button type="submit" variant="outline" size="sm" className="border-border"><Search />{t("Filtrar","Filter")}</Button>
       <Button type="button" variant="outline" size="sm" disabled={exporting || loading || Boolean(error) || !rows.length} onClick={() => void exportPurchases()}>
-        <Download />{exporting ? t("Exportando?","Exporting?") : t("Exportar CSV","Export CSV")}
+        <Download />{exporting ? <OpsLoader>{t("Exportando?","Exporting?")}</OpsLoader> : t("Exportar CSV","Export CSV")}
       </Button>
     </form>
     {exportError && <p role="alert" className="text-sm text-destructive">{t("No se pudo exportar el historial completo.","Could not export the complete history.")}</p>}
-    {loading ? <p role="status" className="text-sm">{t("Cargando compras…","Loading purchases…")}</p>
+    {loading ? <OpsLoader variant="table">{t("Cargando compras…","Loading purchases…")}</OpsLoader>
       : error ? <p role="alert" className="text-sm text-destructive">{t("No se pudo consultar el historial de productos.","Could not load product history.")}</p>
       : !rowsToShow.length ? <p className="text-sm text-muted-foreground">{t("Sin compras para estos filtros.","No purchases match these filters.")}</p>
       : <Table aria-label={t("Historial de productos comprados","Product purchase history")} className="table-fixed border-collapse text-xs" containerProps={{ className:"rounded-md border border-border" }}>

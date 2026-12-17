@@ -5,7 +5,7 @@ import styles from "./global-search.module.css";
 import { Fragment, useEffect, useState } from "react";
 import { supabase } from "./client";
 import { CustomerDialog, customerName, type Customer } from "./customer-catalog";
-import { CustomerFinances } from "./customer-finances";
+
 import { documentDay } from "./credit-availability";
 import { FinancialStatusBadge } from "./financial-status-badge";
 import { ActionTooltip } from "./ui/action-tooltip";
@@ -17,7 +17,7 @@ import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, C
 import { Kbd } from "./ui/shadcn/kbd";
 import { Separator } from "./ui/shadcn/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/shadcn/tabs";
-import { ExactDocumentDialog, exactDocumentDate, exactDocumentMoney, exactDocumentReference, findExactDocuments,
+import { ExactDocumentDialog, exactDocumentDate, exactDocumentMoney, exactDocumentReference,
   type DocumentContext, type ExactDocument } from "./exact-documents";
 
 type Category = "all" | "customer" | "invoice" | "credit";
@@ -35,6 +35,8 @@ export function GlobalSearch({ company, sellerOnly = false, context = "general",
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<Category>("all");
   const [matches, setMatches] = useState<Match[]>();
+  const [page,setPage] = useState(0);
+  const [more,setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [detailCustomer, setDetailCustomer] = useState<Customer>();
@@ -52,40 +54,38 @@ export function GlobalSearch({ company, sellerOnly = false, context = "general",
       try {
         const account = company.netsuite_account;
         const number = exactDocumentReference(term);
-        if (account === "5616726" && number) {
-          const records = await findExactDocuments(company.id, number, context, request.signal);
-          if (request.signal.aborted) return;
-          setDocumentMissing(!records.length);
-          if (records.length) setMatches(records.map((document) => ({
-            label: document.customer || document.number, document, reference: number,
-          })));
-          else {
-            const references = /^(INV|CM)/.test(number) ? [number] : ["INV" + number, "CM" + number];
-            setMatches(allowNetSuite ? references.map((reference) => ({
-              label: t("Buscar en NetSuite", "Search in NetSuite") + " · " + reference, href: transactionLink(reference), reference,
-            })) : []);
-          }
-        } else {
-          const result = await (sellerOnly ? supabase!.rpc("filtered_customer_catalog", {
-            target_company: company.id, query_text: term, page_number: 0, shared_catalog: false,
-            filter_location: null, filter_route: null, filter_seller: null, filter_terms: null,
-          }) : supabase!.rpc("search_customers", { target_company: company.id, query_text: term, page_number: 0 })).abortSignal(request.signal);
-          if (request.signal.aborted) return;
-          if (result.error) throw new Error(result.error.message);
-          setMatches((result.data as Customer[]).slice(0, 10).map((row) => ({
-            label: customerName(row), detail: String(row.fields["Customer Location"] ?? ""),
-            customer: row,
-          })));
+        const docs = account === "5616726" && number && category !== "customer";
+        const clients = category === "all" || category === "customer";
+        const [documents,customers] = await Promise.all([
+          docs ? supabase!.rpc("eva_ops_search", {c:company.id,exact_reference:number,lookup_context:context,page,category}).abortSignal(request.signal) : null,
+          clients ? (sellerOnly ? supabase!.rpc("filtered_customer_catalog", {
+            target_company:company.id,query_text:term,page_number:page,shared_catalog:false,
+            filter_location:null,filter_route:null,filter_seller:null,filter_terms:null,
+          }) : supabase!.rpc("search_customers",{target_company:company.id,query_text:term,page_number:page})).abortSignal(request.signal) : null,
+        ]);
+        if(request.signal.aborted)return;
+        const rows = (documents?.data ?? []) as {document:ExactDocument}[];
+        const people = (customers?.data ?? []) as Customer[];
+        setMore(rows.length>20 || people.length>25);
+        const results:Match[] = [
+          ...people.slice(0,25).map(customer=>({customer,label:customerName(customer),detail:String(customer.fields["Customer Location"]??"")})),
+          ...rows.slice(0,20).map(({document})=>({document,label:document.customer||document.number,reference:document.number})),
+        ];
+        if(documents?.error || customers?.error)setError(t("Consulta incompleta. Vuelve a intentarlo.","Incomplete search. Try again."));
+        else if(docs && !results.length && !page && allowNetSuite && number && /^(INV|CM)\d{5,}$/.test(number)){
+          setDocumentMissing(true);
+          results.push({label:t("Buscar en NetSuite","Search in NetSuite"),href:transactionLink(number),reference:number});
         }
+        setMatches(results);
       } catch {
         if (!request.signal.aborted) setError(t("No se pudo completar la búsqueda.", "The search could not be completed."));
       } finally { if (!request.signal.aborted) setBusy(false); }
     }
     return () => { request.abort(); window.clearTimeout(timer); };
-  }, [open, query, company.id, company.netsuite_account, sellerOnly, context, allowNetSuite, t]);
+  }, [open, page, category, query, company.id, company.netsuite_account, sellerOnly, context, allowNetSuite, t]);
 
   function changeQuery(value: string) {
-    setQuery(value);
+    setPage(0); setMore(false); setQuery(value);
     setMatches(undefined);
     setError("");
     setDocumentMissing(false);
@@ -106,7 +106,7 @@ export function GlobalSearch({ company, sellerOnly = false, context = "general",
   const groups = [
     { title: t("Clientes", "Customers"), icon: "store", includes: (match: Match) => !!match.customer },
     { title: t("Facturas", "Invoices"), icon: "invoice", includes: (match: Match) => match.document?.kind === "invoice" },
-    { title: t("Créditos", "Credits"), icon: "credit", includes: (match: Match) => match.document?.kind === "credit" },
+    { title: t("Notas de crédito", "Credit memos"), icon: "credit", includes: (match: Match) => match.document?.kind === "credit" },
     { title: "NetSuite", icon: "search", includes: (match: Match) => !!match.href },
   ] as const;
   const filtered = matches?.filter((match) => category === "all" || matchCategory(match) === category) ?? [];
@@ -145,7 +145,7 @@ export function GlobalSearch({ company, sellerOnly = false, context = "general",
       open={open} onOpenChange={setOpen} shouldFilter={false} contentStyle={viewportStyle} className="eva-command sm:max-w-[48rem]">
       <CommandInput value={query} onValueChange={changeQuery} maxLength={120}
         placeholder={t("Buscar clientes, INV o CM", "Search customers, INV or CM")}/>
-      <Tabs value={category} onValueChange={(value) => setCategory(value as Category)} className="gap-0">
+      <Tabs value={category} onValueChange={(value) => {setPage(0);setMore(false);setCategory(value as Category);}} className="gap-0">
         <div className={styles.filterBar}>
           <TabsList aria-label={t("Categoría de búsqueda", "Search category")} onKeyDown={(event) => {
             if (["Enter", " ", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
@@ -158,7 +158,7 @@ export function GlobalSearch({ company, sellerOnly = false, context = "general",
         <Separator/>
         <TabsContent value={category}>
           <CommandList className="max-h-[min(60dvh,26rem)]" aria-busy={busy}>
-            {busy && <div className="px-4 py-6 text-center text-sm text-muted-foreground" role="status">{t("Buscando…", "Searching…")}</div>}
+            {busy && <div className="px-4 py-6 text-center text-sm text-muted-foreground" role="status"><span className="ops-spin" aria-label={t("Buscando…", "Searching…")}/></div>}
             {error && <div className="px-4 py-6 text-center text-sm" role="alert">{error}</div>}
             {!busy && !error && !visibleGroups.length && <CommandEmpty>
               {query.trim().length < 2 ? t("Ingresa al menos dos caracteres.", "Enter at least two characters.") :
@@ -172,7 +172,7 @@ export function GlobalSearch({ company, sellerOnly = false, context = "general",
                 <span className={styles.invoices}><Icon name="invoice"/>{t("Facturas", "Invoices")}</span>
                 <span className={styles.credits}><Icon name="credit"/>{t("Créditos", "Credits")}</span>
               </div>}
-              <CommandGroup heading={icon === "store" ? undefined : title} aria-label={title}>
+              <CommandGroup heading={title.toUpperCase()} aria-label={title}>
                 {items.map((match, rowIndex) => {
                   const { label, detail, document, customer, href } = match;
                   const key = document ? document.kind + ":" + document.id : customer?.internal_id ?? href ?? label;
@@ -190,16 +190,14 @@ export function GlobalSearch({ company, sellerOnly = false, context = "general",
                         {sellerOnly && customer && typeof customer.fields.Terms === "string" && customer.fields.Terms.trim() &&
                           <Badge variant="secondary" className={styles.sellerTerms}>{customer.fields.Terms.trim()}</Badge>}
                         {document ? <div className={styles.metadata}><span>{document.number}</span> · <time dateTime={documentDay(document.date) || undefined}>{exactDocumentDate(document.date)}</time></div>
-                          : metadata && !(sellerOnly && customer) && <div className={styles.metadata}>{metadata}</div>}
+                          : metadata && <div className={styles.metadata}>{metadata}</div>}
                       </div>
                     </div>
-                    {customer && (company.netsuite_account === "5616726"
-                      ? <CustomerFinances companyId={company.id} customerId={customer.internal_id} compact/>
-                      : <>
+                    {customer && <>
                         <span className={styles.balance}><small className={styles.mobileAmountLabel}><Icon name="wallet"/>{t("Balance","Balance")}</small>{catalogBalance(customer)}</span>
                         <span className={styles.invoices}><small className={styles.mobileAmountLabel}><Icon name="invoice"/>{t("Facturas","Invoices")}</small>—</span>
                         <span className={styles.credits}><small className={styles.mobileAmountLabel}><Icon name="credit"/>{t("Créditos","Credits")}</small>—</span>
-                      </>)}
+                      </>}
                     {document && <DocumentAmounts document={document}/>}
                     <ActionTooltip label={t("Abrir ficha","Open record")}>
                       <Button asChild variant="ghost" size="icon" className={styles.open}>
@@ -212,6 +210,10 @@ export function GlobalSearch({ company, sellerOnly = false, context = "general",
               </CommandGroup>
             </div>)}
           </CommandList>
+          {!busy && (page>0||more) && <div className="flex justify-between p-2">
+            <Button disabled={!page} onClick={()=>setPage(page-1)}>{t("Anterior","Previous")}</Button>
+            <Button disabled={!more} onClick={()=>setPage(page+1)}>{t("Siguiente","Next")}</Button>
+          </div>}
         </TabsContent>
       </Tabs>
       <div className={styles.shortcuts}>

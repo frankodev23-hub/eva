@@ -1,5 +1,7 @@
 "use client";
 
+import { OpsLoader } from "./ops-loader";
+import {useCardObservation} from "./use-card-observation";
 import { useEffect, useState } from "react";
 import { Eye, ReceiptText } from "lucide-react";
 import { supabase } from "./client";
@@ -24,24 +26,35 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
   const [page, setPage] = useState(0);
   const [invoiceOptions,setInvoiceOptions]=useState<Record<string,string|number|boolean>>({});
   const [detail, setDetail] = useState<ExactDocument>();
-  const [result, setResult] = useState<{ key: string; rows: ExactDocument[]; error: boolean }>();
+  const [attempt,retry]=useState(0);
+  const [result, setResult] = useState<{ key: string; rows: ExactDocument[]; error?: string }>();
+  const published=useCardObservation(companyId,customerId)?.reading?.documents;
   const first = range.from || null;
   const last = range.to || null;
-  const key = JSON.stringify([companyId, customerId, kind, page, filter, first, last, invoiceOptions]);
+  const key = JSON.stringify([companyId, customerId, kind, page, filter, first, last, invoiceOptions,attempt]);
   useEffect(() => {
     const controller = new AbortController();
-    const args={c:companyId,k:customerId,first_day:first,last_day:last,page,filter};
-    const request=kind==="credit"
-      ? supabase!.rpc("eva_customer_document_page",{...args,kind})
-      : supabase!.rpc("eva_customer_invoice_evidence_page",{...args,opts:invoiceOptions});
-    void request.abortSignal(controller.signal).then(({data, error}) => {
-      if (controller.signal.aborted) return;
-      setResult({ key, error: !!error,
-        rows: (data ?? []).map(({ id, document }: { id: string; document: ExactDocument }) => ({ ...document, id, kind })) });
-    });
-    return () => controller.abort();
-  }, [companyId, customerId, kind, first, last, page, filter, key, invoiceOptions]);
+    let active=true;
+    const timeout=window.setTimeout(()=>controller.abort(),15000);
+    const timed=t("Se agotó el tiempo de consulta.","The request timed out.");
+    const failed=t("No se pudo consultar el historial.","Could not load document history.");
+    async function load(){
+      try{
+        const {data,error}=await supabase!.rpc("eva_history_page",{c:companyId,k:customerId,kind,first_day:first,last_day:last,page,filter,opts:invoiceOptions}).abortSignal(controller.signal);
+        if(!active)return;
+        const reason=controller.signal.aborted||error?.code==="57014"?timed:
+          error?.code==="42501"?t("Sin acceso a esta cartera.","Portfolio access denied."):
+          error?.code==="P0002"?t("Sincronización de documentos pendiente.","Document sync pending."):
+          error||!Array.isArray(data)?failed:undefined;
+        setResult({key,error:reason,rows:reason?[]:data.map(({id,document}:{id:string;document:ExactDocument})=>({...document,id,kind}))});
+      }catch{if(active)setResult({key,error:controller.signal.aborted?timed:failed,rows:[]});}
+      finally{window.clearTimeout(timeout)}
+    }
+    void load();
+    return ()=>{active=false;window.clearTimeout(timeout);controller.abort()};
+  }, [companyId, customerId, kind, first, last, page, filter, key, invoiceOptions,t,published]);
   const current = result?.key === key ? result : undefined;
+  const restricted=!!(first||last||filter!=="all"||Object.keys(invoiceOptions).length||page);
   const filters = credit
     ? [["all", t("Todos","All")], ["available",t("Disponibles","Available")], ["unavailable",t("No disponibles","Unavailable")]]
     : [["all",t("Todas","All")], ["open",t("Abiertas","Open")], ["paid",t("Pagadas","Paid")], ["overdue",t("Vencidas","Overdue")]];
@@ -52,11 +65,12 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
           {filters.map(([value,label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}
         </TabsList>
       </Tabs>
+      <Button type="button" size="sm" variant="outline" onClick={()=>{setPage(0);setRange({from:"",to:""});setFilter("all");setInvoiceOptions({});retry(n=>n+1)}}>{t("Restablecer filtros","Reset filters")}</Button>
       <DateRangePicker from={range.from} to={range.to} onApply={(from,to)=>{setRange({from,to});setPage(0);}} />
     </div>
-    {!credit && <details className="rounded-md border border-border px-3 py-2 text-sm">
-      <summary className="cursor-pointer font-medium">{t("Filtros de facturas","Invoice filters")}{Object.keys(invoiceOptions).length>0&&" · "+t("Activos","Active")}</summary>
-      <form className={`${styles.documentFilterFields} mt-3 grid min-w-0 gap-2`} onSubmit={event=>{
+    {<details className="rounded-md border border-border px-3 py-2 text-sm">
+      <summary className="cursor-pointer font-medium">{t("Filtros de documentos","Document filters")}{Object.keys(invoiceOptions).length>0&&" · "+t("Activos","Active")}</summary>
+      <form key={attempt} className={`${styles.documentFilterFields} mt-3 grid min-w-0 gap-2`} onSubmit={event=>{
         event.preventDefault();
         const form=new FormData(event.currentTarget);
         const next:Record<string,string|number|boolean>={};
@@ -72,9 +86,9 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
         setInvoiceOptions(next);
         setPage(0);
       }} onReset={()=>{setInvoiceOptions({});setPage(0);}}>
-        <label className="grid gap-1 text-xs">{t("Número de factura","Invoice number")}<Input name="reference" maxLength={24}/></label>
-        <label className="grid gap-1 text-xs">{t("Vence desde","Due from")}<Input name="dueFrom" type="date"/></label>
-        <label className="grid gap-1 text-xs">{t("Vence hasta","Due through")}<Input name="dueTo" type="date"/></label>
+        <label className="grid gap-1 text-xs">{t("Número de documento","Document number")}<Input name="reference" maxLength={24}/></label>
+        {!credit && <><label className="grid gap-1 text-xs">{t("Vence desde","Due from")}<Input name="dueFrom" type="date"/></label>
+        <label className="grid gap-1 text-xs">{t("Vence hasta","Due through")}<Input name="dueTo" type="date"/></label></>}
         {([["amountMin",t("Importe original mínimo","Minimum original amount")],
           ["amountMax",t("Importe original máximo","Maximum original amount")],
           ["balanceMin",t("Saldo mínimo","Minimum balance")],["balanceMax",t("Saldo máximo","Maximum balance")]] as const)
@@ -88,16 +102,16 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
             <option value="balanceDesc">{t("Mayor saldo","Largest balance")}</option>
           </select>
         </label>
-        <label className="flex items-center gap-2 text-xs"><input name="incomplete" type="checkbox"/>{t("Solo información incompleta","Incomplete records only")}</label>
+        {!credit && <label className="flex items-center gap-2 text-xs"><input name="incomplete" type="checkbox"/>{t("Solo información incompleta","Incomplete records only")}</label>}
         <div className="col-span-full flex flex-wrap gap-2">
           <Button type="submit" size="sm">{t("Aplicar filtros","Apply filters")}</Button>
           <Button type="reset" size="sm" variant="outline">{t("Restablecer","Reset")}</Button>
         </div>
       </form>
     </details>}
-    {!current ? <p role="status">{t("Cargando documentos…","Loading documents…")}</p>
-      : current.error ? <p role="alert">{t("No se pudo consultar el historial.","Could not load document history.")}</p>
-      : !current.rows.length ? <p>{t("Sin documentos para estos filtros.","No documents match these filters.")}</p>
+    {!current ? <OpsLoader variant="table">{t("Cargando documentos…","Loading documents…")}</OpsLoader>
+      : current.error ? <div role="alert">{current.error} <Button type="button" onClick={()=>retry(n=>n+1)}>{t("Reintentar","Retry")}</Button></div>
+      : !current.rows.length ? <p>{restricted?t("Sin coincidencias para los filtros seleccionados.","No matches for the selected filters."):t("Sin documentos registrados en las fuentes sincronizadas.","No documents in synced sources.")}</p>
       : <Table className={styles.documentTable}>
         <TableHeader><TableRow>
           <TableHead>{t("Documento","Document")}</TableHead>

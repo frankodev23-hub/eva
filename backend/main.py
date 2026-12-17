@@ -1,6 +1,7 @@
 from datetime import date
 import os
-from contextlib import asynccontextmanager
+from time import perf_counter
+from contextlib import asynccontextmanager, nullcontext
 from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -30,7 +31,8 @@ async def lifespan(app: FastAPI):
         base_url=os.environ["SUPABASE_URL"].rstrip("/") + "/rest/v1/",
         headers={"apikey": os.environ["SUPABASE_PUBLISHABLE_KEY"]},
         timeout=15,
-    ) as client:
+    ) as client, httpx.AsyncClient(timeout=8) as invitation_client:
+        app.state.invitation_client = invitation_client
         app.state.supabase = client
         yield
 
@@ -117,6 +119,7 @@ async def company_action(
     payload: dict,
     credentials: HTTPAuthorizationCredentials = Security(bearer),
 ):
+    started = perf_counter()
     schema = commands[command]
     try:
         data = schema.model_validate(payload).model_dump(mode="json") if schema else {}
@@ -155,14 +158,22 @@ async def company_action(
             data.pop("extra_roles", None)
         else:
             procedure = procedures[command]
+    validated = perf_counter()
     result = await rpc(request, procedure, data, credentials.credentials)
     if command == "invite_employee_with_assignment":
         # Send only after the caller's authenticated RPC validates role and tenant.
-        return {"email_submitted": await send_employee_invitation(data["employee_email"])}
+        created = perf_counter()
+        submitted = await send_employee_invitation(data["employee_email"], request.app.state.invitation_client)
+        # Auth generates and submits the email in one HTTP operation.
+        return {"email_submitted": submitted, "timing_ms": {
+            "validation": round((validated - started) * 1000, 2),
+            "invitation_rpc": round((created - validated) * 1000, 2),
+            "auth_delivery": round((perf_counter() - created) * 1000, 2),
+        }}
     return result
 
 
-async def send_employee_invitation(email: str) -> bool:
+async def send_employee_invitation(email: str, pool: httpx.AsyncClient | None = None) -> bool:
     secret = os.getenv("SUPABASE_SECRET_KEY", "").strip() or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     publishable = os.getenv("SUPABASE_PUBLISHABLE_KEY", "").strip()
     origin = os.getenv("EVA_WEB_ORIGIN", "").strip().rstrip("/")
@@ -177,7 +188,7 @@ async def send_employee_invitation(email: str) -> bool:
     if not secret.startswith("sb_secret_"):
         admin_headers["Authorization"] = f"Bearer {secret}"
     try:
-        async with httpx.AsyncClient(timeout=8) as client:
+        async with (nullcontext(pool) if pool is not None else httpx.AsyncClient(timeout=8)) as client:
             invitation = await client.post(
                 f"{base}/invite", headers=admin_headers,
                 params={"redirect_to": f"{origin}/employee/setup"},
