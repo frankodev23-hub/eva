@@ -2,7 +2,7 @@
 
 import { OpsLoader } from "./ops-loader";
 import {useEffect,useState,type FormEvent} from "react";
-import {Camera,Paperclip,ReceiptText} from "lucide-react";
+import {Coins,Camera,Paperclip,ReceiptText} from "lucide-react";
 import {supabase,message} from "./client";
 import {submitEvent} from "./retry-event";
 import {DatePicker} from "./ui/date-picker";
@@ -216,14 +216,14 @@ export function ExtraReceiptRouteSummary({companyId,day,sheet,revision,routePaym
   useEffect(()=>{
     const controller=new AbortController();
     void supabase!.rpc("eva_driver_extra_receipts_summary",{c:companyId,d:day,s:sheet}).abortSignal(controller.signal)
-      .then(({data,error})=>{if(!controller.signal.aborted&&!error)setSummary(data);});
+      .then(({data,error})=>{if(!controller.signal.aborted)setSummary(error?undefined:data);});
     return ()=>controller.abort();
   },[companyId,day,sheet,revision]);
-  if(!summary)return null;
+  if(!summary)return <span>Total recibido —</span>;
   const totalRoute=Object.values(routePayments).reduce((sum,amount)=>sum+amount,0);
   const totals=new Set([...Object.keys(routePayments),...Object.keys(summary.methods)]);
   return <details className="rounded-md border p-2 text-sm">
-    <summary className="cursor-pointer font-medium">Total recibido · {money(totalRoute+summary.cents)}</summary>
+    <summary className="cursor-pointer font-medium"><Coins aria-hidden="true"/>Total recibido <strong>{money(totalRoute+summary.cents)}</strong></summary>
     {summary.scheduled_cents!=null&&<p className="m-0">Importe programado {money(summary.scheduled_cents)}</p>}
     <p className="m-0">Facturas de la ruta {money(totalRoute)} · Otras facturas {money(summary.cents)}</p>
     {[...totals].map(method=><p key={method} className="m-0 text-xs">{methods[method]??method} {money((routePayments[method]??0)+(summary.methods[method]??0))}</p>)}

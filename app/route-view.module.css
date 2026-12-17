@@ -1,0 +1,55 @@
+.route{container-type:inline-size;max-width:58rem;margin-inline:auto;color:var(--foreground)}
+.head,.progress,.tabs,.actions{display:flex;align-items:center;gap:12px}
+.head{justify-content:space-between;flex-wrap:wrap}
+.head h2{font-size:clamp(18px,4cqi,26px)}
+.head h2 svg{width:1.4em;height:1.4em}
+.progress,.card.card{background:var(--chrome-background,var(--surface));color:var(--chrome-foreground,var(--ink));border:1px solid var(--border);border-radius:14px;box-shadow:0 3px 7px #00000009}
+.progress{padding:16px;font-size:14px}
+.progress strong{font-size:clamp(15px,3.7cqi,24px);white-space:nowrap;line-height:1.15}
+.progress details{padding:0 12px 0 20px;border:0;border-radius:0;border-inline-start:1px solid var(--border);max-width:45%}
+.progress details[open]{align-self:flex-start}
+.progress summary{display:grid;grid-template-columns:auto auto;column-gap:10px;align-items:center;font-size:inherit;list-style:none}
+.progress summary svg,.progress>svg{grid-row:span 2;background:color-mix(in srgb,var(--chrome-foreground,var(--ink)) 8%,var(--chrome-background,var(--surface)));width:40px;height:40px;padding:9px;border-radius:10px}
+.tabs{margin-block:22px}
+.tabs button{flex:1;flex-direction:row;gap:8px;line-height:1.25;font-size:clamp(12px,2.45cqi,16px);border-radius:10px;box-shadow:0 2px 6px #0000000c}
+.card.card{padding:0;gap:0;overflow:visible}
+.card[data-next=true]{background:color-mix(in srgb,var(--primary) 3%,var(--card));border-color:color-mix(in srgb,var(--primary) 18%,var(--border))}
+.stop.stop{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;grid-template-areas:"num shop info status" "num shop info actions";gap:8px 14px;align-items:start;padding:18px}
+.stop>p{grid-column:1/-1}
+.number{grid-area:num;display:grid;place-items:center;background:color-mix(in srgb,var(--chrome-foreground,var(--ink)) 8%,var(--chrome-background,var(--surface)));border-radius:50%;font-weight:700;width:29px;height:29px}
+.store.store{grid-area:shop;align-self:center;width:50px;height:50px;border-radius:12px;background:color-mix(in srgb,var(--chrome-foreground,var(--ink)) 8%,var(--chrome-background,var(--surface)));color:var(--foreground)}
+.store svg{width:24px;height:24px}
+.info{grid-area:info;overflow-wrap:anywhere;display:grid;justify-items:start;gap:5px;font-size:14px;line-height:1.3}
+.info h4,.info p{margin:0}
+.info h4{font-size:clamp(15px,2.8cqi,19px);font-weight:700}
+.info p{max-width:35ch;display:flex;gap:5px;min-width:0}
+.info p svg{width:16px;height:16px;flex:none}
+.status{grid-area:status;justify-self:end}
+.status button[data-delivery-status]{min-height:0!important;height:auto!important;width:auto;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:600;gap:6px}
+.status button span{width:9px;height:9px}
+.status[data-state=pending] button{background:#ffedd5;color:#9a3412}
+.status[data-state=delivered] button{background:#dcfce7;color:#166534}
+.status[data-state=partial] button{background:#fef3c7;color:#854d0e}
+.status:is([data-state=failed],[data-state=issue]) button{background:#fee2e2;color:#991b1b}
+.actions{grid-area:actions;justify-self:end;align-self:end;gap:9px}
+.actions.actions :is(button,a){flex-direction:column;text-decoration:none!important;width:auto;min-width:68px;min-height:56px;gap:3px;padding:6px 12px;border-radius:10px;font-size:12px}
+.actions svg{width:20px;height:20px}
+@container(max-width:580px){
+.head{gap:6px}.head>div:first-of-type{order:3;width:100%;justify-content:center}
+.head>div:first-of-type button:nth-child(2){flex:1}
+.progress{padding:10px;gap:8px;font-size:12px}.progress details{padding:0 0 0 8px;font-size:12px}
+.progress>svg,.progress summary svg{display:none}
+.progress summary{display:block}.progress strong{display:block}
+.tabs{gap:4px;margin-block:12px}.tabs button{flex-direction:column;gap:3px}
+.stop.stop{padding:10px;gap:5px 8px;grid-template-areas:"num info info" "shop info info" "status status actions";grid-template-columns:44px minmax(0,1fr) auto}
+.number{justify-self:center;width:24px;height:24px;font-size:13px}
+.store.store{width:44px;height:44px;align-self:start}
+.status{align-self:center;justify-self:start}.status button[data-delivery-status]{font-size:11px;padding:4px 6px;white-space:normal;line-height:1.1}
+.info{font-size:13px}.actions{gap:6px}.actions.actions :is(button,a){min-width:55px;min-height:46px;padding:4px 7px}
+}
+@container(max-width:330px){
+.progress>div>div{flex-wrap:wrap}.progress [role=progressbar]{order:3;flex-basis:100%}
+.progress strong{font-size:14px;white-space:normal;overflow-wrap:anywhere}
+.tabs button{font-size:11px}.head h2{font-size:16px}.head button{padding-inline:6px}
+.stop.stop{padding:8px;gap:5px}
+}

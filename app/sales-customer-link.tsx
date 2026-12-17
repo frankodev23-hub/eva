@@ -9,7 +9,7 @@ const Context = createContext<(name: string) => void>(() => {});
 
 export function SalesCustomerLink({ name }: { name: string }) {
   const open = useContext(Context);
-  return name ? <ActionTooltip label="Abrir ficha del cliente en EVA"><Button type="button" variant="link" className="h-auto max-w-full whitespace-normal break-words px-0 text-left"
+  return name ? <ActionTooltip label="Abrir ficha del cliente en EVA"><Button type="button" variant="link" className="h-auto! min-h-0! min-w-0 max-w-full whitespace-normal! [overflow-wrap:anywhere] p-0! text-left justify-start! leading-snug"
     onClick={() => open(name)}>{name}<ExternalLink aria-hidden="true"/></Button></ActionTooltip> : <>—</>;
 }
 export function SalesCustomerProvider({ companyId, account, personal, children }: { companyId: string; account: string | null; personal: boolean; children: ReactNode }) {

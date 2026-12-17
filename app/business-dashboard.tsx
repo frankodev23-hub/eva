@@ -176,14 +176,18 @@ function CompanyActivity({company,onNavigate}:{company:string;onNavigate:(target
   const t=usePortalText();
   const [trend,setTrend]=useState<{period:string;cents:number}[]|null>();
   const [requested,request]=useState(false);
-  const [delivery,setDelivery]=useState<{routes:number;completed:number}|null>();
+  useEffect(()=>{const timer=window.setTimeout(()=>request(true),1400);return ()=>window.clearTimeout(timer)},[]);
+  const [delivery,setDelivery]=useState<{routes:number;completed:number;pending:number;incidents:number;assigned:number}|null>();
   const day=new Intl.DateTimeFormat("sv-SE",{timeZone:"America/New_York"}).format(new Date());
   useEffect(()=>{
     const abort=new AbortController();
     void supabase!.rpc("eva_logistics_routes",{c:company,d:day}).abortSignal(abort.signal).then(({data,error})=>{
       if(abort.signal.aborted)return;
-      const rows=data as {status:string;delivered:number}[];
-      setDelivery(error||!rows?.length||!rows.every(r=>Number.isFinite(r.delivered))?null:{
+      const rows=data as {status:string;delivered:number;stops:number;recorded:number;incidents:number}[];
+      setDelivery(error||!rows?.length||!rows.every(r=>[r.delivered,r.stops,r.recorded,r.incidents].every(Number.isFinite))?null:{
+        assigned:rows.filter(r=>r.status==="assigned").length,
+        incidents:rows.reduce((sum,r)=>sum+r.incidents,0),
+        pending:rows.reduce((sum,r)=>sum+r.stops-r.recorded,0),
         routes:rows.filter(r=>r.status==="in_progress").length,completed:rows.reduce((v,r)=>v+r.delivered,0)
       });
     });
@@ -201,13 +205,21 @@ function CompanyActivity({company,onNavigate}:{company:string;onNavigate:(target
   },[requested,company,day]);
   const max=Math.max(1,...(trend??[]).map(r=>Math.abs(Number(r.cents))));
   return <div className="grid gap-2 sm:grid-cols-2">
-    <button type="button" className="rounded-xl border border-border bg-card p-3 text-left" onClick={()=>onNavigate("drivers")}>
-      {t("Rutas en curso","Routes in progress")} · {delivery===undefined?"…":delivery?.routes??"—"}<br/>
-      {t("Entregas completadas hoy","Deliveries completed today")} · {delivery===undefined?"…":delivery?.completed??"—"}
+    <button type="button" className="eva-home-stat rounded-xl border border-border bg-card p-3 text-left" onClick={()=>onNavigate("drivers")}>
+      <span className="grid grid-cols-2 gap-3">
+        {([ [t("Rutas en curso","Routes in progress"),delivery?.routes],
+          [t("Entregas completadas hoy","Deliveries completed today"),delivery?.completed],
+          [t("Rutas asignadas","Assigned routes"),delivery?.assigned],
+          [t("Sin registrar","Unrecorded"),delivery?.pending],
+          [t("Incidencias","Incidents"),delivery?.incidents]
+        ] as const).map(([label,value])=><span key={label} className="text-xs">{label}
+          <strong className="block text-xl tabular-nums">{delivery===undefined?"…":value??"—"}</strong></span>)}
+      </span>
     </button>
     {!requested?<Button variant="outline" onClick={()=>request(true)}>{t("Ver ventas de los últimos seis meses","View six months of sales")}</Button>:
       trend===undefined?<Skeleton className="h-16 w-full"/>:trend===null?<p role="alert">{t("Ventas no disponibles","Sales unavailable")}</p>:
-      !trend.length?<p>{t("Sin ventas documentadas","No sales records")}</p>:<button className="grid gap-1 text-xs" type="button" onClick={()=>onNavigate("sales")}>
+      !trend.length?<p>{t("Sin ventas documentadas","No sales records")}</p>:<button className="eva-home-stat grid gap-1 rounded-xl p-3 text-xs" type="button" onClick={()=>onNavigate("sales")}>
+        <strong className="text-left text-sm">{t("Ventas · últimos seis meses","Sales · past six months")}</strong>
         {trend.map(r=><span key={r.period} className="grid grid-cols-[auto_1fr_auto] items-center gap-2">
           {r.period.slice(0,7)}<span className="block h-2 rounded bg-primary" style={{width:Math.abs(Number(r.cents))*100/max+"%"}}/>
           {(Number(r.cents)/100).toLocaleString("en-US",{style:"currency",currency:"USD"})}

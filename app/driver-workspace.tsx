@@ -1,5 +1,7 @@
 "use client";
 
+import layout from "./route-view.module.css";
+import {List, CircleCheck,Clock,Play,Map as MapIcon,Navigation} from "lucide-react";
 import { OpsLoader } from "./ops-loader";
 import { usePortalText } from "./account-menu";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -193,6 +195,20 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
     rows.push(stop);
     routes.set(stop.sheet_id, rows);
   }
+  const [starting,setStarting]=useState(false);
+  const [startError,setStartError]=useState("");
+  async function startRoute(sheet:string,row:string){
+    setStarting(true);setStartError("");
+    try{
+      const {error}=await submitEvent(supabase!,"eva_route_start",{c:companyId,d:day,s:sheet,r:row});
+      if(error)throw error;
+      setRevision(value=>value+1);
+      showOperationNotice(t("Ruta iniciada","Route started"));
+    }catch{setStartError(t("No se pudo confirmar el inicio. Actualiza la ruta.","Could not confirm start. Refresh the route."))}
+    finally{setStarting(false)}
+  }
+  const [routeFilter,setRouteFilter]=useState<"all"|"done"|"pending">("all");
+  useEffect(()=>setRouteFilter("all"),[day]);
   const totalStops = current?.stops.length ?? 0;
   const deliveredCount = current?.stops.filter(({sheet_id,row_key}) =>
     deliveries.get(JSON.stringify([sheet_id,row_key]))?.outcome === "delivered").length ?? 0;
@@ -259,15 +275,32 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
     setEditing(undefined); setCustomer(undefined); setDay(value);
   }
 
+  function routeMap(stops:RouteStop[]){
+      const addresses=stops.map(stop=>String(stop.fields?.["Shipping Address"]??stop.fields?.["Billing Address"]??"").trim())
+        .filter((v,i,a)=>i===0||a[i-1]!==v);
+      const map=addresses.length&&addresses.length<=4&&addresses.every(Boolean)?
+        navigationUrl(addresses.at(-1)!)+(addresses.length>1?"&waypoints="+encodeURIComponent(addresses.slice(0,-1).join("|")):""):null;
+    return map&&map.length<2000?map:null;
+  }
+  const fullMap=routes.size===1?routeMap([...routes.values()][0]):null;
+  function receipt(sheet:string,stops:RouteStop[]){
+    return <ExtraReceiptRouteSummary key={day+":"+sheet} companyId={companyId} day={day} sheet={sheet} revision={revision}
+          methods={payments} routePayments={stops.reduce<Record<string,number>>((byMethod,stop)=>{
+            const report=deliveries.get(JSON.stringify([sheet,stop.row_key]));
+            if(report?.payment&&report.amount!=null&&Number(report.amount)>0)
+              byMethod[report.payment]=(byMethod[report.payment]??0)+Math.round(Number(report.amount)*100);
+            return byMethod;
+          },{})}/>;
+  }
   const unread = notices.filter((notice) => !notice.read_at).length;
-  return <section className={`min-w-0 space-y-4 ${driverControls}`}>
-    <div className="flex flex-wrap items-center justify-between gap-2">
+  return <section className={`${layout.route} min-w-0 space-y-4 ${driverControls}`}>
+    <div className={layout.head}>
       <h2 className="m-0 flex items-center gap-2 whitespace-nowrap text-lg font-semibold"><Truck className="size-5" />{t("Mi ruta", "My route")}</h2>
       <div className="flex items-center gap-1">
         <ActionTooltip label={t("Día anterior", "Previous day")}><Button variant="ghost" size="icon" aria-label={t("Día anterior", "Previous day")} onClick={() => changeDay(shiftDay(day,-1))}><ChevronLeft /></Button></ActionTooltip>
         <Popover open={calendarOpen} onOpenChange={(open) => { if (open) setCalendarMonth(monthStart(day)); setCalendarOpen(open); }}>
           <PopoverTrigger asChild><Button variant="outline" size="sm" aria-label={t("Elegir fecha de ruta", "Choose route date")}>
-            <CalendarDays />{new Intl.DateTimeFormat(locale,{day:"numeric",month:"short",timeZone:"UTC"}).format(new Date(day + "T00:00:00Z"))}
+            <CalendarDays /><span className="hidden sm:inline">{t("Ruta del","Route for")}</span>{new Intl.DateTimeFormat(locale,{day:"numeric",month:"short",timeZone:"UTC"}).format(new Date(day + "T00:00:00Z"))}
           </Button></PopoverTrigger>
           <PopoverContent align="end" className={`w-auto max-w-[calc(100vw-1rem)] p-0 ${driverControls}`}>
             <Calendar mode="single" locale={locale === "es" ? es : enUS} weekStartsOn={1} month={localDate(calendarMonth)}
@@ -292,6 +325,9 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
           </PopoverContent>
         </Popover>
         <ActionTooltip label={t("Día siguiente", "Next day")}><Button variant="ghost" size="icon" aria-label={t("Día siguiente", "Next day")} onClick={() => changeDay(shiftDay(day,1))}><ChevronRight /></Button></ActionTooltip>
+      </div>
+      <div className="flex items-center gap-1">
+        {fullMap?<Button asChild variant="outline" size="sm"><a href={fullMap} target="_blank" rel="noreferrer"><MapIcon/>{t("Ver mapa","View map")}</a></Button>:routes.size<=1&&<Button variant="outline" disabled size="sm"><MapIcon/>{t("Ver mapa","View map")}</Button>}
         <ActionTooltip label={t("Avisos de rutas", "Route notices")}><Button variant="ghost" size="icon" aria-haspopup="dialog" aria-label={t("Avisos de rutas", "Route notices") + (unread ? ` ? ${unread}` : "")}
           className="relative" onClick={() => setNoticesOpen(true)}><Bell />{!!unread && <Badge className="absolute -right-1 -top-1 h-4 min-w-4 px-1 text-[10px]">{unread}</Badge>}</Button></ActionTooltip>
       </div>
@@ -331,14 +367,34 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
         <Route className="size-4" /> <span>{link === null ? "Conductor sin vincular en Equipo." : "Sin rutas para este día."}</span>
         {previousRoute && <Button variant="outline" size="sm" onClick={() => changeDay(previousRoute)}>{t("Ver ruta anterior","View previous route")}</Button>}
       </div>}
-    {!future && totalStops > 0 && recorded && !recorded.error && <Card className="gap-2 border-border px-3 py-3 text-sm shadow-none">
-      <strong>{t("Entregadas", "Delivered")} · {deliveredCount}/{totalStops}</strong>
-      <Progress aria-label={t("Progreso de entregas", "Delivery progress")} value={100 * deliveredCount / totalStops} aria-valuetext={deliveredCount + " / " + totalStops} />
-    </Card>}
+    {!future && totalStops > 0 && recorded && !recorded.error && <div className={layout.progress}>
+      <Truck aria-hidden="true"/>
+      <div className="min-w-0 flex-1">
+        <span>{t("Entregadas","Delivered")}</span>
+        <div className="flex items-center gap-2">
+          <strong>{deliveredCount} / {totalStops}</strong>
+          <Progress className="min-w-0 flex-1" aria-label={t("Progreso de entregas","Delivery progress")} value={100*deliveredCount/totalStops}/>
+          <b>{Math.round(100*deliveredCount/totalStops)}%</b>
+        </div>
+      </div>
+      {routes.size===1&&receipt([...routes.keys()][0],[...routes.values()][0])}
+    </div>}
+    {!future && totalStops>0 && recorded && !recorded.error && <div role="group" aria-label={t("Filtrar paradas","Filter stops")} className={layout.tabs}>
+      {(["all","done","pending"] as const).map((key,i)=><Button key={key} size="sm"
+        className="h-auto min-h-11 min-w-0 flex-col gap-0 whitespace-normal px-1 text-xs"
+        variant={routeFilter===key?"default":"outline"} aria-pressed={routeFilter===key} onClick={()=>setRouteFilter(key)}>
+        {[<List key="all"/>,<CircleCheck key="done"/>,<Clock key="open"/>][i]}<span>{[t("Hoja de ruta","Route sheet"),t("Entregadas","Delivered"),t("Pendientes","Pending")][i]}
+        {" "}({[totalStops,deliveredCount,totalStops-deliveredCount][i]})</span>
+      </Button>)}
+    </div>}
+    {!future&&recorded&&!recorded.error&&totalStops>0&&((routeFilter==="done"&&!deliveredCount)||(routeFilter==="pending"&&deliveredCount===totalStops))&&<p role="status">{t("Sin paradas para este filtro","No stops for this filter")}</p>}
+    {startError&&<p role="alert">{startError}</p>}
     {activity?.day === day && activity.error && <p role="alert">No se pudo consultar la actividad de la ruta.</p>}
     {[...routes].map(([sheet, stops]) => {
       const nextStop = !future && recorded && !recorded.error
         ? stops.findIndex(({row_key}) => !deliveries.get(JSON.stringify([sheet,row_key]))?.outcome) : -1;
+      const started=activity?.day===day&&activity.rows.some(e=>e.sheet_id===sheet&&e.kind==="en_route");
+      const map=routes.size>1?routeMap(stops):null;
       const cards = stops.map((stop,index) => {
             const entry = stop.customer_id && stop.fields ? { internal_id: stop.customer_id, fields: stop.fields } : null;
             const name = entry ? customerName(entry) : stop.customer;
@@ -353,26 +409,23 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
             const status = outcomes[delivery?.outcome as keyof typeof outcomes] ??
               (state === "issue" ? t("Incidencia", "Incident") : ["rescheduled","en_route"].includes(state) ? activityLabels[state] : t("Pendiente", "Pending"));
             const next = index === nextStop;
-            return <Card key={stop.row_key} data-next={next} className="min-w-0 gap-0 border-border py-2.5 shadow-none data-[next=true]:border-emerald-500/60 data-[next=true]:bg-emerald-500/8" data-processed={Boolean(delivery?.outcome)}>
-              <CardContent className="min-w-0 space-y-1.5 px-3" style={delivery?.outcome ? { opacity: 0.87 } : undefined}>
-                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2">
-                  <div className="min-w-0">
-                    <h4 className="m-0 break-words text-sm font-semibold">{index + 1}. {name}</h4>
-                    {next && <Badge className="mt-1 border-transparent bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"><span aria-hidden="true" className="size-1.5 rounded-full bg-current motion-safe:animate-pulse motion-safe:[animation-duration:3s]" />{t("Próxima parada","Next stop")}</Badge>}
-                  </div>
-                  <DeliveryStatus state={state} label={status} />
+            return <Card key={stop.row_key} data-next={next} className={layout.card} data-processed={Boolean(delivery?.outcome)}>
+              <CardContent className={layout.stop}>
+                <span className={layout.number}>{index+1}</span>
+                <Button variant="secondary" className={layout.store} aria-label={t("Ficha del cliente","Customer card")+" · "+name} onClick={()=>setCustomer(stop)}><Store/></Button>
+                <div className={layout.info}>
+                  <h4>{name}</h4>
+                  {next&&<Badge className="border-transparent bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"><Navigation/>{t("Próxima parada","Next stop")}</Badge>}
+                  <p>{stop.invoice}</p>
+                  <p><MapPin/>{address||t("Dirección sin registrar","No address registered")}</p>
                 </div>
-                <p className="m-0 break-words text-xs text-muted-foreground">{stop.invoice}</p>
-                <div className="flex flex-wrap items-center justify-between gap-x-2">
-                  <p className="m-0 flex min-w-0 flex-1 items-start gap-1.5 break-words text-xs text-muted-foreground"><MapPin className="size-3.5 shrink-0" />{address || t("Dirección sin registrar","No address registered")}</p>
-                  <div className="ml-auto flex shrink-0 items-center" role="group" aria-label={t("Acciones de parada", "Stop actions")}>
-                    {address ? <ActionTooltip label={t("Navegar","Navigate")}><Button asChild variant="ghost" size="icon" className="size-11">
-                      <a aria-label={t("Navegar a", "Navigate to") + " " + name} href={navigationUrl(address)} target="_blank" rel="noreferrer"><MapPin /></a>
-                    </Button></ActionTooltip> : <Button variant="ghost" size="icon" className="size-11" disabled aria-label={t("Dirección sin registrar","No address registered")}><MapPin /></Button>}
-                    <ActionTooltip label={t("Ficha del cliente","Customer card")}><Button variant="ghost" size="icon" className="size-11" aria-label={t("Ficha del cliente", "Customer card") + " ? " + name} onClick={() => setCustomer(stop)}><Store /></Button></ActionTooltip>
-                    <ActionTooltip label={delivery?.outcome?t("Editar entrega","Edit delivery"):t("Entrega","Delivery")}><Button variant="outline" size="icon" className="size-11" data-register disabled={future}
-                      aria-label={(delivery?.outcome ? t("Editar entrega de", "Edit delivery for") : t("Registrar entrega de", "Record delivery for")) + " " + name} onClick={() => setEditing(stop)}><PackageCheck /></Button></ActionTooltip>
-                  </div>
+                <div className={layout.status} data-state={state}><DeliveryStatus state={state} label={status} expanded/></div>
+                <div className={layout.actions} role="group" aria-label={t("Acciones de parada","Stop actions")}>
+                    {address ? <ActionTooltip label={t("Navegar","Navigate")}><Button asChild variant="outline" size="sm" className="min-h-11">
+                      <a aria-label={t("Navegar a", "Navigate to") + " " + name} href={navigationUrl(address)} target="_blank" rel="noreferrer"><MapPin />{t("Mapa","Map")}</a>
+                    </Button></ActionTooltip> : <Button variant="ghost" size="icon" className="size-11" disabled aria-label={t("Dirección sin registrar","No address registered")}><MapPin />{t("Mapa","Map")}</Button>}
+                    <ActionTooltip label={delivery?.outcome?t("Editar entrega","Edit delivery"):t("Entrega","Delivery")}><Button variant="default" size="sm" className="min-h-11" data-register disabled={future}
+                      aria-label={(delivery?.outcome ? t("Editar entrega de", "Edit delivery for") : t("Registrar entrega de", "Record delivery for")) + " " + name} onClick={() => setEditing(stop)}><PackageCheck />{delivery?.outcome?t("Editar","Edit"):t("Entregar","Deliver")}</Button></ActionTooltip>
                 </div>
                 {event && <p className="m-0 text-xs text-muted-foreground">{activityLabels[event.kind] ?? event.kind} · {new Date(event.recorded_at).toLocaleString(locale)}</p>}
               </CardContent>
@@ -396,19 +449,22 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
       }
       const completed = renderStops(true);
       const pending = renderStops(false);
+      const filter=future||!recorded||recorded.error?"all":routeFilter;
+      if((filter==="done"&&!completed.length)||(filter==="pending"&&!pending.length))return null;
       return <section key={sheet} className="min-w-0 space-y-2">
-        <h3 className="m-0 flex items-center gap-2 text-sm font-semibold"><Route className="size-4" />{stops[0].route || t("Hoja de ruta", "Route sheet")} <Badge variant="secondary">{stops.length}</Badge></h3>
-        {!future&&<ExtraReceiptRouteSummary key={day+":"+sheet} companyId={companyId} day={day} sheet={sheet} revision={revision}
-          methods={payments} routePayments={stops.reduce<Record<string,number>>((byMethod,stop)=>{
-            const report=deliveries.get(JSON.stringify([sheet,stop.row_key]));
-            if(report?.payment&&report.amount!=null&&Number(report.amount)>0)
-              byMethod[report.payment]=(byMethod[report.payment]??0)+Math.round(Number(report.amount)*100);
-            return byMethod;
-          },{})}/>}
-        <div className="grid min-w-0 gap-2 lg:grid-cols-2">{pending}</div>
-        {completed.length > 0 && <DriverStopGroup label={`${t("Entregas completadas","Completed deliveries")} · ${groups.filter((group) => group.completed).reduce((count, group) => count + group.indexes.length,0)}`}>
+        <h3 className={routes.size===1?"sr-only":"m-0 flex items-center gap-2 text-sm font-semibold"}><Route className="size-4" />{stops[0].route || t("Hoja de ruta", "Route sheet")} <Badge variant="secondary">{stops.length}</Badge>
+          {routes.size>1&&map&&<Button asChild variant="outline" size="sm" className="ml-auto"><a href={map} target="_blank" rel="noreferrer"><MapPin/>{t("Ver mapa","View map")}</a></Button>}
+        </h3>
+        {routes.size>1&&!future&&recorded&&!recorded.error&&receipt(sheet,stops)}
+        {filter!=="done"&&<div className="grid min-w-0 gap-3">{pending}</div>}
+        {filter==="done"&&<div className="grid min-w-0 gap-3">{completed}</div>}
+        {filter==="all"&&completed.length > 0 && <DriverStopGroup label={`${t("Entregas completadas","Completed deliveries")} · ${groups.filter((group) => group.completed).reduce((count, group) => count + group.indexes.length,0)}`}>
           {completed}
         </DriverStopGroup>}
+        {day===currentDay&&activity?.day===day&&!activity.error&&filter!=="done"&&nextStop>=0&&
+          <Button className="mt-5 min-h-12 w-full text-base" disabled={starting||started} onClick={()=>void startRoute(sheet,stops[nextStop].row_key)}>
+            <Play/>{started?t("Ruta iniciada","Route started"):t("Iniciar ruta","Start route")}
+          </Button>}
       </section>;
     })}
     {!future && editing && <DeliveryEditor key={JSON.stringify([day,editing.sheet_id,editing.row_key])} companyId={companyId} day={day} stop={editing}
