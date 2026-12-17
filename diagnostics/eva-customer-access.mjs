@@ -32,7 +32,7 @@ select '${c}',k,l,s,jsonb_build_object('Name','Customer '||k,'Company Name','Cus
 from (values ('101','nj','alpha'),('102','nj','beta'),('201','nc','alpha'),('202','nc','beta'),('301',null,null)) as x(k,l,s);
 insert into public.customers(company_id,internal_id,location_key,sales_rep_key,fields) values ('${other}','101','nj','alpha','{"Name":"Foreign"}');
 insert into public.company_roles select gen_random_uuid(),'${c}',n,case when n='Owner' then 'owner' when n='Admin' then 'admin' else 'employee' end
-from unnest(array['Owner','Admin','Facturación','Cuentas por cobrar','Ventas General','Conductor','Operaciones','Vendedor','Subvendedor','Mixto','Sin cartera','Inactivo']) n;
+from unnest(array['Owner','Admin','Facturación','Cuentas por cobrar','Ventas General','Conductor','Operaciones','Secretaría','Despachos','Otros','Vendedor','Subvendedor','Mixto','Sin cartera','Inactivo']) n;
 insert into public.company_members(company_id,user_id,role_id,active,customer_location,sales_rep,additional_role_ids)
 select '${c}',gen_random_uuid(),id,name<>'Inactivo',l,case when name<>'Sin cartera' then 'alpha' end,
 case when name='Mixto' then array[(select id from public.company_roles where name='Subvendedor'),(select id from public.company_roles where name='Facturación')]
@@ -158,7 +158,7 @@ if(process.env.EVA_SCOPE_BROWSER){
  if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(base))throw Error('Local only');
  const browser=await chromium.launch({channel:'chrome',headless:true});
  try{
- for(const m of members.filter(m=>['Facturación','Conductor','Cuentas por cobrar','Ventas General','Subvendedor','Vendedor'].includes(m.role))){
+ for(const m of members.filter(m=>['Secretaría','Despachos','Operaciones','Otros','Facturación','Conductor','Cuentas por cobrar','Ventas General','Subvendedor','Vendedor'].includes(m.role))){
   await as(m);
   const ctx=await browser.newContext({serviceWorkers:'block'});
   try{
