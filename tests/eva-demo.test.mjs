@@ -24,11 +24,30 @@ test('Demo sessions have no production identity or operational grants',async t=>
  grant execute on function public.operational_write() to authenticated;`);
  const migration=readFileSync('supabase/migrations/20261217063000_eva_demo.sql','utf8');
  await exec(migration);await exec(migration);
+ const minimum=readFileSync('supabase/migrations/20261217073000_eva_demo_password_minimum.sql','utf8');
+ await exec(minimum);await exec(minimum);
  const admin=()=>exec(`reset role;set role authenticated;set request.jwt.claim.sub='${c}'`);
  const anonymous=()=>exec("reset role;set role anon;set request.jwt.claim.sub=''");
  const manage=(op,k=null,email=null,role=null,secret=null,expiry=null,company=c)=>one('select public.eva_demo_manage($1,$2,$3,$4,$5,$6,$7) v',[company,op,k,email,role,secret,expiry]);
  const enter=(email,pass=password)=>one('select public.eva_demo_enter($1,$2) v',[email,pass]);
  const check=(ticket,out=false)=>one('select public.eva_demo_session($1,$2) v',[ticket,out]);
+ await t.test('Demo creation and reset accept eight lowercase letters and reject seven',async()=>{
+  const email='minimum@example.test';
+  const letters=()=>Array.from(randomBytes(8),n=>String.fromCharCode(97+n%26)).join('');
+  const first=letters(),second=letters();
+  await admin();
+  await assert.rejects(manage('create',null,email,'Vendedor',first.slice(1)),/al menos 8 caracteres/);
+  const [{id}]=await manage('create',null,email,'Vendedor',first);
+  await anonymous();
+  const {ticket}=await enter(email,first);
+  await admin();
+  await assert.rejects(manage('password',id,null,null,second.slice(1)),/al menos 8 caracteres/);
+  await assert.rejects(manage('password',id,null,null,'á'.repeat(37)),/72 bytes/);
+  await manage('password',id,null,null,second);
+  await anonymous();
+  assert.equal(await check(ticket),null);
+  assert.equal((await enter(email,second)).role,'Vendedor');
+ });
  let previous;
  for(const [i,role] of ['Administrador','Vendedor','Subvendedor','Facturación','Cuentas por cobrar','Créditos y Retornos','Conductor','Despachos','Secretaría','Ventas General'].entries()){
   await t.test(role,async()=>{
