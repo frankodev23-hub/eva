@@ -112,6 +112,32 @@ test('Payment behavior in isolated PostgreSQL',async t=>{
   assert.equal(await refresh(),1);
   assert.equal((await detail()).behavior.reason,'conflict');
  });
+ await t.test('Financial guard repairs only the affected cached balance and leaves official records intact',async()=>{
+  const guard=(await readFile('supabase/migrations/20261217055000_eva_projection_guard.sql','utf8')).replaceAll('\r','');
+  await sql(`
+   alter table eva_sync.invoices add column run_id uuid;
+   alter table eva_sync.payments add column run_id uuid;
+   alter table eva_sync.payment_applications add column run_id uuid;
+   alter table eva_sync.credit_memos add column run_id uuid;
+   create table eva_sync.unapplied_payment_audit(company_id uuid,changed_at timestamptz,previous_state jsonb,new_state jsonb);
+   create function eva_sync.ev_numeric(text) returns numeric language sql as $$select $1::numeric$$;
+   create function private.eva_settlement_amount(text) returns numeric language sql as $$select $1::numeric$$;
+   create function eva_sync.document_excluded(uuid,text,text) returns boolean language sql as $$select false$$;
+   create function private.eva_balance_observation(uuid,text) returns jsonb language sql as $$
+     select jsonb_build_object('value',payload->>'balance','fresh',true) from eva_sync.customer_balances where company_id=$1 and customer_id=$2$$;
+   create function private.eva_search_fields(uuid,text,jsonb) returns jsonb language sql as $$
+     select jsonb_build_object('Balance',private.eva_balance_observation($1,$2)->'value')$$;`);
+  await sql(guard);await sql(guard);
+  await sql(`update private.eva_behavior_cache set metrics=metrics||'{"amount":123}' where customer_id='a';
+    update eva_sync.publication_pilot set run_id=gen_random_uuid() where source='payments';`);
+  assert.equal(await refresh(),1);
+  assert.equal((await one("select metrics->>'amount' amount from private.eva_behavior_cache where customer_id='a'")).amount,'-10');
+  assert.equal((await one("select recovered_at is not null ok from private.eva_projection_incidents where customer_id='a' and component='score/balance'")).ok,true);
+  assert.equal((await one("select payload->>'balance' amount from eva_sync.customer_balances where customer_id='a'")).amount,'-10');
+  assert.equal(await refresh(),0);
+  await sql(await readFile('diagnostics/eva-projection-guard-revert.sql','utf8'));
+  assert.equal(await refresh(),0);
+ });
  await t.test('A full directory has one card per customer without synthetic scores',async()=>{
   await sql(`insert into public.customers select '${c}','u'||i,'{}' from generate_series(1,4630) i;
    update private.eva_behavior_checkpoint set business_day=current_date-1`);
