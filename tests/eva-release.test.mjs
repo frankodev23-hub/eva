@@ -28,3 +28,14 @@ test('recibo idempotente y reanudable con escritura interrumpida',()=>{
  assert(save(dir,sha,{ci:true}));assert.deepEqual(JSON.parse(readFileSync(join(dir,sha+'.json'))),{ci:true});
  assert.throws(()=>save(dir,'../x',{}));
 });
+
+test('204 renders the same guarded transaction for both directions without connecting',async()=>{
+ const {database204}=await import('../scripts/eva-release.mjs');
+ assert.throws(()=>database204('other'));
+ const sql=database204('install');
+ assert.equal(sql.replace("if 'install'='install'","if 'revert'='install'"),database204('revert'));
+ assert.equal(sql.match(/^commit;$/gm)?.length,1);
+ assert.equal(sql.match(/^begin;$/gm)?.length,1);
+ for(const key of ['eva_behavior_reader_backup','eva_behavior_worker_backup','eva_queue_resume_backup','eva_client_scope','payment_behavior_version','Restore mismatch','pg_try_advisory_xact_lock'])assert(sql.includes(key));
+ assert(!/drop table|drop column|drop .* cascade/i.test(sql));
+});
