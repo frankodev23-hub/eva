@@ -16,6 +16,7 @@ import { Printer } from "lucide-react";
 
 export type DocumentContext = "general" | "billing" | "sales" | "collections";
 export type ExactDocument = {
+  balancePending?:boolean;
   id: string; kind: "invoice" | "credit"; number: string; date: string | null; due: string | null;
   customer: string; seller?: string | null; territory?: string | null; location?: string | null;
   status?: string | null; currency?: string | null; amount?: number | null; balance?: number | null;

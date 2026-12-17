@@ -1,4 +1,6 @@
 "use client";
+import { useFinancialRevision } from "./use-financial-revision";
+
 
 import { OpsLoader } from "./ops-loader";
 import { usePortalText } from "./account-menu";
@@ -31,11 +33,12 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
   const t = usePortalText();
   const kinds: Kind[] = driverStop ? baseKinds : [...baseKinds, "unappliedPayments"];
   const labels = { unappliedPayments: t("Pagos no aplicados (provisional)", "Unapplied payments (provisional)"), invoices: t("Facturas abiertas", "Open invoices"), credits: t("Créditos disponibles", "Available credits") };
-  const [reconciliation,setReconciliation] = useState<{official:number; calculated:number; difference:number}|null>(null);
+  const [reconciliation,setReconciliation] = useState<{official:number|null; calculated:number|null; difference:number|null; status?:string; observation?:{published:string|null;observed:string;publication:string;value:number|null}|null}|null>(null);
   const [operationalCredits, setOperationalCredits] = useState<number | null>(null);
   const [cached, setCached] = useState<Snapshot[]>([]);
   const [authorized, setAuthorized] = useState<boolean>();
   const [revision, setRevision] = useState(0);
+  const published=useFinancialRevision(companyId);
   const [errors, setErrors] = useState<Partial<Record<Kind | "general", string>>>({});
 
   useEffect(() => {
@@ -55,7 +58,7 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
         if (!controller.signal.aborted && !error) setOperationalCredits(operationalCreditTotal(data as CreditSnapshotDocument[] | null));
       });
     return () => controller.abort();
-  }, [compact, driverStop, companyId, customerId, revision]);
+  }, [compact, driverStop, companyId, customerId, revision,published]);
   useEffect(() => {
     const controller = new AbortController();
     if (day && sheet && row) {
@@ -89,12 +92,10 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
       }
     });
     return () => { current = false; };
-  }, [companyId, customerId, revision, day, sheet, row]);
+  }, [companyId, customerId, revision, day, sheet, row,published]);
 
-  const hasBalance = kinds.every((kind) => cached.some((snapshot) => snapshot.kind === kind));
-  const balance = reconciliation?.official != null ? money.format(reconciliation.official) : hasBalance ? money.format(cached.reduce((total, snapshot) =>
-    total + snapshot.documents.reduce((sum, document) => sum + document.cents, 0), 0) / 100) : "—";
-
+  const balance = reconciliation?.official != null ? money.format(reconciliation.official) : "—";
+  const observation=reconciliation?.observation;
   const pending = authorized === undefined && !errors.general;
   const dots = <span className={styles.loadingDots} role="status" aria-label={t("Cargando", "Loading")}><i /><i /><i /></span>;
   if (compact) return <div className={`${styles.financeIcons} eva-search-finances`}>
@@ -146,8 +147,15 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
       <FinanceIndicators values={pending ? [dots,dots,dots] : [denied ? "—" : balance,total("invoices"),
         denied || operationalCredits == null ? "—" : money.format(operationalCredits / 100)]}/>
       {denied ? <p className={cardStyles.note}>{t("Saldos fuera de tu asignación.", "Balances outside your assignment.")}</p> : <>
-        {reconciliation?.official == null && hasBalance && <small className={cardStyles.note}>{t("Balance calculado con los documentos disponibles.", "Balance calculated from available documents.")}</small>}
-        {reconciliation?.difference != null && <small className={cardStyles.note}>{t("Diferencia provisional", "Provisional difference")}: {money.format(reconciliation.difference)} · {t("Calculado", "Calculated")}: {money.format(reconciliation.calculated)}</small>}
+        {observation?.observed && <small className={cardStyles.note} title={observation.publication}>
+          NetSuite · {t("Corte","Cutoff")} {new Date(observation.published??observation.observed).toLocaleString()}
+          {reconciliation?.official==null&&observation.value!=null?" · "+t("Histórico","Historical")+" "+money.format(observation.value):""}
+        </small>}
+        {reconciliation?.status!=="agrees" && <small className={cardStyles.note}>
+          {t("Conciliación pendiente","Reconciliation pending")}
+          {reconciliation?.calculated!=null&&<> · {t("Documentos","Documents")}: {money.format(reconciliation.calculated)}</>}
+          {reconciliation?.difference!=null&&<> · {t("Diferencia","Difference")}: {money.format(reconciliation.difference)}</>}
+        </small>}
         {cached.some((report)=>report.kind === "credits") && <p className={cardStyles.note}>
           {t("Créditos abiertos contables", "Accounting open credits")} · {total("credits")}</p>}
         {!!payment?.documents.length && <section>

@@ -1,4 +1,6 @@
 "use client";
+import { useFinancialRevision } from "./use-financial-revision";
+
 
 import { OpsLoader } from "./ops-loader";
 import {useCardObservation} from "./use-card-observation";
@@ -110,6 +112,7 @@ async function readObservations(companyId:string,customers:string[],signal?:Abor
 
 function useObservations(companyId:string,customerIds:string[],revision?:string) {
   const ids=JSON.stringify(customerIds);
+  const epoch=useFinancialRevision(companyId,customerIds.length>0,"invoices,openInvoices,customerBalances");
   const key=JSON.stringify([companyId,ids]);
   const [result,setResult]=useState<{key:string;rows?:Record<string,FinancialObservation>;error?:boolean}>();
   useEffect(()=>{
@@ -118,7 +121,7 @@ function useObservations(companyId:string,customerIds:string[],revision?:string)
       .then(rows=>{if(!controller.signal.aborted)setResult({key,rows});})
       .catch(()=>{if(!controller.signal.aborted)setResult({key,error:true});});
     return ()=>controller.abort();
-  },[companyId,ids,key,revision]);
+  },[companyId,ids,key,revision,epoch]);
   return result?.key===key?result:undefined;
 }
 
@@ -142,6 +145,7 @@ function FinancialExposure({metrics,limited}:{metrics:FinancialObservation|null|
 
 function useScore(companyId:string,customer:string|null,state:CustomerStatus="active",page=0,search="",revision?:string): {data?:Result;error?:string}|undefined {
   const [query,setQuery]=useState<{key:string;data?:Result;error?:string}>();
+  const epoch=useFinancialRevision(companyId);
   const key=JSON.stringify([companyId,customer,state,page,search]);
   useEffect(()=>{
     if(!supabase)return;
@@ -151,7 +155,7 @@ function useScore(companyId:string,customer:string|null,state:CustomerStatus="ac
         if(!controller.signal.aborted)setQuery({key,data:error?undefined:data,error:error?(error.code||"query_failed"):undefined});
       });
     return ()=>controller.abort();
-  },[key,companyId,customer,state,page,search,revision]);
+  },[key,companyId,customer,state,page,search,revision,epoch]);
   return !supabase?{error:"offline"}:query?.key===key?query:undefined;
 }
 
