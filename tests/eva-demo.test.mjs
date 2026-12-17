@@ -24,6 +24,7 @@ test('Demo sessions have no production identity or operational grants',async t=>
  grant execute on function public.operational_write() to authenticated;`);
  const migration=readFileSync('supabase/migrations/20261217063000_eva_demo.sql','utf8');
  await exec(migration);await exec(migration);
+ await exec(readFileSync('supabase/migrations/20261217090200_eva_demo_session_log.sql','utf8'));
  const minimum=readFileSync('supabase/migrations/20261217073000_eva_demo_password_minimum.sql','utf8');
  await exec(minimum);await exec(minimum);
  const admin=()=>exec(`reset role;set role authenticated;set request.jwt.claim.sub='${c}'`);
@@ -84,6 +85,14 @@ test('Demo sessions have no production identity or operational grants',async t=>
  await exec('reset role');
  assert.equal(await one('select count(*)::int v from public.invoices'),0);
  assert.equal(await one('select count(*)::int v from public.company_members'),1);
+ await exec("reset role");
+ await t.test('Guest audit stores access events without session secrets and denies direct reads',async()=>{
+   assert.equal(await one("select count(distinct kind)::int v from private.eva_demo_access_log where kind in ('login','closed')"),2);
+   assert.equal(await one("select count(*)::int v from information_schema.columns where table_name='eva_demo_access_log' and column_name ~ 'hash|password|secret|ticket'"),0);
+   await anonymous();
+   await assert.rejects(exec('select * from private.eva_demo_access_log'));
+   await exec("reset role");
+ });
  await exec(readFileSync('diagnostics/eva-demo-revert.sql','utf8'));
  }finally{await db.close()}
 });

@@ -26,10 +26,32 @@ test('Oldest outstanding invoice precedes pagination and payment scores enforce 
  `);
  const sql=readFileSync('supabase/migrations/20261217083000_eva_catalog_age.sql','utf8');
  await db.exec(sql);await db.exec(sql);
+ await db.exec(`
+ create schema eva_sync;
+ create table eva_sync.publication_pilot(company_id uuid,source text,run_id int,published_at timestamptz);
+ create table eva_sync.open_balance_seen(company_id uuid,source text,last_seen_run int,internal_id text,amount_remaining text);
+ create table eva_sync.invoices(company_id uuid,internal_id text,payload jsonb);
+ create table eva_sync.document_exclusions(company_id uuid,document_type text,internal_id text);
+ create function private.eva_customer_history_date(text) returns date language sql as $$select $1::date$$;
+ create function private.eva_settlement_amount(text) returns numeric language sql as $$select $1::numeric$$;
+ create function eva_sync.ev_numeric(text) returns numeric language sql as $$select $1::numeric$$;
+ insert into eva_sync.publication_pilot values ('${company}','openInvoices',2,now());
+ insert into eva_sync.invoices select company_id,internal_id,jsonb_build_object('customer_id',internal_id,'amount_remaining','10','currency','USD','status','Open','due_date',(now() at time zone 'America/New_York')::date-internal_id::integer) from customers;
+ insert into eva_sync.open_balance_seen select company_id,'openInvoices',case when internal_id='30' then 1 else 2 end,internal_id,'10' from customers;
+ truncate public.eva_transaction_archive;
+ `);
+ await db.exec(readFileSync('supabase/migrations/20261217090300_eva_portfolio_open_invoices.sql','utf8'));
  const page=async(desc,n)=>(await db.query("select internal_id from eva_catalog_seller_age($1,'',$2,'','',0,0,'all',$3)",[company,n,desc])).rows.map(x=>x.internal_id);
  assert.equal((await page(true,0))[0],'29');
  assert.equal((await page(false,0))[0],'1');
  for(const desc of [true,false])assert.equal((await page(desc,1)).at(-1),'30');
+ const overdue=async days=>(await db.query("select internal_id from eva_catalog_seller($1,'',0,'','',$2,0,'all')",[company,days])).rows;
+ assert.equal((await overdue(8)).length,22);
+ assert.equal((await overdue(31)).length,0);
+ await db.exec("update eva_sync.invoices set payload=payload||'{\"status\":\"Paid in Full\"}' where internal_id='29'; update eva_sync.open_balance_seen set amount_remaining='0' where internal_id='28'; insert into eva_sync.document_exclusions values ('"+company+"','invoice','27')");
+ assert.equal((await overdue(8)).length,19);
+ await db.exec("update eva_sync.publication_pilot set published_at=now()-interval '31 minutes'");
+ await assert.rejects(overdue(1),{code:'P0484'});
  const scores=async role=>{
    await db.query("select set_config('test.role',$1,false)",[role]);
    return (await db.query("select eva_catalog_payment_scores($1,array['1','31'])->'scores' s",[company])).rows[0].s;

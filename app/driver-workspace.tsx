@@ -9,7 +9,7 @@ import { supabase, message } from "./client";
 import { submitEvent } from "./retry-event";
 import { groupSellerStops } from "./seller-delivery-stops";
 import { ExtraReceiptForm, ExtraReceiptRouteSummary } from "./driver-extra-receipts";
-import { Bell, CalendarDays, Camera, ChevronDown, ChevronLeft, ChevronRight, Eye, LoaderCircle, MapPin, MessageCircle, MessageSquare, PackageCheck, Paperclip, Phone, RefreshCw, Route, Store, Truck, X } from "lucide-react";
+import { CalendarDays, Camera, ChevronDown, ChevronLeft, ChevronRight, Eye, LoaderCircle, MapPin, MessageCircle, MessageSquare, PackageCheck, Paperclip, Phone, RefreshCw, Route, Store, Truck, X } from "lucide-react";
 import { enUS, es } from "react-day-picker/locale";
 import { DatePicker, DateTimePicker } from "./ui/date-picker";
 import { FinancialStatusBadge } from "./financial-status-badge";
@@ -147,7 +147,7 @@ function weekStart(day: string) {
   return shiftDay(day, -((date.getUTCDay() + 6) % 7));
 }
 
-export function DriverWorkspace({ companyId, account }: { companyId: string; account: string | null }) {
+export function DriverWorkspace({ companyId, account,inbox:noticesOpen=false,closeInbox }: { inbox?:boolean;closeInbox?:()=>void;companyId: string; account: string | null }) {
   const t = usePortalText();
   const [day, setDay] = useState(today);
   const [link, setLink] = useState<string | null>();
@@ -162,7 +162,8 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
   const [calendarMonth, setCalendarMonth] = useState(() => monthStart(day));
   const [notices, setNotices] = useState<RouteNotice[]>([]);
   const [noticeError, setNoticeError] = useState(false);
-  const [noticesOpen, setNoticesOpen] = useState(false);
+  const [noticePage,setNoticePage]=useState(0);
+  const [noticeTotal,setNoticeTotal]=useState(0);
   const currentDay = today();
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get("day");
@@ -195,6 +196,9 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
     rows.push(stop);
     routes.set(stop.sheet_id, rows);
   }
+  const workspace=useRef<HTMLElement>(null);
+  const [selectedSheet,selectSheet]=useState("");
+  const [confirmed,setConfirmed]=useState<string[]>([]);
   const [starting,setStarting]=useState(false);
   const [startError,setStartError]=useState("");
   async function startRoute(sheet:string,row:string){
@@ -202,13 +206,14 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
     try{
       const {error}=await submitEvent(supabase!,"eva_route_start",{c:companyId,d:day,s:sheet,r:row});
       if(error)throw error;
+      setConfirmed(old=>[...old,JSON.stringify([day,sheet])]);
       setRevision(value=>value+1);
       showOperationNotice(t("Ruta iniciada","Route started"));
     }catch{setStartError(t("No se pudo confirmar el inicio. Actualiza la ruta.","Could not confirm start. Refresh the route."))}
     finally{setStarting(false)}
   }
   const [routeFilter,setRouteFilter]=useState<"all"|"done"|"pending">("all");
-  useEffect(()=>setRouteFilter("all"),[day]);
+  useEffect(()=>{setRouteFilter("all");selectSheet("")},[day]);
   const totalStops = current?.stops.length ?? 0;
   const deliveredCount = current?.stops.filter(({sheet_id,row_key}) =>
     deliveries.get(JSON.stringify([sheet_id,row_key]))?.outcome === "delivered").length ?? 0;
@@ -225,13 +230,14 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
   }, []);
   useEffect(() => {
     const controller = new AbortController();
-    void supabase!.rpc("eva_route_notices", { c: companyId }).abortSignal(controller.signal).then(({data,error}) => {
+    if(!noticesOpen){setNoticePage(0);return}
+    void supabase!.rpc("eva_driver_inbox", { c: companyId,page_number:noticePage }).abortSignal(controller.signal).then(({data,error}) => {
       if (controller.signal.aborted) return;
       setNoticeError(Boolean(error));
-      if (!error) setNotices(data ?? []);
+      setNotices(error?[]:data?.rows??[]);setNoticeTotal(error?0:data?.total??0);
     });
     return () => controller.abort();
-  }, [companyId, revision]);
+  }, [companyId, revision,noticesOpen,noticePage]);
 
   useEffect(() => {
     if (future) return;
@@ -282,7 +288,30 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
         navigationUrl(addresses.at(-1)!)+(addresses.length>1?"&waypoints="+encodeURIComponent(addresses.slice(0,-1).join("|")):""):null;
     return map&&map.length<2000?map:null;
   }
-  const fullMap=routes.size===1?routeMap([...routes.values()][0]):null;
+  const candidates=!future&&recorded&&!recorded.error?[...routes].flatMap(([id,stops])=>{
+    const stop=stops.find(item=>!deliveries.get(JSON.stringify([id,item.row_key]))?.outcome);
+    if(!stop)return [];
+    const started=confirmed.includes(JSON.stringify([day,id]))||
+      (activity?.day===day&&activity.rows.some(e=>e.sheet_id===id&&e.kind==="en_route"));
+    return [{id,stop,started}];
+  }):[];
+  const active=candidates.find(x=>x.id===selectedSheet)??candidates.find(x=>x.started)??candidates[0];
+  const fullMap=routeMap(routes.get(active?.id??"")??[...routes.values()][0]??[]);
+  const canShowStart=day===currentDay&&activity?.day===day&&!activity.error&&!!active;
+  useEffect(()=>{
+    const element=workspace.current;
+    if(!element||!canShowStart)return;
+    function position(){
+      const bounds=element!.getBoundingClientRect();
+      element!.style.setProperty("--route-left",bounds.left+"px");
+      element!.style.setProperty("--route-width",bounds.width+"px");
+    }
+    position();
+    const observer=new ResizeObserver(position);
+    observer.observe(element);
+    window.addEventListener("resize",position);
+    return ()=>{observer.disconnect();window.removeEventListener("resize",position)};
+  },[canShowStart]);
   function receipt(sheet:string,stops:RouteStop[]){
     return <ExtraReceiptRouteSummary key={day+":"+sheet} companyId={companyId} day={day} sheet={sheet} revision={revision}
           methods={payments} routePayments={stops.reduce<Record<string,number>>((byMethod,stop)=>{
@@ -292,8 +321,7 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
             return byMethod;
           },{})}/>;
   }
-  const unread = notices.filter((notice) => !notice.read_at).length;
-  return <section className={`${layout.route} min-w-0 space-y-4 ${driverControls}`}>
+  return <section ref={workspace} data-docked={canShowStart} className={`${layout.route} min-w-0 space-y-4 ${driverControls}`}>
     <div className={layout.head}>
       <h2 className="m-0 flex items-center gap-2 whitespace-nowrap text-lg font-semibold"><Truck className="size-5" />{t("Mi ruta", "My route")}</h2>
       <div className="flex items-center gap-1">
@@ -327,12 +355,10 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
         <ActionTooltip label={t("Día siguiente", "Next day")}><Button variant="ghost" size="icon" aria-label={t("Día siguiente", "Next day")} onClick={() => changeDay(shiftDay(day,1))}><ChevronRight /></Button></ActionTooltip>
       </div>
       <div className="flex items-center gap-1">
-        {fullMap?<Button asChild variant="outline" size="sm"><a href={fullMap} target="_blank" rel="noreferrer"><MapIcon/>{t("Ver mapa","View map")}</a></Button>:routes.size<=1&&<Button variant="outline" disabled size="sm"><MapIcon/>{t("Ver mapa","View map")}</Button>}
-        <ActionTooltip label={t("Avisos de rutas", "Route notices")}><Button variant="ghost" size="icon" aria-haspopup="dialog" aria-label={t("Avisos de rutas", "Route notices") + (unread ? ` ? ${unread}` : "")}
-          className="relative" onClick={() => setNoticesOpen(true)}><Bell />{!!unread && <Badge className="absolute -right-1 -top-1 h-4 min-w-4 px-1 text-[10px]">{unread}</Badge>}</Button></ActionTooltip>
+        {fullMap?<Button asChild variant="outline" size="sm"><a aria-label={t("Ver mapa","View map")} href={fullMap} target="_blank" rel="noreferrer"><MapIcon/><span className={layout.mapText}>{t("Ver mapa","View map")}</span></a></Button>:<Button aria-label={t("Ver mapa","View map")} variant="outline" disabled size="sm"><MapIcon/><span className={layout.mapText}>{t("Ver mapa","View map")}</span></Button>}
       </div>
     </div>
-    {noticesOpen && <DriverPanel title={t("Avisos de rutas", "Route notices")} onClose={() => setNoticesOpen(false)}>
+    {noticesOpen && <DriverPanel title={t("Avisos de rutas", "Route notices")} onClose={() => closeInbox?.()}>
       <div className="min-h-0 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-sm">
       {noticeError && <p role="status">{t("No se pudieron cargar los avisos.", "Route notices could not be loaded.")}</p>}
       {!noticeError && !notices.length && <p>{t("No hay avisos de ruta.", "No route notices.")}</p>}
@@ -341,17 +367,18 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
           data-unread={!notice.read_at} onClick={async () => {
         if (notice.event === "cancelled" || notice.event === "reassigned") setCancelled(notice);
         else changeDay(notice.day);
-        setNoticesOpen(false);
+        closeInbox?.();
         if (notice.read_at) return;
         const { error } = await supabase!.rpc("eva_read_route_notice", { c: companyId, notice_id: notice.id });
         if (error) setNoticeError(true);
-        else setNotices((previous) => previous.map((item) => item.id === notice.id ? { ...item, read_at: new Date().toISOString() } : item));
+        else {window.dispatchEvent(new Event("eva-route-notice-change"));setNotices((previous) => previous.map((item) => item.id === notice.id ? { ...item, read_at: new Date().toISOString() } : item));}
       }}>
         <Route /><span>{notice.event === "assigned" ? t("Asignada", "Assigned") : notice.event === "cancelled" ? t("Cancelada", "Cancelled")
           : notice.event === "reassigned" ? t("Reasignada", "Reassigned") : t("Actualizada", "Updated")} · {notice.route}</span>
         <small>{dayLabel.format(new Date(notice.day + "T00:00:00Z"))}
           {!["cancelled","reassigned"].includes(notice.event) && <> · {notice.stops} {t("paradas", "stops")}</>}</small>
       </Button></li>)}</ul>
+      {noticeTotal>40&&<div className="flex justify-between"><Button disabled={!noticePage} onClick={()=>setNoticePage(n=>n-1)}>Anterior</Button><Button disabled={(noticePage+1)*40>=noticeTotal} onClick={()=>setNoticePage(n=>n+1)}>Siguiente</Button></div>}
       </div>
     </DriverPanel>}
     {cancelled && <DriverPanel title={cancelled.event === "cancelled" ? t("Ruta cancelada", "Route cancelled") : t("Ruta reasignada", "Route reassigned")}
@@ -391,9 +418,7 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
     {startError&&<p role="alert">{startError}</p>}
     {activity?.day === day && activity.error && <p role="alert">No se pudo consultar la actividad de la ruta.</p>}
     {[...routes].map(([sheet, stops]) => {
-      const nextStop = !future && recorded && !recorded.error
-        ? stops.findIndex(({row_key}) => !deliveries.get(JSON.stringify([sheet,row_key]))?.outcome) : -1;
-      const started=activity?.day===day&&activity.rows.some(e=>e.sheet_id===sheet&&e.kind==="en_route");
+      const nextStop = active?.id===sheet?stops.indexOf(active.stop):-1;
       const map=routes.size>1?routeMap(stops):null;
       const cards = stops.map((stop,index) => {
             const entry = stop.customer_id && stop.fields ? { internal_id: stop.customer_id, fields: stop.fields } : null;
@@ -461,12 +486,17 @@ export function DriverWorkspace({ companyId, account }: { companyId: string; acc
         {filter==="all"&&completed.length > 0 && <DriverStopGroup label={`${t("Entregas completadas","Completed deliveries")} · ${groups.filter((group) => group.completed).reduce((count, group) => count + group.indexes.length,0)}`}>
           {completed}
         </DriverStopGroup>}
-        {day===currentDay&&activity?.day===day&&!activity.error&&filter!=="done"&&nextStop>=0&&
-          <Button className="mt-5 min-h-12 w-full text-base" disabled={starting||started} onClick={()=>void startRoute(sheet,stops[nextStop].row_key)}>
-            <Play/>{started?t("Ruta iniciada","Route started"):t("Iniciar ruta","Start route")}
-          </Button>}
       </section>;
     })}
+    {canShowStart&&active&&<div className={layout.dock}>
+      {candidates.length>1&&<select aria-label={t("Ruta para iniciar","Route to start")} value={active.id} disabled={starting} onChange={e=>selectSheet(e.target.value)}>
+        {candidates.map(({id,stop},i)=><option key={id} value={id}>{i+1} · {stop.route||stop.customer}</option>)}
+      </select>}
+      <Button className="min-h-12 w-full text-base" disabled={starting||active.started}
+        onClick={()=>void startRoute(active.id,active.stop.row_key)}>
+        <Play/>{active.started?t("Ruta iniciada","Route started"):starting?t("Iniciando…","Starting…"):t("Iniciar ruta","Start route")}
+      </Button>
+    </div>}
     {!future && editing && <DeliveryEditor key={JSON.stringify([day,editing.sheet_id,editing.row_key])} companyId={companyId} day={day} stop={editing}
       onClose={() => setEditing(undefined)} onExtraSaved={() => setRevision(value=>value+1)} onSave={() => { setEditing(undefined); setRevision((value) => value + 1); }} />}
     {customer && <DriverStopCard companyId={companyId} day={day} stop={customer} defaultNANP={account === "5616726"} onClose={() => setCustomer(undefined)} />}

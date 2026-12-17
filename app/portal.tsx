@@ -283,6 +283,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
   const [editingMember, setEditingMember] = useState<string>();
   const [teamSearch, setTeamSearch] = useState("");
   const [teamStatus, setTeamStatus] = useState("all");
+  const [routeInbox,setRouteInbox]=useState(false);
   const [employeePanel, setEmployeePanel] = useState<"drivers" | "billing" | "credits" | "customers" | "receivables" | "agenda" | "notifications" | "visits" | "sales-visits" | "deliveries" | "dispatch" | "seller-route" | "seller-deliveries">();
   useEffect(() => {
     const destination = new URLSearchParams(window.location.search).get("eva");
@@ -454,7 +455,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       canManage={access === "owner" || access === "admin"} onClose={() => setChat(false)} onChange={() => setSyncRevision((value) => value + 1)} />}</>;
   const isAdmin = access === "owner" || access === "admin";
   const master = syncSlot && current?.active && createPortal(<>
-    <NotificationBell company={id} onOpen={() => isAdmin ? setPanel("notifications") : setEmployeePanel("notifications")} />
+    <NotificationBell company={id} onRoutes={driverRole&&!isAdmin?()=>{setEmployeePanel("deliveries");setRouteInbox(true)}:undefined} onOpen={() => isAdmin ? setPanel("notifications") : setEmployeePanel("notifications")} />
   </>, syncSlot);
   if (access !== "owner" && access !== "admin") {
     if (access !== "employee" || !current?.active) return <p>Sin acceso activo.</p>;
@@ -501,7 +502,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       </RoleNavigation>;
       return <>
         {search}
-        {syncSlot && createPortal(<>{personal && <NotificationBell company={id} onOpen={() => setEmployeePanel("notifications")} />}</>, syncSlot)}
+        {syncSlot && createPortal(<>{(personal||driverRole) && <NotificationBell company={id} onRoutes={driverRole&&!isAdmin?()=>{setEmployeePanel("deliveries");setRouteInbox(true)}:undefined} onOpen={() => setEmployeePanel("notifications")} />}</>, syncSlot)}
         {navigation && createPortal(sellerMenu, navigation)}
         <div className={personal ? "eva-field-workspace" : undefined}>
           <div className="eva-field-content">
@@ -510,7 +511,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
               showBilling ? <Billing company={company} user={session.user.id} token={session.access_token} territory={current.customer_location} active /> :
               showCredits ? <CreditWorkspace companyId={id} token={session.access_token} userLocation={current.customer_location} /> :
               showCollections ? <ReceivablesDashboard key={id} companyId={id} revision={syncRevision} scoped assignedLocations={employeeLocations} operator={receivablesOperator} /> :
-              showDriver ? <DriverWorkspace companyId={id} account={company.netsuite_account} /> :
+              showDriver ? <DriverWorkspace inbox={routeInbox} closeInbox={()=>setRouteInbox(false)} companyId={id} account={company.netsuite_account} /> :
               showDispatch ? <LogisticsCenter companyId={id} locations={employeeLocations} management={false} /> :
               showNotices ? <Notifications key={portfolioKey} company={id} sellerAccount={personal ? company.netsuite_account : undefined} /> :
               personal && (!current.sales_rep?.trim() || !employeeLocations.length)
@@ -575,7 +576,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       {creditRole && <div hidden={activePanel !== "credits"}><CreditWorkspace key={id} companyId={id} token={session.access_token}
         userLocation={current?.customer_location} /></div>}
       {collectionRole && activePanel === "receivables" && <ReceivablesDashboard key={id} revision={syncRevision} companyId={id} scoped assignedLocations={employeeLocations} operator={receivablesOperator} />}
-      {activePanel === "deliveries" && <DriverWorkspace key={id} companyId={id} account={company.netsuite_account} />}
+      {activePanel === "deliveries" && <DriverWorkspace inbox={routeInbox} closeInbox={()=>setRouteInbox(false)} key={id} companyId={id} account={company.netsuite_account} />}
       {activePanel === "drivers" && <LogisticsCenter companyId={id} locations={employeeLocations} management={false} billing />}
       {activePanel === "dispatch" && <LogisticsCenter key={id} companyId={id} locations={employeeLocations} management={false} />}
       {activePanel === "visits" && <SalesDashboard companyId={id} cad={company.netsuite_account === "5616726"} revision={syncRevision} />}

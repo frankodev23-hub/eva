@@ -38,7 +38,7 @@ export function DemoGuests({company}:{company:string}){
  }
  return <details className="eva-guests" onToggle={e=>{if(e.currentTarget.open&&!rows)void run("list")}}>
   <summary>Usuarios invitados</summary>
-  <p>Acceso separado en <a href="/demo" target="_blank" rel="noreferrer">EVA Demo</a>. No se envían invitaciones por correo.</p>
+  <p>Acceso Demo a datos reales pendiente de validación. Las cuentas invitadas no tienen permisos productivos.</p>
   <p role="status">{status}</p>
   {rows&&<>
    <form key={(editing?.id??"new")+reset} onSubmit={save}>

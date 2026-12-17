@@ -149,7 +149,10 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
     }).abortSignal(signal) : generic(pageNumber);
     const result=await request(page);
     if(signal.aborted)return;
-    if(result.error)throw new Error(result.error.message);
+    if(result.error){
+      setCustomers([]);
+      throw new Error(result.error.code==="P0484"?"Pendiente de actualización de facturas abiertas":result.error.message);
+    }
     setCustomers((result.data??[]) as Customer[]);
     setLoaded(true);
   }, [id, search, page, shared, filters, mode, overdueDays,filterStatus,customerStatus,mask,pref.key,prefKey,ageOrder]);
@@ -299,7 +302,7 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
       }}>
         <Input type="search" aria-label={t("Buscar cliente","Search customers")} placeholder={t("Buscar cliente","Search customer")}
           value={query} onChange={(event)=>setQuery(event.target.value)} maxLength={120} className="min-w-0" />
-        <Button type="submit" variant="outline" size="icon" className="size-10 border-border" disabled={busy} aria-label={t("Buscar cliente","Search customers")}><Search /></Button>
+        <Button type="submit" variant="outline" size="icon" className="eva-customer-search-icon size-10 border-border" disabled={busy} aria-label={t("Buscar cliente","Search customers")}><Search /></Button>
       </form>
       <Button type="button" variant="outline" className="min-h-10 border-border" onClick={()=>{
         setFilterDraft({route:filters.route,terms:filters.terms,overdue:overdueDays,sort:customerTableSort});setFiltersOpen(true);
@@ -325,7 +328,7 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
         <form className="flex min-w-0 flex-1 items-center gap-2" onSubmit={event=>{event.preventDefault();setDetail(undefined);setSearch(query.trim());setPage(0);}}>
           <Input type="search" aria-label={t("Buscar cliente","Search customers")} value={query} maxLength={120}
             onChange={event=>setQuery(event.target.value)} placeholder={t("Nombre, ruta o teléfono","Name, route or phone")} />
-          <ActionTooltip label={t("Buscar","Search")}><Button type="submit" variant="ghost" size="icon" disabled={busy} aria-label={t("Buscar","Search")}><Search/></Button></ActionTooltip>
+          <ActionTooltip label={t("Buscar","Search")}><Button type="submit" variant="ghost" size="icon" className="eva-customer-search-icon" disabled={busy} aria-label={t("Buscar","Search")}><Search/></Button></ActionTooltip>
         </form>
         <Sheet open={businessFiltersOpen} onOpenChange={setBusinessFiltersOpen}>
           <Button type="button" variant="outline" className="md:hidden" onClick={()=>setBusinessFiltersOpen(true)}><SlidersHorizontal/>{t("Filtros","Filters")}</Button>
@@ -342,7 +345,7 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
     }}>
       <label>Buscar<input type="search" value={query} maxLength={120} onChange={(event) => setQuery(event.target.value)}
         placeholder="Nombre, ruta o teléfono" /></label>
-      <ActionTooltip label="Buscar cliente"><button className="secondary" disabled={busy} aria-label="Buscar cliente"><Icon name="search" /></button></ActionTooltip>
+      <ActionTooltip label="Buscar cliente"><button className="secondary eva-customer-search-icon" disabled={busy} aria-label="Buscar cliente"><Icon name="search" /></button></ActionTooltip>
     </form>
     <div className={styles.filters}>
       {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).map((key) => <label key={key}>{(key === "location" ? t("Locación", "Location") : key === "route" ? t("Ruta", "Route") : key === "seller" ? t("Vendedor", "Sales rep") : t("Términos de pago", "Payment terms"))}
@@ -361,7 +364,7 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
     </>}
     {paging && <Loading>Cargando clientes…</Loading>}
     {!paging && listError && <div className="flex flex-wrap items-center gap-2 text-sm" role="alert">
-      {t("No se pudo consultar la lista de clientes.","Could not load the customer list.")}
+      {listError.includes("Pendiente de actualización")?t("Facturas abiertas pendientes de actualización. Reintenta en unos minutos.","Open invoices are awaiting an update. Try again in a few minutes."):t("No se pudo consultar la lista de clientes.","Could not load the customer list.")}
       <Button type="button" variant="outline" size="sm" className="border-border" onClick={()=>setListRetry(value=>value+1)}>{t("Reintentar","Retry")}</Button>
     </div>}
     <div className={mode!=="sales" && highlighted ? "eva-workbench-pair eva-workbench-directory" : undefined}>
