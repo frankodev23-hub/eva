@@ -104,7 +104,7 @@ export async function coordinatedRecovery(db,read,c,h,zeroRun,balanceRun){
  await sql(`update eva_sync.customer_balances set payload=jsonb_set(payload,'{balance}','"0"');
    update eva_sync.invoices set payload=jsonb_set(payload,'{transaction_date}',to_jsonb((current_date-160)::text))
    where payload->>'customer_id'='20';
-   update private.eva_open_cert_schedule set seeded_day=current_date-1`);
+   update private.eva_open_cert_schedule set seeded_day=seeded_day-1`);
  await next();
  assert.equal(await step(),2);
  assert.equal((await snapshot()).activity_state,'inactive');

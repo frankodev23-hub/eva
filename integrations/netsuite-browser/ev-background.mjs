@@ -6,7 +6,7 @@ import {historyStep} from './ev-auto-history.mjs';
 import {cadOpenInvoicePolicy,invoiceControlBudgetMs,prepareDocumentaryReconciliation} from './ev-open-invoice-certification.mjs';
 import {openConsensus,retryNavigation} from './ev-open-consensus.mjs';
 import {parseCsv,parseUnapplied,parseOpenDocuments,validateEvCsv} from './ev-csv.mjs';
-import {nextBackgroundSource,nextDue,intervals,financialSources,backgroundSources,financialTurn,reconciliationSources} from './ev-scheduler.mjs';
+import {captureIdControl,nextBackgroundSource,nextDue,intervals,financialSources,backgroundSources,financialTurn,reconciliationSources} from './ev-scheduler.mjs';
 import {syncDeletedRecords} from './ev-deleted-records.mjs';
 export function installBackground(download, probeSession) {
  const key='evBackground', authKey='evBackgroundAuth', alarm='ev-sync-pilot';
@@ -287,6 +287,7 @@ export function installBackground(download, probeSession) {
   if(!pendingCertification){
    certificationProbeDue=Date.now()+300000;
    const attempt=await rpc(a,'eva_open_cert_claim',{c:a.company,h:holder},2500);
+   await mutate(v=>({...v,financeProbe:{at:Date.now(),accepted:Boolean(attempt)},financialProgress:{...(v.financialProgress?.company===a.company?v.financialProgress:{}),company:a.company,probeAfter:certificationProbeDue}}));
    if(!attempt){completed=true;return;}
    pendingCertification={attempt,holder,started:Date.now(),captures:[]};
   }
@@ -350,8 +351,12 @@ export function installBackground(download, probeSession) {
      await beforeStage();
      await bookmark(String(id)+" descarga "+String(index+1)+"/4");
      const startedAt=new Date().toISOString();
-     const response=await callDownload({type:'eva-stage-ev-csv',report,mode:'all',certificationTotal:true},
+     const fetchControl=()=>callDownload({type:'eva-stage-ev-csv',report,mode:'all',certificationTotal:true},
       AbortSignal.any([controller.signal,AbortSignal.timeout(id===2894?invoiceControlBudgetMs+5000:170000)]));
+     const response=id===2895?await captureIdControl(fetchControl,beforeStage,async(count,at)=>{
+      step('Reintento 2895 · '+count);
+      await mutate(v=>({...v,financeRetry:{at,count,source:report}}));
+     }):await fetchControl();
      const capture={...response,report:id,startedAt,capturedAt:new Date().toISOString()};
      captures[index++]=capture;
      return capture;
@@ -538,7 +543,9 @@ export function installBackground(download, probeSession) {
   if(await rpc(caller,'eva_admin_can_view_sync',{c:caller.company},8000)!==true)
    throw Error('Diagn?stico restringido a la administraci?n de EVA.');
   const s=await read();
-  return {...s,running,activity,waitUntil,sources:s.mode==='financial'?financialSources:backgroundSources,
-   controlVersion:7,adminStatusVersion:1,extensionVersion:chrome.runtime.getManifest().version};
+  const timer=await chrome.alarms.get(alarm);
+  if(timer?.periodInMinutes!==0.5)restore();
+  return {...s,alarmAt:timer?.scheduledTime,running,activity,waitUntil,sources:s.mode==='financial'?financialSources:backgroundSources,
+   coordinator:'hf3.1',controlVersion:7,adminStatusVersion:1,extensionVersion:chrome.runtime.getManifest().version};
  }if(['eva-background-mode','eva-background-history','eva-background-pause'].includes(request.type)){const a=await auth();const c=request.controlAuth;if(!a||!c?.token||c.company!==a.company)throw Error('Inicia sesión con permiso de sincronización CAD');await rpc({...a,token:c.token},'ev_stage_authorize',{target_company:a.company});}if(request.type==='eva-background-mode'){if(changing)throw Error('Control ocupado');if(!['normal','intensive','financial'].includes(request.mode))throw Error('Modo inválido');if(!(await read()).enabled)throw Error('Activa primero el programador');await mutate(s=>({...s,mode:request.mode,historyDue:0,historyEnabled:request.mode!=='financial'}));setTimeout(wake,0);return {ok:true};}if(request.type==='eva-background-history'){if(!await auth())throw Error('Activa primero la sincronización financiera');await mutate(s=>({...s,historyEnabled:request.enabled===true,historyDue:0}));return {ok:true};}if(changing)throw Error('Control ocupado');changing=true;try{if(request.type==='eva-background-clear'){const c=request.controlAuth;const a=await auth();if(!c?.token||!c.company||!c.key||!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(c.url)|| (a&&(a.company!==c.company||a.url!==c.url)))throw Error('Inicia sesión con permiso de sincronización CAD');await rpc(c,'ev_stage_authorize',{target_company:c.company});if(!['all','errors'].includes(request.scope))throw Error('Filtro inválido');await mutate(s=>({...s,log:request.scope==='errors'?s.log.filter(l=>!l.includes('ERROR')):[]}));return {ok:true};}if(request.type==='eva-background-pause'){await mutate(s=>({...s,pausePending:true}));if(!running)await finishPause();return {ok:true,pausePending:running};}if(running)throw Error('Espera que termine la ejecución');const a=request.auth;if(!a||!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(a.url)||!a.token||!a.refresh||!a.key||!a.company||!Number.isFinite(a.expires))throw Error('Configuración local inválida');await rpc(a,'ev_stage_authorize',{target_company:a.company});await protect();await chrome.storage.local.set({[authKey]:a});await chrome.storage.session.remove(authKey);waitUntil=0;const s=await read();await mutate(s=>({...s,enabled:true,pausePending:false,problem:null,sessionChecked:0,netSuiteSession:'unknown',due:Object.fromEntries(backgroundSources.map(source=>[source,s.due?.[source]??(financialSources.includes(source)?0:Date.now()+intervals[source]*60000)]))}));pauseRequested=false;await ensure();setTimeout(wake,0);return {ok:true};}finally{changing=false;}};
 }

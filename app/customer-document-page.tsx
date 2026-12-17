@@ -1,6 +1,7 @@
 "use client";
 
 import { OpsLoader } from "./ops-loader";
+import {useCardObservation} from "./use-card-observation";
 import { useEffect, useState } from "react";
 import { Eye, ReceiptText } from "lucide-react";
 import { supabase } from "./client";
@@ -27,6 +28,7 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
   const [detail, setDetail] = useState<ExactDocument>();
   const [attempt,retry]=useState(0);
   const [result, setResult] = useState<{ key: string; rows: ExactDocument[]; error?: string }>();
+  const published=useCardObservation(companyId,customerId)?.reading?.documents;
   const first = range.from || null;
   const last = range.to || null;
   const key = JSON.stringify([companyId, customerId, kind, page, filter, first, last, invoiceOptions,attempt]);
@@ -50,7 +52,7 @@ export function CustomerDocumentPage({ companyId, customerId, kind, internalOnly
     }
     void load();
     return ()=>{active=false;window.clearTimeout(timeout);controller.abort()};
-  }, [companyId, customerId, kind, first, last, page, filter, key, invoiceOptions,t]);
+  }, [companyId, customerId, kind, first, last, page, filter, key, invoiceOptions,t,published]);
   const current = result?.key === key ? result : undefined;
   const restricted=!!(first||last||filter!=="all"||Object.keys(invoiceOptions).length||page);
   const filters = credit
