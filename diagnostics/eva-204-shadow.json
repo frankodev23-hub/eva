@@ -1,0 +1,142 @@
+{
+  "evaluated_at": "2026-12-16 21:14:28.602721+00",
+  "publications": {
+    "invoices": [
+      "88a29f2c-d22f-4154-8687-6ac9cee2d83f",
+      "2026-12-16T21:10:28.700066+00:00"
+    ],
+    "payments": [
+      "97b3fd72-6c6c-475c-ad58-d41ebc41ca0a",
+      "2026-12-16T21:10:32.994159+00:00"
+    ],
+    "creditMemos": [
+      "8a273098-b9f9-4724-9755-e382e552495b",
+      "2026-12-16T21:10:30.879023+00:00"
+    ],
+    "openInvoices": [
+      "91679cca-87cf-40b1-9405-d2ccc3415513",
+      "2026-12-16T21:08:26.739423+00:00"
+    ],
+    "openCreditMemos": [
+      "046828f5-fecc-4a86-b7dc-7ed8c81fb4e0",
+      "2026-12-16T21:08:59.456242+00:00"
+    ],
+    "customerBalances": [
+      "3abb26a0-118a-4fca-90e1-3a0dc541032d",
+      "2026-12-16T21:10:23.616289+00:00"
+    ],
+    "unappliedPayments": [
+      "1a1439c1-1b03-47cc-8ffb-d308999d469c",
+      "2026-12-16T21:08:35.365062+00:00"
+    ],
+    "paymentApplications": [
+      "7b567cba-6a0e-42be-9dc3-01cc26dff377",
+      "2026-12-16T21:10:37.164815+00:00"
+    ]
+  },
+  "line_count": 1914,
+  "unassigned": 0,
+  "queued": 902,
+  "activity": {
+    "new": 86,
+    "active": 1936,
+    "inactive": 323,
+    "no_activity": 2029,
+    "reactivated": 258
+  },
+  "losses": {
+    "inactive": 5,
+    "insufficient": 9
+  },
+  "historical_pending": {
+    "conflict": 358,
+    "inactive": 43,
+    "insufficient": 37,
+    "zero_pending": 663
+  },
+  "no_invoices": 2024,
+  "excluded_terms": 9,
+  "recognized3": 2001,
+  "new_by_sample": 40,
+  "better_known": 528,
+  "worse_known": 0,
+  "customers": 4632,
+  "elapsed_ms": "3407",
+  "lost": 14,
+  "better_payment_only": 582,
+  "worse_payment_only": 3,
+  "same_payment_only": 73,
+  "exposure_only": 38,
+  "zero_with_behavior": 750,
+  "behavior_only": 1381,
+  "payment_no_current": 1039,
+  "preview_no_current": 45,
+  "visible": 2163,
+  "added_visibility": 40,
+  "better": 556,
+  "worse": 20,
+  "same": 42,
+  "gained": 40,
+  "paired_payment": 566,
+  "new_factor": 54,
+  "reactivated": 17,
+  "financial_history": 1719,
+  "commercial_history": 1985,
+  "historical_union": 2144,
+  "old": 632,
+  "new": 658,
+  "settled3": 2018,
+  "unknown_terms": 15,
+  "reasons": {
+    "conflict": 556,
+    "inactive": 323,
+    "no_activity": 2029,
+    "provisional": 658,
+    "insufficient": 312,
+    "zero_pending": 754
+  },
+  "distribution": {
+    "COD": [
+      2817,
+      118,
+      33,
+      68,
+      27
+    ],
+    "NET7": [
+      20,
+      5,
+      0,
+      2,
+      3
+    ],
+    "NET15": [
+      880,
+      253,
+      28,
+      60,
+      167
+    ],
+    "NET21": [
+      389,
+      125,
+      8,
+      31,
+      87
+    ],
+    "NET30": [
+      472,
+      121,
+      10,
+      30,
+      93
+    ],
+    "other": [
+      54,
+      10,
+      3,
+      2,
+      6
+    ]
+  }
+}

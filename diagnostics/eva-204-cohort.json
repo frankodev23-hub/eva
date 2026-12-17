@@ -1,0 +1,35 @@
+[
+  {
+    "cut": "2026-12-16 21:27:47.362069+00",
+    "prior_sign": "0",
+    "current_sign": "0",
+    "customers": 693,
+    "excluded": "0",
+    "with_open": 1,
+    "matches": 0,
+    "with_issues_today": 0,
+    "triple_zero": 693
+  },
+  {
+    "cut": "2026-12-16 21:27:47.362069+00",
+    "prior_sign": "0",
+    "current_sign": "1",
+    "customers": 1,
+    "excluded": "0",
+    "with_open": 1,
+    "matches": 1,
+    "with_issues_today": 1,
+    "triple_zero": 0
+  },
+  {
+    "cut": "2026-12-16 21:27:47.362069+00",
+    "prior_sign": "1",
+    "current_sign": "1",
+    "customers": 14,
+    "excluded": "0",
+    "with_open": 14,
+    "matches": 14,
+    "with_issues_today": 2,
+    "triple_zero": 0
+  }
+]

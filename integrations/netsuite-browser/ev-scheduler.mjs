@@ -7,8 +7,13 @@ export function financialTurn(state, ordinary, now, probeDue) {
  const progress=state.financialProgress;
  if(ordinary==="deletedRecords" || state.mode==="intensive" || !progress) return ordinary;
  if(progress.drainUntil>now && (progress.retryAt??0)<=now) return "openCertificationScore";
+ // A restored browser can lose its local rotation. Only ask PostgreSQL
+ // for admission after a successful source, never override a known failure.
+ const receipts=reconciliationSources.map(name=>progress.completed?.[name]);
+ const recover=progress.serverProbe===true && !receipts.includes(0)
+   && receipts.some(time=>time>now-300000);
  if(now>=probeDue && now>=(progress.probeAfter??0) &&
-   reconciliationSources.every(name=>progress.completed?.[name]>now-2*intervals[name]*60000))
+   (recover || reconciliationSources.every(name=>progress.completed?.[name]>now-2*intervals[name]*60000)))
    return "openCertificationCapture";
  return ordinary;
 }

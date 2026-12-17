@@ -28,8 +28,8 @@ function matchCategory(match: Match) {
   return match.document?.kind ?? (match.reference?.startsWith("CM") ? "credit" : "invoice");
 }
 
-export function GlobalSearch({ company, sellerOnly = false, context = "general", allowNetSuite = false }: {
-  company: { id: string; netsuite_account: string | null }; sellerOnly?: boolean; context?: DocumentContext; allowNetSuite?: boolean;
+export function GlobalSearch({ readOnly = false, company, sellerOnly = false, context = "general", allowNetSuite = false }: {
+  company: { id: string; netsuite_account: string | null }; sellerOnly?: boolean; context?: DocumentContext; allowNetSuite?: boolean; readOnly?: boolean;
 }) {
   const t = usePortalText();
   const [query, setQuery] = useState("");
@@ -225,7 +225,7 @@ export function GlobalSearch({ company, sellerOnly = false, context = "general",
     {detailDocument && <ExactDocumentDialog key={detailDocument.document.kind + detailDocument.document.id}
       companyId={company.id} {...detailDocument} context={context} onClose={() => setDetailDocument(undefined)} />}
     {detailCustomer && <CustomerDialog key={detailCustomer.internal_id} customer={detailCustomer} companyId={company.id}
-      account={company.netsuite_account} internalOnly={sellerOnly} showHistory={sellerOnly} onClose={() => setDetailCustomer(undefined)} />}
+      account={company.netsuite_account} internalOnly={sellerOnly || readOnly} readOnly={readOnly} onClose={() => setDetailCustomer(undefined)} />}
   </>;
 }
 

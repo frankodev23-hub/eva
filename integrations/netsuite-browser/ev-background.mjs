@@ -47,7 +47,7 @@ export function installBackground(download, probeSession) {
   catch(error){throw Error(`${label}: ${error.name==='TimeoutError'?'tiempo de espera agotado':'fallo de conexión'}`,{cause:error});}
  }
  async function rpc(a,name,body,timeout=120000){const r=await requestEndpoint(`${a.url}/rest/v1/rpc/${name}`,`Supabase RPC ${name}`,{method:'POST',headers:{apikey:a.key,Authorization:`Bearer ${a.token}`,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});return readJson(r,name);}
- async function tick(){if(running||changing||Date.now()<waitUntil)return;running=true;let pulse,heartbeat,renewing,leaseLost=false;let a,holder,leased=false,source,completed=false,phase='autorización';const timings={}, metrics={};const category=name=>/^(captura|descarga)/.test(name)?'download':/^(procesamiento)/.test(name)?'processing':name==='staging'?'staging':/^(publicación|actualización de saldos)/.test(name)?'publication':null;let mark=Date.now();const closePhase=()=>{const elapsed=Date.now()-mark;timings[phase]=Math.round(elapsed/1000);const key=category(phase);if(key)metrics[key]=(metrics[key]??0)+elapsed;};const step=name=>{closePhase();phase=name;mark=Date.now();activity={source,phase,started,phaseStarted:mark};};const detail=()=>Object.entries({...timings,[phase]:Math.round((Date.now()-mark)/1000)}).map(([k,v])=>`${k} ${v}s`).join(', ');const started=Date.now();try{
+ async function tick(){if(running||changing||Date.now()<waitUntil)return;running=true;let refreshPreview,pulse,heartbeat,renewing,leaseLost=false;let a,holder,leased=false,source,completed=false,phase='autorización';const timings={}, metrics={};const category=name=>/^(captura|descarga)/.test(name)?'download':/^(procesamiento)/.test(name)?'processing':name==='staging'?'staging':/^(publicación|actualización de saldos)/.test(name)?'publication':null;let mark=Date.now();const closePhase=()=>{const elapsed=Date.now()-mark;timings[phase]=Math.round(elapsed/1000);const key=category(phase);if(key)metrics[key]=(metrics[key]??0)+elapsed;};const step=name=>{closePhase();phase=name;mark=Date.now();activity={source,phase,started,phaseStarted:mark};};const detail=()=>Object.entries({...timings,[phase]:Math.round((Date.now()-mark)/1000)}).map(([k,v])=>`${k} ${v}s`).join(', ');const started=Date.now();try{
  const s=await read();
  if(s.pausePending){await finishPause();return;}
  if(!s.enabled||pauseRequested)return;
@@ -103,6 +103,16 @@ export function installBackground(download, probeSession) {
  waitUntil=0;
  const renewLease=()=>{if(!renewing)renewing=rpc(a,'ev_background_lease',{...base,holder,renew_only:true},10000).then(ok=>{if(!ok)leaseLost=true;}).catch(()=>{leaseLost=true;}).finally(()=>{renewing=null;});return renewing;};
  let lastGuard=0;const guard=async()=>{if(Date.now()-lastGuard>=5000){await renewLease();lastGuard=Date.now();}if(leaseLost)throw Error('Turno perdido; publicación cancelada');};
+ refreshPreview=async()=>{
+  if(current.mode==='intensive')return;
+  try{
+   await guard();
+   const changed=await rpc(a,'eva_score_preview_refresh',{c:a.company,h:holder},15000);
+   if(changed>0)await mutate(v=>({...v,log:[...v.log.slice(-999),new Date().toISOString()+' EVA Score · fichas actualizadas '+changed]}));
+  }catch{
+   await mutate(v=>({...v,log:[...v.log.slice(-999),new Date().toISOString()+' EVA Score · proyección pendiente, se reintentará en la siguiente rotación']}));
+  }
+ };
  if(source==='openCertificationScore'){
   const processed=await rpc(a,'eva_documentary_score_cycle',{c:a.company,h:holder,take:35},10000);
   scoreProbeDue=Date.now()+60000;
@@ -288,7 +298,7 @@ export function installBackground(download, probeSession) {
    certificationProbeDue=Date.now()+300000;
    const attempt=await rpc(a,'eva_open_cert_claim',{c:a.company,h:holder},2500);
    await mutate(v=>({...v,financeProbe:{at:Date.now(),accepted:Boolean(attempt)},financialProgress:{...(v.financialProgress?.company===a.company?v.financialProgress:{}),company:a.company,probeAfter:certificationProbeDue}}));
-   if(!attempt){completed=true;return;}
+   if(!attempt){await refreshPreview();completed=true;return;}
    pendingCertification={attempt,holder,started:Date.now(),captures:[]};
   }
   const {attempt,captures}=pendingCertification;
@@ -375,6 +385,7 @@ export function installBackground(download, probeSession) {
    pendingCertification=null;
    await clearBookmark();
    completed=true;
+   await refreshPreview();
   }catch(error){
    if(error!==deferred){
     const record=rejection??{attempt,rejectedAt:new Date().toISOString(),message:String(error.message).slice(0,300),
@@ -489,8 +500,12 @@ export function installBackground(download, probeSession) {
    if(leased&&!leaseLost&&a.company===cadOpenInvoicePolicy.companyId&&reconciliationSources.includes(source)){
     await mutate(v=>{
      const progress=v.financialProgress?.company===a.company?v.financialProgress:{company:a.company};
-     return {...v,financialProgress:{...progress,completed:{...progress.completed,[source]:completed?Date.now():0}}};
+     return {...v,financialProgress:{...progress,serverProbe:completed,completed:{...progress.completed,[source]:completed?Date.now():0}}};
     });
+   }
+   if(leased&&!leaseLost&&completed&&!pauseRequested&&source==='paymentApplications'
+     &&a.company===cadOpenInvoicePolicy.companyId&&refreshPreview){
+    await refreshPreview();
    }
    if(leased&&!leaseLost&&financialSources.includes(source)&&Object.keys(metrics).length){
     await rpc(a,'ev_record_ingest_phases',{target_company:a.company,holder,target_source:source,succeeded:completed,phases:metrics},2500).catch(()=>{});

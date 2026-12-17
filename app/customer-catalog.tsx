@@ -54,13 +54,13 @@ function Summary({ totals }: { totals: Totals }) {
   return <p>Nuevos <strong>{totals.created}</strong> · Actualizados <strong>{totals.updated}</strong> · Sin cambios <strong>{totals.unchanged}</strong></p>;
 }
 
-export function CustomerCatalog({ company, token, user, mode, catalogRevision = 0, profile, view = "both", assignedLocations = [], sellerFilterScope }: {
+export function CustomerCatalog({ readOnly = false, company, token, user, mode, catalogRevision = 0, profile, view = "both", assignedLocations = [], sellerFilterScope }: {
   company: { id: string; netsuite_account: string | null }; token: string; user: string;
-  mode: "business" | "employee" | "sales" | "shared"; catalogRevision?: number; profile?: ReactNode; view?: "both" | "clients" | "agenda"; assignedLocations?: string[]; sellerFilterScope?: string;
+  mode: "business" | "employee" | "sales" | "shared"; catalogRevision?: number; profile?: ReactNode; view?: "both" | "clients" | "agenda"; assignedLocations?: string[]; sellerFilterScope?: string; readOnly?: boolean;
 }) {
   const t = usePortalText();
   const id = company.id;
-  const [shared, setShared] = useState(mode === "shared");
+  const shared = mode === "shared";
   const [followup, setFollowup] = useState<{ internal_id: string; name: string; phone?: string | null } | "global">();
   const [revision, setRevision] = useState(0);
   const [agendaDate, setAgendaDate] = useState<string>();
@@ -107,7 +107,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
     return () => controller.abort();
   }, [id, portfolioIds]);
 
-  const [customerStatus,setCustomerStatus]=useState<CustomerStatus>("active");
+  const [customerStatus,setCustomerStatus]=useState<CustomerStatus>("all");
   const filterStatus = mode==="business" || mode==="sales";
   const commercial=useCommercial(id,filterStatus?customers.map(customer=>customer.internal_id):[]);
   const prefKey="eva:exclusions:"+id+":"+user;
@@ -256,7 +256,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
   ]} />}
   <CatalogPanel data-shadcn-workspace={mode==="business" ? "" : undefined} className={mode==="sales" || mode==="business" ? "min-w-0 gap-3 border-border p-3 shadow-none" : "card"} aria-labelledby="customer-heading">
     <div className={mode==="sales" ? "flex flex-wrap items-center justify-between gap-2" : "row followup-heading"}>
-      <h2 id="customer-heading" className={mode==="sales" ? "m-0 text-base font-semibold" : undefined}>{mode === "business" ? t("Catálogo de clientes", "Customer catalog") : shared ? t("Clientes de la empresa", "Company customers") : mode === "sales" ? t("Mis clientes", "My customers") : t("Clientes de mi ubicación", "Customers in my location")}</h2>
+      <h2 id="customer-heading" className={mode==="sales" ? "m-0 text-base font-semibold" : undefined}>{mode === "business" ? t("Catálogo de clientes", "Customer catalog") : mode === "sales" ? t("Mis clientes", "My customers") : t("Clientes de la empresa", "Company customers")}</h2>
       {filterStatus&&<CommercialMethodology/>}
       <Button type="button" size="sm" variant="outline" title="Configuración del listado" aria-label="Configuración del listado" onClick={()=>configure(mask)}><Settings/>{mask>0&&<Badge>{mask.toString(2).split("1").length-1}</Badge>}</Button>
       {draftMask!==undefined&&<SharedModal title="Configuración del listado" onClose={()=>configure(undefined)} mobileSheet>
@@ -323,17 +323,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
       <ActionTooltip label="Buscar cliente"><button className="secondary" disabled={busy} aria-label="Buscar cliente"><Icon name="search" /></button></ActionTooltip>
     </form>
     <div className={styles.filters}>
-      {mode === "employee" && <label>Ubicación<select value={shared ? filters.location ? `location:${filters.location}` : "company" : "assigned"} onChange={(event) => {
-        const value = event.target.value;
-        setShared(value !== "assigned");
-        setFilters({ ...emptyFilters, location: value.startsWith("location:") ? value.slice(9) : "" });
-        setPage(0); setCustomers([]);
-      }}>
-        <option value="assigned">Mi ubicación</option><option value="company">Toda la empresa</option>
-        {shared && <optgroup label="Locaciones">{[...new Set([...(options?.location ?? []), filters.location].filter(Boolean))].map((location) =>
-          <option key={location} value={`location:${location}`}>{location}</option>)}</optgroup>}
-      </select></label>}
-      {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).filter((key) => mode !== "employee" || key !== "location").map((key) => <label key={key}>{(key === "location" ? t("Locación", "Location") : key === "route" ? t("Ruta", "Route") : key === "seller" ? t("Vendedor", "Sales rep") : t("Términos de pago", "Payment terms"))}
+      {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).map((key) => <label key={key}>{(key === "location" ? t("Locación", "Location") : key === "route" ? t("Ruta", "Route") : key === "seller" ? t("Vendedor", "Sales rep") : t("Términos de pago", "Payment terms"))}
         <select value={filters[key]} disabled={!options} onChange={(event) => {
           setFilters({ ...filters, [key]: event.target.value }); setPage(0);
         }}>
@@ -444,10 +434,10 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
           <td data-label="Teléfono" className="max-sm:hidden!">{fieldValue(customer, "Phone")}</td>
           <td data-label="Términos" className="max-sm:hidden!">{fieldValue(customer, "Terms")}</td>
           <td data-label="Acciones"><ActionTooltip label="Ver ficha"><button className="link icon-button" aria-label="Ver ficha" onClick={() => setDetail(customer)}><Icon name={"view"} /></button></ActionTooltip> {netSuiteLink(customer)}</td>
-          <td data-label="Seguimiento"><ActionTooltip label="Hablar con EVA"><button className="secondary" onClick={() => setFollowup({
+          <td data-label="Seguimiento">{!readOnly && <ActionTooltip label="Hablar con EVA"><button className="secondary" onClick={() => setFollowup({
             internal_id: customer.internal_id, name: customerName(customer),
             phone: fieldValue(customer, "Phone") === "—" ? null : fieldValue(customer, "Phone"),
-          })} aria-label="Hablar con EVA"><Icon name="message" /></button></ActionTooltip></td>
+          })} aria-label="Hablar con EVA"><Icon name="message" /></button></ActionTooltip>}</td>
         </CustomerRow>)}</tbody>
       </table>
     </div>}
@@ -468,7 +458,7 @@ export function CustomerCatalog({ company, token, user, mode, catalogRevision = 
       <span>Página {page + 1}</span>
       <button className="secondary" disabled={customers.length <= PAGE_SIZE || busy || paging} onClick={() => setPage(page + 1)}><Icon name="right" />Siguiente</button>
     </div>)}
-    {detail && <CustomerDialog key={detail.internal_id} customer={detail} companyId={id} account={savedAccount} showHistory={mode === "sales"} internalOnly={mode === "sales"} onClose={() => setDetail(undefined)} />}
+    {detail && <CustomerDialog key={detail.internal_id} customer={detail} companyId={id} account={savedAccount} readOnly={readOnly} internalOnly={readOnly || mode === "sales"} onClose={() => setDetail(undefined)} />}
     {mode === "business" && <div className="catalog-settings catalog-block">
       <form className="stack" onSubmit={saveAccount}>
         <label>ID de cuenta de NetSuite
@@ -671,7 +661,7 @@ export function CustomerDialog({ customer, companyId, account, onClose, readOnly
       <dl className={cardStyles.rows}>{info.filter(({value}) => typeof value !== "string" || (value !== "—" && value.trim())).map(({label,icon,value}) =>
         <div key={label}><dt><CustomerCue icon={icon ?? "phone"}>{label}</CustomerCue></dt><dd>{value}</dd></div>)}</dl>
     </Card>
-    {!readOnly && <CustomerEvaDetails companyId={companyId} customerId={customer.internal_id}/>}
+    <CustomerEvaDetails companyId={companyId} customerId={customer.internal_id} readOnly={readOnly}/>
   </>;
   const emptyDocs = <p className={cardStyles.note}>{t("No hay documentos disponibles en esta ficha.", "No documents are available in this card.")}</p>;
   const showHealth=!driverStop;
@@ -696,7 +686,7 @@ export function CustomerDialog({ customer, companyId, account, onClose, readOnly
       </>}
     <CustomerTabPanel tab="history" active={tab}>
       {account==="5616726" && !driverStop && <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={()=>setTab("invoices")}>{t("Historial de facturas","Invoice history")}</Button><Button type="button" variant="outline" onClick={()=>setTab("credits")}>{t("Historial de notas de crédito","Credit memo history")}</Button></div>}
-      {account === "5616726" && !readOnly ? <CustomerCommercialHistory companyId={companyId} customerId={customer.internal_id} internalOnly={internalOnly}/>
+      {account === "5616726" ? <CustomerCommercialHistory companyId={companyId} customerId={customer.internal_id} internalOnly={internalOnly}/>
         : <p className={cardStyles.note}>{t("No hay historial comercial disponible en esta ficha.", "No commercial history is available in this card.")}</p>}
     </CustomerTabPanel>
     <CustomerTabPanel tab="comments" active={tab} keep>
@@ -708,12 +698,51 @@ export function CustomerDialog({ customer, companyId, account, onClose, readOnly
   </CustomerCard>;
 }
 
+type Payment = {id:string;reference:string|null;paid_on:string|null;amount:number|null;currency:string|null;status:string|null};
+
+function CustomerPayments({companyId,customerId}:{companyId:string;customerId:string}) {
+  const t=usePortalText();
+  const [page,setPage]=useState(0);
+  const [revision,reload]=useState(0);
+  const key=JSON.stringify([companyId,customerId,page,revision]);
+  const [result,setResult]=useState<{key:string;rows:Payment[];failed:boolean}>();
+  useEffect(()=>{
+    const request=new AbortController();
+    async function load(){
+      try{
+        const {data,error}=await supabase!.rpc("eva_customer_payments",{c:companyId,k:customerId,page})
+          .abortSignal(AbortSignal.any([request.signal,AbortSignal.timeout(12000)]));
+        if(!request.signal.aborted)setResult({key,rows:data??[],failed:!!error||!Array.isArray(data)});
+      }catch{if(!request.signal.aborted)setResult({key,rows:[],failed:true})}
+    }
+    void load();
+    return ()=>request.abort();
+  },[key,companyId,customerId,page]);
+  if(result?.key!==key)return <p role="status">{t("Consultando pagos…","Loading payments…")}</p>;
+  return <div className="grid gap-2">
+    {result.failed ? <p role="alert">{t("No se pudo consultar el historial de pagos.","Could not load payment history.")}</p>
+      : result.rows.length===0 ? <p>{t("Sin pagos en esta página.","No payments on this page.")}</p>
+      : <ul>{result.rows.slice(0,25).map(p=><li key={p.id} className="border-b py-2 text-sm">
+        <strong>{p.reference||p.id}</strong> · {p.paid_on||"—"} · {p.currency} {p.amount==null?"—":Number(p.amount).toLocaleString(undefined,{minimumFractionDigits:2})} · {p.status}
+      </li>)}</ul>}
+    <div className="flex flex-wrap gap-2">
+      {page>0&&<Button type="button" variant="outline" onClick={()=>setPage(page-1)}>{t("Anterior","Previous")}</Button>}
+      <Button type="button" variant="outline" onClick={()=>reload(revision+1)}>{t("Actualizar","Refresh")}</Button>
+      {!result.failed&&result.rows.length>25&&<Button type="button" variant="outline" onClick={()=>setPage(page+1)}>{t("Siguiente","Next")}</Button>}
+    </div>
+  </div>;
+}
+
 function CustomerCommercialHistory({ companyId, customerId, internalOnly }: {
   companyId: string; customerId: string; internalOnly: boolean;
 }) {
   const t = usePortalText();
   const [section,setSection] = useState("");
   return <Accordion type="single" collapsible value={section} onValueChange={setSection} data-eva-query-controls>
+    <AccordionItem value="payments">
+      <AccordionTrigger>{t("Historial de pagos","Payment history")}</AccordionTrigger>
+      <AccordionContent>{section==="payments" && <CustomerPayments key={customerId} companyId={companyId} customerId={customerId}/>}</AccordionContent>
+    </AccordionItem>
     <AccordionItem value="commercial">
       <AccordionTrigger>{t("Actividad comercial", "Commercial activity")}</AccordionTrigger>
       <AccordionContent>{section === "commercial" && <CustomerCommercialActivity companyId={companyId} customerId={customerId}/>}</AccordionContent>
@@ -802,7 +831,7 @@ function CustomerHourRange({ name, label, value }: { name: string; label: string
   </fieldset>;
 }
 
-function CustomerEvaDetails({ companyId, customerId }: { companyId: string; customerId: string }) {
+function CustomerEvaDetails({ companyId, customerId, readOnly }: { readOnly:boolean; companyId: string; customerId: string }) {
   const t = usePortalText();
   const [details, setDetails] = useState<{ discount_percent: number | null; business_hours: string; delivery_hours: string }>();
   const [editing, setEditing] = useState(false);
@@ -863,9 +892,9 @@ function CustomerEvaDetails({ companyId, customerId }: { companyId: string; cust
       <div><dt><CustomerCue icon="tag">{t("Descuento", "Discount")}</CustomerCue></dt><dd>{details.discount_percent === null ? t("Sin registrar", "Not set") : `${details.discount_percent} %`}</dd></div>
       <div><dt><CustomerCue icon="clock">{t("Horario de atención", "Business hours")}</CustomerCue></dt><dd>{details.business_hours || t("Sin registrar", "Not set")}</dd></div>
       <div><dt><CustomerCue icon="truck">{t("Horario de entrega", "Delivery hours")}</CustomerCue></dt><dd>{details.delivery_hours || t("Sin registrar", "Not set")}</dd></div>
-    </dl><ActionTooltip label={t("Editar descuento y horario", "Edit discount and hours")}>
+    </dl>{!readOnly && <ActionTooltip label={t("Editar descuento y horario", "Edit discount and hours")}>
       <Button type="button" variant="outline" size="icon-sm" aria-label={t("Editar descuento y horario", "Edit discount and hours")}
         onClick={() => { setEditing(true); setNotice(""); }}><Pencil aria-hidden="true"/></Button>
-    </ActionTooltip></>}
+    </ActionTooltip>}</>}
   </Card>;
 }

@@ -497,3 +497,28 @@ test('missing source counter or capture hash never falls back to legacy inventor
  await h.fire(pilot);
  assert.match((await h.status()).log.at(-1),/SHA-256 de captura no verificable/);
 });
+
+test('A recovered application publication refreshes the payment component within the existing lease',async t=>{
+ const {cadOpenInvoicePolicy:{companyId:company}}=await import('../integrations/netsuite-browser/ev-open-invoice-certification.mjs');
+ const h=harness(t,{company});
+ h.data.evBackground.due.paymentApplications=0;
+ const calls=[];
+ globalThis.fetch=async(url,opts)=>{
+  const name=url.split('/').at(-1);
+  calls.push(name);
+  if(name==='ev_pending_recovery')return response('fixture-run');
+  if(name==='ev_publish_recovery')return response({new_rows:1,modified_rows:0,unchanged_rows:0});
+  if(name==='eva_score_preview_refresh'){
+   assert.equal(JSON.parse(opts.body).c,company);
+   return response(1);
+  }
+  return response(true);
+ };
+ h.install(async()=>true);
+ await h.fire(pilot);
+ assert.equal(calls.filter(n=>n==='eva_score_preview_refresh').length,1);
+ assert.ok(calls.indexOf('ev_publish_recovery')<calls.indexOf('eva_score_preview_refresh'));
+ assert.equal(h.data.evBackground.enabled,true);
+ assert.equal(h.data.evBackgroundAuth.company,company);
+ assert.equal(h.data.evBackground.mode,'financial');
+});
