@@ -477,8 +477,8 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
           onClick={() => setEmployeePanel("visits")}><Icon name="sales" />{personal ? t("Mis ventas", "My sales") : t("Ventas General", "Company sales")}</button>
         {salesManagement && <button className="secondary" aria-current={showCommercialVisits?"page":undefined}
           onClick={()=>setEmployeePanel("sales-visits")}><Route/>{t("Visitas","Visits")}</button>}
-        <button className="secondary" aria-current={showCustomers ? "page" : undefined}
-          onClick={() => setEmployeePanel("customers")}><Icon name="people" />{personal ? t("Mis clientes", "My customers") : t("Clientes","Customers")}</button>
+        {!routeOnly && <button className="secondary" aria-current={showCustomers ? "page" : undefined}
+          onClick={() => setEmployeePanel("customers")}><Icon name="people" />{personal ? t("Mis clientes", "My customers") : t("Clientes","Customers")}</button>}
         {personal && <>
         <button className="secondary" aria-current={showAgenda ? "page" : undefined}
           onClick={() => setEmployeePanel("agenda")}><Icon name="calendar" />{t("Mis recordatorios", "My reminders")}</button>
@@ -562,8 +562,8 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
           onClick={() => setEmployeePanel("dispatch")}><Icon name="route" />{t("Despachos", "Dispatch")}</button>}
         {salesRole && <button className="secondary" aria-current={activePanel === "visits" ? "page" : undefined}
           onClick={() => setEmployeePanel("visits")}><Icon name="sales" />{t("Ventas", "Sales")}</button>}
-        <button className="secondary" aria-current={activePanel === "customers" ? "page" : undefined}
-          onClick={() => setEmployeePanel("customers")}><Icon name="people" />{t("Clientes", "Customers")}</button>
+        {!routeOnly && <button className="secondary" aria-current={activePanel === "customers" ? "page" : undefined}
+          onClick={() => setEmployeePanel("customers")}><Icon name="people" />{t("Clientes", "Customers")}</button>}
         {!routeOnly && <><button className="secondary" aria-current={activePanel === "agenda" ? "page" : undefined}
           onClick={() => setEmployeePanel("agenda")}><Icon name="calendar" />{t("Agenda", "Calendar")}</button></>}
         <button className="secondary" aria-current={activePanel === "notifications" ? "page" : undefined}
@@ -660,6 +660,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       <header className="eva-page-heading"><h1>{t("Configuración", "Settings")}</h1></header>
       <div className="eva-button-group" role="group" aria-label={t("Secciones de configuración", "Settings sections")}>
         {isAdmin&&<button type="button" className="secondary" onClick={()=>setPanel("team")}>{t("Equipo","Team")}</button>}
+        {isAdmin&&<a className="secondary" href="/business/ev-import">{t("Abrir consola EVA Imports","Open EVA Imports")}</a>}
         {settingsSections.map(([value, label]) => <InternalTab key={value} active={settingsPane === value}
           onClick={() => setSettingsPane(value)}>{label}</InternalTab>)}
       </div>

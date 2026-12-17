@@ -774,7 +774,7 @@ export function SalesDashboard({ companyId, cad, revision = 0, personal = false,
             <TableBody>{visible.map((row)=><TableRow key={JSON.stringify([row.number,row.date,row.customer])} className="border-border">
               <TableCell className="break-words whitespace-normal"><strong>{row.number}</strong><span className="block text-muted-foreground">{row.date}</span></TableCell>
               <TableCell className="break-words whitespace-normal"><SalesCustomerLink name={row.customer} />
-                <span className="block text-muted-foreground">{[row.location,saleRoute(row),paymentLabels[salePayment(row)] || salePayment(row) || t("Pago no registrado","Payment unrecorded")].filter(Boolean).join(" · ")}</span>
+                <span className="block text-muted-foreground">{[!personal&&row.location,saleRoute(row),paymentLabels[salePayment(row)] || salePayment(row) || t("Pago no registrado","Payment unrecorded")].filter(Boolean).join(" · ")}</span>
               </TableCell>
               <TableCell className="break-words whitespace-normal tabular-nums">{formatCents(row.amount)}</TableCell>
             </TableRow>)}</TableBody>

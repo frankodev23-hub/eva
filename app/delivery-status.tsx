@@ -24,7 +24,7 @@ export function useDeliveryStatusLabel(state: string) {
   return t(es,en);
 }
 
-export function DeliveryStatus({ state, label }: { state: string; label?: string }) {
+export function DeliveryStatus({ state, label, expanded=false }: { state: string; label?: string; expanded?:boolean }) {
   const t = usePortalText();
   const [es, en, color] = states[state] ?? [state, state, "bg-slate-500"];
   const description = label || t(es, en);
@@ -32,7 +32,7 @@ export function DeliveryStatus({ state, label }: { state: string; label?: string
     <ActionTooltip label={description}>
       <PopoverTrigger asChild>
         <Button type="button" data-delivery-status variant="ghost" size="icon" className="ml-auto size-11 shrink-0 cursor-pointer" aria-label={description}>
-          <span aria-hidden="true" className={`block size-3 rounded-full ${color}`} />
+          <span aria-hidden="true" className={`block size-3 rounded-full ${color}`} />{expanded&&description}
         </Button>
       </PopoverTrigger>
     </ActionTooltip>

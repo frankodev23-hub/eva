@@ -10,7 +10,8 @@
 [data-slot="sheet-content"].shell { height: 100dvh; max-height: 100dvh; }
 .shell > :is([data-slot="dialog-close"],[data-slot="sheet-close"]) {
   inset-block-start: max(.75rem,env(safe-area-inset-top));
-  inset-inline-end: .75rem;
+  inset-inline-end: .5rem;
+  width: 44px; height: 44px; display: grid; place-items: center;
 }
 .header { padding: max(1rem,env(safe-area-inset-top)) 3rem .8rem 1rem; }
 .identity { display: flex; min-width: 0; align-items: flex-start; gap: .6rem; }
@@ -19,7 +20,7 @@
 .name h2 { margin: 0; overflow-wrap: anywhere; font-size: 1.15rem; line-height: 1.25; }
 .meta, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; }
 .meta { margin-top: .2rem; font-size: .75rem; color: var(--chrome-muted); }
-.meta span { display: inline-flex; align-items: center; gap: .25rem; }
+.meta span { overflow-wrap: anywhere; min-width: 0; display: inline-flex; align-items: center; gap: .25rem; }
 .meta svg { width: 14px; height: 14px; flex: none; }
 .actions { margin-top: .6rem; }
 .actions a[data-variant="outline"] { color: var(--chrome-foreground); text-decoration: none; border-color: var(--chrome-border); }
@@ -86,7 +87,7 @@
   .documentTable [data-slot="badge"] { max-width: 100%; white-space: normal; }
 }
 @media (max-width: 479px) {
-  .header { padding-inline-start: .7rem; }
+  .header { padding-inline: .7rem 3.75rem; }
   .panel:not([hidden]) { padding-inline: .7rem; }
   .indicators { gap: .28rem; }
   .indicators .metric { padding: .4rem; }
