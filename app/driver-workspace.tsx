@@ -327,7 +327,7 @@ export function DriverWorkspace({ companyId, account,inbox:noticesOpen=false,clo
       <div className="flex items-center gap-1">
         <ActionTooltip label={t("Día anterior", "Previous day")}><Button variant="ghost" size="icon" aria-label={t("Día anterior", "Previous day")} onClick={() => changeDay(shiftDay(day,-1))}><ChevronLeft /></Button></ActionTooltip>
         <Popover open={calendarOpen} onOpenChange={(open) => { if (open) setCalendarMonth(monthStart(day)); setCalendarOpen(open); }}>
-          <PopoverTrigger asChild><Button variant="outline" size="sm" aria-label={t("Elegir fecha de ruta", "Choose route date")}>
+          <PopoverTrigger asChild><Button className={layout.date} variant="outline" size="sm" aria-label={t("Elegir fecha de ruta", "Choose route date")}>
             <CalendarDays /><span className="hidden sm:inline">{t("Ruta del","Route for")}</span>{new Intl.DateTimeFormat(locale,{day:"numeric",month:"short",timeZone:"UTC"}).format(new Date(day + "T00:00:00Z"))}
           </Button></PopoverTrigger>
           <PopoverContent align="end" className={`w-auto max-w-[calc(100vw-1rem)] p-0 ${driverControls}`}>
@@ -437,7 +437,7 @@ export function DriverWorkspace({ companyId, account,inbox:noticesOpen=false,clo
             return <Card key={stop.row_key} data-next={next} className={layout.card} data-processed={Boolean(delivery?.outcome)}>
               <CardContent className={layout.stop}>
                 <span className={layout.number}>{index+1}</span>
-                <Button variant="secondary" className={layout.store} aria-label={t("Ficha del cliente","Customer card")+" · "+name} onClick={()=>setCustomer(stop)}><Store/></Button>
+                <Button variant="outline" className={layout.store} aria-label={t("Ficha del cliente","Customer card")+" · "+name} onClick={()=>setCustomer(stop)}><Store/></Button>
                 <div className={layout.info}>
                   <h4>{name}</h4>
                   {next&&<Badge className="border-transparent bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"><Navigation/>{t("Próxima parada","Next stop")}</Badge>}

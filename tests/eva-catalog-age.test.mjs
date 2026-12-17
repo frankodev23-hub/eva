@@ -60,4 +60,40 @@ test('Oldest outstanding invoice precedes pagination and payment scores enforce 
  assert.deepEqual(await scores('office'),{'1':82,'31':82});
  assert.equal(await scores('inactive'),null);
  assert.equal((await db.query("select has_function_privilege('anon','eva_catalog_payment_scores(uuid,text[])','execute') ok")).rows[0].ok,false);
+ await t.test("Unified list filters scores before pagination, preserves scope and never reuses stale balances",async()=>{
+  await db.exec(`
+    create schema extensions;
+    create function private.catalog_index_text(text,jsonb) returns text language sql as $$select $1$$;
+    create function extensions.test_match(text,text) returns boolean language sql as $$select $1=$2$$;
+    create operator extensions.%> (leftarg=text,rightarg=text,function=extensions.test_match);
+    alter table private.eva_intelligence_policies add column approved_at timestamptz default now();
+    create table private.eva_intelligence_snapshots(company_id uuid,model text,customer_id text,score int,policy_version int,evaluated_at timestamptz,source_run_id int);
+    insert into private.eva_intelligence_policies(company_id,model,version,rules) values
+      ('${company}','commercial',1,'{}'),('${company}','financial',3,'{"bands":[[90,"Excelente","excellent"],[75,"Saludable","healthy"],[0,"Otro","other"]]}');
+    insert into private.eva_intelligence_snapshots select company_id,'commercial',internal_id,
+      case when internal_id in ('30','31') then 82 when internal_id='2' then 95 else 52 end,1,now(),1 from customers;
+    update customers set fields='{"Balance":"9999","Name":"Example"}';
+    create function private.eva_balance_observation(uuid,text) returns jsonb language sql as $$
+     select jsonb_build_object('fresh',$2<>'31','value',-13.04,'overdue',0)$$;
+    update eva_sync.publication_pilot set published_at=now();
+  `);
+  const sql=readFileSync('supabase/migrations/20261217090500_eva_client_list.sql','utf8');
+  await db.exec(sql);await db.exec(sql);
+  const list=async p=>(await db.query("select eva_client_list($1,$2::jsonb) data",[company,JSON.stringify({sort:"name",direction:"asc",page:0,...p})])).rows[0].data;
+  const selected={commercial:"75",low:75,high:89,payments:"healthy"};
+  await db.exec("set test.role='office'");
+  assert.equal((await list({})).rows.length,26);
+  const office=await list(selected);
+  assert.equal(office.total,2);
+  assert.equal(office.rows.find(x=>x.internal_id==='31').fields.Balance,null);
+  assert.equal(office.rows.find(x=>x.internal_id==='30').fields.Balance,-13.04);
+  assert.equal((await list({...selected,payments:"excellent"})).total,0);
+  await db.exec("set test.role='seller'");
+  const seller=await list(selected);
+  assert.equal(seller.total,1);assert.equal(seller.rows[0].internal_id,"30");
+  assert.equal((await list({days:8,sort:"age",direction:"desc"})).rows[0].internal_id,"26");
+  await db.exec("set test.role='inactive'");
+  await assert.rejects(list({}),{code:"42501"});
+  assert.equal((await db.query("select has_function_privilege('anon','eva_client_list(uuid,jsonb)','execute') ok")).rows[0].ok,false);
+ });
 });

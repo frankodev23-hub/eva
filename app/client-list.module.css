@@ -1,0 +1,40 @@
+.list{margin:0;padding:0;list-style:none;container-type:inline-size;min-width:0;color:var(--chrome-foreground)}
+.list>li{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;grid-template-areas:"identity meters balance actions" "context context context context" "more more more more";align-items:center;gap:2px 18px;border-bottom:1px solid var(--chrome-border);padding:10px 3px}
+.list>li:hover{background:color-mix(in srgb,var(--chrome-foreground) 3%,transparent)}
+.identity{grid-area:identity;min-width:0;overflow-wrap:anywhere}
+.name.name,.meter.meter{display:inline-flex;min-height:0;max-width:100%;border:0!important;background:transparent!important;padding:0!important;text-align:left;white-space:normal;overflow-wrap:anywhere;line-height:1.3;box-shadow:none!important}
+.identity .name.name{display:block;min-height:0!important;height:auto!important;margin:0 0 2px!important;font-size:14px;font-weight:650;color:var(--chrome-foreground)!important}
+.name:hover{text-decoration:underline}
+.meta,.context,.summary{font-size:12px;color:var(--chrome-muted);overflow-wrap:anywhere}
+.context{grid-area:context}
+.summary{grid-area:more}
+.summary summary{cursor:pointer}
+.gauges,.actions,.meter.meter,.warning{display:flex;align-items:center}
+.gauges{grid-area:meters;gap:10px}
+.meter.meter{gap:4px;min-height:30px!important;height:auto!important;font-weight:750;font-variant-numeric:tabular-nums;color:var(--chrome-muted);font-size:14px}
+.meter.meter svg{stroke:currentColor!important;color:inherit!important}
+.actions{grid-area:actions;gap:4px}
+.actions button{width:40px;min-height:40px;color:var(--chrome-foreground)!important;background:transparent!important;border:1px solid var(--chrome-border)!important;border-radius:10px}
+.actions button:hover{background:var(--chrome-secondary)!important}
+.balance{grid-area:balance;text-align:right;min-width:8rem;font-weight:650;line-height:1.3;font-size:14px;font-variant-numeric:tabular-nums}
+.balance[data-tone=credit]{color:color-mix(in srgb,#11aa68 69%,var(--chrome-foreground))}
+.balance[data-tone=neutral]{font-weight:500;color:var(--chrome-muted)}
+.warning{justify-content:flex-end;font-size:11px;gap:3px;color:color-mix(in srgb,#e98b19 60%,var(--chrome-foreground))}
+@container(max-width:650px){
+ .list>li{grid-template-areas:"identity balance actions" "meters balance actions";grid-template-columns:minmax(0,1fr) auto auto;column-gap:7px;padding:8px 0}
+ .balance{min-width:0;font-size:13px}.gauges{gap:8px}.meter.meter{font-size:13px;gap:3px}
+ .actions button{width:36px}.context,.summary{display:none}
+}
+@container(max-width:420px){
+ .list>li{grid-template-areas:"identity identity actions" "meters balance actions";grid-template-columns:auto minmax(0,1fr) auto}
+ .actions{gap:3px}.balance{overflow-wrap:anywhere}.name.name{font-size:13px}
+}
+@container(max-width:320px){
+ .list>li{grid-template-areas:"identity identity identity" "meters balance actions";column-gap:4px}
+ .actions button{width:34px;min-height:38px}.gauges{gap:5px}.meter.meter{gap:2px;font-size:12px}
+ .balance{font-size:12px}.meter.meter svg{width:15px}
+}
+@container(max-width:350px){
+ .list>li:has(.balance[data-large=true]){grid-template-areas:"identity identity actions" "meters meters actions" "balance balance actions"}
+ .balance[data-large=true]{justify-self:start}
+}

@@ -44,15 +44,15 @@ export function AdminActivity({company,infrastructure=false}:{company:string;inf
  return <section className="my-4 grid min-w-0 gap-3 rounded-xl border border-border bg-card p-3 text-card-foreground">
   <h2 className="m-0 text-base font-semibold">{infrastructure?"Infraestructura y coordinación":"Actividad y control financiero"}</h2>
   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
-    {items.map(([label,value])=><div key={label} className="min-w-0"><span className="block text-xs text-muted-foreground">{label}</span>
-      <strong className="break-words text-sm tabular-nums">{value??"—"}</strong></div>)}
+    {items.map(([label,value],index)=><div data-signal={["system","system","system","pending","pending","alert","success","alert","system","commercial","credit"][index]??"system"} key={label} className="min-w-0"><span className="block text-xs text-muted-foreground">{label}</span>
+      <strong className="eva-kpi-value break-words text-sm tabular-nums">{value??"—"}</strong></div>)}
   </div>
   {!infrastructure&&m.aging&&<>
    <strong className="text-sm">Facturas abiertas observadas · días de atraso</strong>
    {["Al día","1–30","31–60","61–90","91+","Sin fecha"].map(key=>{
       const amount=m.aging?.[key];
       return amount==null?null:<div key={key} className="grid grid-cols-[5em_1fr_auto] items-center gap-2 text-xs">
-        {key}<span className="h-2 rounded bg-primary" style={{width:100*amount/peak+"%"}}/>{dollars(amount)}
+        {key}<span className="eva-track-sales"><span className="block h-2 rounded" data-signal={key==="Al día"?"success":key==="1–30"?"pending":key==="Sin fecha"?"system":"alert"} style={{background:"var(--signal)",width:100*amount/peak+"%"}}/></span>{dollars(amount)}
       </div>;
     })}
   </>}

@@ -6,19 +6,20 @@ import { useFinancialRevision } from "./use-financial-revision";
 import { CustomerStatusFilter, type CustomerStatus } from "./customer-status";
 import { SharedModal } from "./shared-modal";
 import {assessmentColor} from "./customer-assessment-gauge";
-import {commercialBands,commercialBand} from "./customer-financial-intelligence";
+import {commercialBands} from "./customer-financial-intelligence";
 import { CommercialMethodology } from "./commercial-methodology";
-import { useCommercial } from "./commercial-reader";
+import {Popover,PopoverTrigger,PopoverContent} from "./ui/shadcn/popover";
+import listStyle from "./client-list.module.css";
 import { CustomerProductSales } from "./customer-product-sales";
 import { CustomerCommercialActivity } from "./customer-commercial-activity";
 
 import { usePortalText } from "./account-menu";
-import { DashboardMetrics, Loading } from "./dashboard-ui";
-import { Settings, ArrowDownUp, ChevronDown, Eye, ExternalLink, MessageSquare, Pencil, Search, SlidersHorizontal, Store } from "lucide-react";
+import { Loading } from "./dashboard-ui";
+import { Gauge,CircleGauge,TriangleAlert,Settings, Eye, ExternalLink, MessageSquare, Pencil, Search, SlidersHorizontal } from "lucide-react";
 import styles from "./customer-catalog.module.css";
 import { CustomerDocumentPage } from "./customer-document-page";
 import { CustomerFinances, type DriverFinanceStop } from "./customer-finances";
-import { CustomerRow } from "./executive-components";
+
 import { CustomerCard, CustomerTabPanel, FinanceIndicators, type CustomerTab } from "./customer-card";
 import { FinancialScoreDetail } from "./financial-score";
 import { ActionTooltip } from "./ui/action-tooltip";
@@ -30,8 +31,6 @@ import { Separator } from "./ui/shadcn/separator";
 import { useIsMobile } from "./ui/shadcn/use-mobile";
 import { Input } from "./ui/shadcn/input";
 import { Badge } from "./ui/shadcn/badge";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/shadcn/table";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/shadcn/collapsible";
 import { Card } from "./ui/shadcn/card";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "./ui/shadcn/accordion";
 import cardStyles from "./customer-card.module.css";
@@ -45,12 +44,11 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEven
 import { action, message, supabase } from "./client";
 import { FollowupCalendar, FollowupDialog } from "./followup";
 
-export type Customer = { internal_id: string; overdue_count?: number; overdue_cents?: number; oldest_due?: string; fields: Record<string, string | number | boolean | null> };
+export type Customer = { score?:number|null;payment?:number|null;overdue?:boolean|null;published?:string; internal_id: string; overdue_count?: number; overdue_cents?: number; oldest_due?: string; fields: Record<string, string | number | boolean | null> };
 type Totals = { created: number; updated: number; unchanged: number };
 type History = { id: string; file_name: string; imported_at: string; created_count: number; updated_count: number; unchanged_count: number };
 const PAGE_SIZE = 25;
 const emptyFilters = { location: "", route: "", seller: "", terms: "" };
-const filterLabels = emptyFilters;
 type FilterOptions = Record<keyof typeof emptyFilters, string[]>;
 
 function Summary({ totals }: { totals: Totals }) {
@@ -94,20 +92,21 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
   const [error, setError] = useState("");
   const [listError,setListError] = useState("");
   const [listRetry,setListRetry] = useState(0);
-  const ageOrder=customerTableSort.key==="age"?customerTableSort.direction:null;
+
   const [status, setStatus] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [paging, setPaging] = useState(view!=="agenda");
   const [metrics, setMetrics] = useState<{ customers: number; locations: number; routes: number; withoutSeller: number }>();
-  const metricsRevision=useFinancialRevision(id,mode==="sales"&&customers.length>0);
-  const [behavior,setBehavior]=useState<{scores:Record<string,number>|null;bands:[number,string,string][]}>();
-  const portfolioIds = useMemo(() => mode === "sales" || mode === "business" ? customers.map(({internal_id}) => internal_id).slice(0,26) : [], [customers,mode]);
+  const metricsRevision=useFinancialRevision(id,view!=="agenda");
+  const [pageInfo,setPageInfo]=useState<{total?:number;restricted?:boolean;bands:[number,string,string][]}>({bands:[]});
+  const restricted=mode==="sales"||pageInfo.restricted===true;
+  const [bands,setBands]=useState({commercial:initialFilters.commercial,payments:initialFilters.payments});
+  const portfolioIds = useMemo(() => mode === "sales" ? customers.map(({internal_id}) => internal_id).slice(0,26) : [], [customers,mode]);
   useEffect(() => {
-    setPortfolioMetrics({});setBehavior(undefined);
+    setPortfolioMetrics({});
     if (!portfolioIds.length) return;
     const controller = new AbortController();
-    void supabase!.rpc(mode==="business"?"eva_catalog_payment_scores":"eva_seller_payment_scores",{c:id,customers:portfolioIds}).abortSignal(controller.signal)
-      .then(({data,error})=>{if(!controller.signal.aborted&&!error)setBehavior(data)});
+
     if(mode!=="sales"||window.matchMedia("(max-width:639px)").matches)return ()=>controller.abort();
     void supabase!.rpc("eva_seller_customer_metrics", { c: id, customers: portfolioIds })
       .abortSignal(controller.signal).then(({ data, error }) => {
@@ -118,8 +117,7 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
   }, [id, portfolioIds, metricsRevision,mode]);
 
   const [customerStatus,setCustomerStatus]=useState<CustomerStatus>("all");
-  const filterStatus = mode==="business" || mode==="sales";
-  const commercial=useCommercial(id,filterStatus?customers.map(customer=>customer.internal_id):[]);
+
   const prefKey="eva:exclusions:"+id+":"+user;
   const [pref,setPref]=useState({key:"",mask:0});
   const [draftStatus,setDraftStatus]=useState<CustomerStatus>("all");
@@ -138,24 +136,21 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
   }
   const loadCustomers = useCallback(async (signal: AbortSignal) => {
     if(pref.key!==prefKey)return;
-    const options={exclude_mask:mask,status_filter:filterStatus?customerStatus:"all"};
-    const generic = (pageNumber:number) => supabase!.rpc("eva_catalog_filtered", {...options,
-      target_company: id, query_text: search, page_number: pageNumber, shared_catalog: shared,
-      filter_location: filters.location, filter_route: filters.route, filter_seller: filters.seller, filter_terms: filters.terms,
-    }).abortSignal(signal);
-    const request = (pageNumber:number) => mode==="sales" ? supabase!.rpc(ageOrder?"eva_catalog_seller_age":"eva_catalog_seller", {...options,...(ageOrder?{oldest_first:ageOrder==="desc"}:{}),
-      target_company:id,query_text:search,page_number:pageNumber,filter_route:filters.route,
-      filter_terms:filters.terms,overdue_days:overdueDays,
-    }).abortSignal(signal) : generic(pageNumber);
-    const result=await request(page);
+    const i=commercialBands.findIndex(([min])=>String(min)===bands.commercial);
+    const result=await supabase!.rpc("eva_client_list",{target_company:id,params:{
+      search,page,shared,mask,status:customerStatus,...filters,...bands,days:overdueDays,
+      sort:customerTableSort.key,direction:customerTableSort.direction,
+      low:i<0?null:commercialBands[i][0],high:i<0?null:i===0?100:commercialBands[i-1][0]-1
+    }}).abortSignal(signal);
     if(signal.aborted)return;
     if(result.error){
       setCustomers([]);
       throw new Error(result.error.code==="P0484"?"Pendiente de actualización de facturas abiertas":result.error.message);
     }
-    setCustomers((result.data??[]) as Customer[]);
+    setCustomers(result.data?.rows??[]);
+    setPageInfo({total:result.data?.total,restricted:result.data?.restricted,bands:result.data?.bands??[]});
     setLoaded(true);
-  }, [id, search, page, shared, filters, mode, overdueDays,filterStatus,customerStatus,mask,pref.key,prefKey,ageOrder]);
+  },[id,search,page,shared,filters,bands,overdueDays,customerStatus,mask,pref.key,prefKey,customerTableSort]);
 
   const loadHistory = useCallback(async () => {
     const result = await supabase!.from("customer_imports")
@@ -174,7 +169,7 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
       if (!controller.signal.aborted) setListError(message(reason));
     }).finally(() => { if (!controller.signal.aborted) setPaging(false); });
     return () => controller.abort();
-  }, [loadCustomers, catalogRevision, view, listRetry]);
+  }, [loadCustomers, catalogRevision, view, listRetry,metricsRevision]);
 
   useEffect(() => {
     if (mode === "business") void loadHistory().catch((reason) => setError(message(reason)));
@@ -206,24 +201,7 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
     return () => controller.abort();
   }, [id, shared, view, catalogRevision]);
 
-  function ratings(key:string){
-    const score=commercial?.rows?.get(key)?.score??null;
-    const payment=behavior?.scores?.[key]??null;
-    return <div className="flex flex-wrap gap-2 text-xs font-semibold">
-      <span title="EVA Commercial" style={{color:assessmentColor(score,commercialBands)}}>{score??"—"} {commercialBand(score)?.[1]}</span>
-      <span title={payment==null?"Sin evidencia suficiente":"Comportamiento de pagos"}>{t("Pagos","Payments")} <b style={{color:assessmentColor(payment,behavior?.bands??[])}}>{payment??"—"}</b></span>
-    </div>;
-  }
-  const sortedCustomers = [...customers.slice(0, PAGE_SIZE)].sort((a, b) => {
-    const { key, direction } = customerTableSort;
-    if(key==="age") return 0; // Globally ordered before pagination.
-    const av = key === "name" ? customerName(a) : key === "route" ? fieldValue(a, "CAD Territory") : key === "location" ? fieldValue(a, "Customer Location") : key === "salesrep" ? fieldValue(a, "Sales Rep") : key === "phone" ? fieldValue(a, "Phone") : key === "terms" ? fieldValue(a, "Terms") : Number(a.overdue_cents || 0);
-    const bv = key === "name" ? customerName(b) : key === "route" ? fieldValue(b, "CAD Territory") : key === "location" ? fieldValue(b, "Customer Location") : key === "salesrep" ? fieldValue(b, "Sales Rep") : key === "phone" ? fieldValue(b, "Phone") : key === "terms" ? fieldValue(b, "Terms") : Number(b.overdue_cents || 0);
-    const compare = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv), "es", { numeric: true, sensitivity: "base" });
-    return direction === "asc" ? compare : -compare;
-  });
-  const toggleCustomerSort = (key: typeof customerTableSort.key) => setCustomerTableSort((current) => ({ key, direction: current.key === key && current.direction === "asc" ? "desc" : "asc" }));
-  const customerSortHeader = (label: string, key: typeof customerTableSort.key) => <th scope="col" aria-sort={customerTableSort.key === key ? customerTableSort.direction === "asc" ? "ascending" : "descending" : "none"}><button type="button" className="eva-sort-button" onClick={() => toggleCustomerSort(key)}>{label}<span aria-hidden="true">{customerTableSort.key === key ? customerTableSort.direction === "asc" ? " ↑" : " ↓" : " ↕"}</span></button></th>;
+
 
   async function run(operation: () => Promise<void>) {
     setBusy(true);
@@ -244,59 +222,29 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
     });
   }
 
-  const [highlightedCustomer, setHighlightedCustomer] = useState<string>();
-  const highlighted = sortedCustomers.find((customer) => customer.internal_id === highlightedCustomer);
-
-  function netSuiteLink(customer: Customer) {
-    return savedAccount && <a target="_blank" rel="noopener noreferrer"
-      href={`https://${savedAccount}.app.netsuite.com/app/common/entity/custjob.nl?id=${encodeURIComponent(customer.internal_id)}&whence=`}>
-      Abrir en NetSuite
-    </a>;
-  }
-
-  const [businessFiltersOpen,setBusinessFiltersOpen]=useState(false);
-  const businessFilterControls=mode==="business" && <div className="flex flex-wrap items-end gap-2">
-    {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).map(key=>{
-      const label={location:t("Locación","Location"),route:t("Ruta","Route"),seller:t("Vendedor","Sales rep"),terms:t("Términos de pago","Payment terms")}[key];
-      return <div key={key} className="grid min-w-32 gap-1 text-xs"><span>{label}</span>
-        <Select value={filters[key] || "*"} disabled={!options} onValueChange={value=>{setFilters(previous=>({...previous,[key]:value==="*"?"":value}));setPage(0);}}>
-          <SelectTrigger aria-label={label}><SelectValue/></SelectTrigger>
-          <SelectContent><SelectItem value="*">{t("Sin filtro","Any")}</SelectItem>
-            {[...new Set([...(options?.[key]??[]),filters[key]].filter(Boolean))].map(value=><SelectItem value={value} key={value}>{value}</SelectItem>)}
-          </SelectContent>
-        </Select>
-      </div>;
-    })}
-    <Button type="button" variant="ghost" size="sm" onClick={()=>{setSearch("");setQuery("");setFilters(emptyFilters);setPage(0);}}>{t("Limpiar filtros","Clear filters")}</Button>
-  </div>;
-  const CatalogPanel = mode==="sales" || mode==="business" ? Card : "section";
+  const CatalogPanel=Card;
   return <>
   <div className={mode === "business" ? "business-catalog" : view === "both" ? "customer-dashboard" : "customer-dashboard customer-dashboard-single"}>
   {view !== "agenda" && <div className="customer-dashboard-main">
-  {mode!=="sales" && <DashboardMetrics items={[
-    { label: "Clientes", icon: "people", value: metrics?.customers.toLocaleString("es") ?? "—" },
-    { label: "Locaciones", icon: "mapPin", value: metrics?.locations.toLocaleString("es") ?? "—" },
-    { label: "Rutas", icon: "route", value: metrics?.routes.toLocaleString("es") ?? "—" },
-    { label: "Sin vendedor", icon: "sales", value: metrics?.withoutSeller.toLocaleString("es") ?? "—" },
-  ]} />}
-  <CatalogPanel data-shadcn-workspace={mode==="business" ? "" : undefined} className={mode==="sales" || mode==="business" ? "min-w-0 gap-3 border-border p-3 shadow-none" : "card"} aria-labelledby="customer-heading">
-    <div className={mode==="sales" ? "eva-customer-head flex flex-wrap items-center justify-between gap-2" : "row followup-heading"}>
-      <h2 id="customer-heading" className={mode==="sales" ? "m-0 text-base font-semibold" : undefined}>{mode === "business" ? t("Catálogo de clientes", "Customer catalog") : mode === "sales" ? t("Mis clientes", "My customers") : t("Clientes de la empresa", "Company customers")}</h2>
-      {mode==="business"&&<CommercialMethodology/>}
-      <Button type="button" size="sm" variant="outline" className={mode==="sales"?"ml-auto order-last":""} title="Configuración del listado" aria-label="Configuración del listado" onClick={()=>{setDraftStatus(customerStatus);configure(mask)}}><Settings/>{mask>0&&<Badge>{mask.toString(2).split("1").length-1}</Badge>}</Button>
+  <CatalogPanel data-shadcn-workspace="" className="min-w-0 gap-3 border-border p-3 shadow-none" aria-labelledby="customer-heading">
+    <div className="eva-customer-head flex flex-wrap items-center justify-between gap-2">
+      <h2 id="customer-heading" className="m-0 text-base font-semibold">{mode === "business" ? t("Catálogo de clientes", "Customer catalog") : mode === "sales" ? t("Mis clientes", "My customers") : t("Clientes de la empresa", "Company customers")}</h2>
+
+      <Button type="button" size="sm" variant="outline" className="ml-auto order-last" title="Configuración del listado" aria-label="Configuración del listado" onClick={()=>{setDraftStatus(customerStatus);configure(mask)}}><Settings/>{mask>0&&<Badge>{mask.toString(2).split("1").length-1}</Badge>}</Button>
       {draftMask!==undefined&&<SharedModal title="Configuración del listado" onClose={()=>configure(undefined)} mobileSheet>
-        {filterStatus&&<CustomerStatusFilter value={draftStatus} onChange={setDraftStatus}/>}
+        <CustomerStatusFilter value={draftStatus} onChange={setDraftStatus}/>
         {["ruta","locación","términos de pago","vendedor asignado"].map((name,i)=><label key={name} className="flex items-center gap-2 py-2"><input type="checkbox" checked={!!(draftMask&(1<<i))} onChange={()=>configure(draftMask^(1<<i))}/>Excluir clientes sin {name}</label>)}
         <div className="flex flex-wrap gap-2"><Button type="button" onClick={()=>applyMask(draftMask,draftStatus)}>Aplicar configuración</Button><Button type="button" variant="outline" onClick={()=>applyMask(0,"all")}>Restablecer valores predeterminados</Button></div>
       </SharedModal>}
-      {mode==="sales" && metrics && <div className="flex flex-wrap gap-1">
-        <Badge variant="outline" className="border-border">{metrics.customers.toLocaleString(t("es","en"))} {metrics.customers===1?t("cliente","customer"):t("clientes","customers")}</Badge>
-        <Badge variant="outline" className="border-border">{metrics.routes.toLocaleString(t("es","en"))} {metrics.routes===1?t("ruta","route"):t("rutas","routes")}</Badge>
-      </div>}
+      <div className="flex flex-wrap gap-1 text-xs">
+        <Badge variant="outline">{pageInfo.total??"—"} {t("clientes","customers")}</Badge>
+        {metrics&&<Badge variant="outline">{metrics.routes} {metrics.routes===1?t("ruta","route"):t("rutas","routes")}</Badge>}
+        {mode==="business"&&<span className="hidden sm:inline"><CommercialMethodology/></span>}
+      </div>
     </div>
     {error && <p role="alert">{error}</p>}
     {status && <p role="status">{status}</p>}
-    {mode === "sales" ? <div className="flex min-w-0 flex-wrap items-end gap-2">
+    <div className="flex min-w-0 flex-wrap items-end gap-2">
       <form data-slot="seller-customer-search" className="flex min-w-0 flex-1 items-center gap-1.5" onSubmit={(event)=>{
         event.preventDefault();setDetail(undefined);setSearch(query.trim());setPage(0);
       }}>
@@ -305,209 +253,69 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
         <Button type="submit" variant="outline" size="icon" className="eva-customer-search-icon size-10 border-border" disabled={busy} aria-label={t("Buscar cliente","Search customers")}><Search /></Button>
       </form>
       <Button type="button" variant="outline" className="min-h-10 border-border" onClick={()=>{
-        setFilterDraft({route:filters.route,terms:filters.terms,overdue:overdueDays,sort:customerTableSort});setFiltersOpen(true);
+        setFilterDraft({...filters,...bands,overdue:overdueDays,sort:customerTableSort});setFiltersOpen(true);
       }}><SlidersHorizontal />{t("Filtros","Filters")}
-        {[filters.route,filters.terms,overdueDays,search].filter(Boolean).length>0 && <Badge variant="secondary" aria-label={t("Filtros activos","Active filters")}>
-          {[filters.route,filters.terms,overdueDays,search].filter(Boolean).length}
+        {[...Object.values(filters),...Object.values(bands),overdueDays,search].filter(Boolean).length>0 && <Badge variant="secondary" aria-label={t("Filtros activos","Active filters")}>
+          {[...Object.values(filters),...Object.values(bands),overdueDays,search].filter(Boolean).length}
         </Badge>}
       </Button>
-      <SellerCustomerFilters open={filtersOpen} onClose={()=>setFiltersOpen(false)} draft={filterDraft} onChange={setFilterDraft} options={options}
+      <SellerCustomerFilters open={filtersOpen} onClose={()=>setFiltersOpen(false)} draft={filterDraft} onChange={setFilterDraft} options={options} restricted={restricted} paymentBands={pageInfo.bands}
         onApply={()=>{
-          setFilters({...emptyFilters,route:filterDraft.route,terms:filterDraft.terms});
+          setFilters({location:restricted?"":filterDraft.location,seller:restricted?"":filterDraft.seller,route:filterDraft.route,terms:filterDraft.terms});
+          setBands({commercial:filterDraft.commercial,payments:filterDraft.payments});
           setOverdueDays(filterDraft.overdue);setCustomerTableSort(filterDraft.sort);setPage(0);
           if(filterDraft.clearSearch){setQuery("");setSearch("");}
           if (filterKey) {
             const {route,terms,overdue,sort}=filterDraft;
-            try { sessionStorage.setItem(filterKey,JSON.stringify({route,terms,overdue,sort})); } catch { /* Storage is optional. */ }
+            try { sessionStorage.setItem(filterKey,JSON.stringify({route,terms,overdue,sort,commercial:filterDraft.commercial,payments:filterDraft.payments})); } catch { /* Storage is optional. */ }
           }
           setFiltersOpen(false);
         }} />
-    </div> : <>
-    {mode==="business" ? <>
-      <div className="flex flex-wrap items-end gap-2">
-        <form className="flex min-w-0 flex-1 items-center gap-2" onSubmit={event=>{event.preventDefault();setDetail(undefined);setSearch(query.trim());setPage(0);}}>
-          <Input type="search" aria-label={t("Buscar cliente","Search customers")} value={query} maxLength={120}
-            onChange={event=>setQuery(event.target.value)} placeholder={t("Nombre, ruta o teléfono","Name, route or phone")} />
-          <ActionTooltip label={t("Buscar","Search")}><Button type="submit" variant="ghost" size="icon" className="eva-customer-search-icon" disabled={busy} aria-label={t("Buscar","Search")}><Search/></Button></ActionTooltip>
-        </form>
-        <Sheet open={businessFiltersOpen} onOpenChange={setBusinessFiltersOpen}>
-          <Button type="button" variant="outline" className="md:hidden" onClick={()=>setBusinessFiltersOpen(true)}><SlidersHorizontal/>{t("Filtros","Filters")}</Button>
-          <SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto">
-            <SheetHeader><SheetTitle>{t("Filtros de clientes","Customer filters")}</SheetTitle></SheetHeader>
-            <div className="px-4 pb-4">{businessFilterControls}</div>
-          </SheetContent>
-        </Sheet>
-      </div>
-      <div className="hidden md:block">{businessFilterControls}</div>
-    </> : <>
-    <form className="row catalog-block catalog-toolbar eva-catalog-search" onSubmit={(event) => {
-      event.preventDefault(); setDetail(undefined); setSearch(query.trim()); setPage(0);
-    }}>
-      <label>Buscar<input type="search" value={query} maxLength={120} onChange={(event) => setQuery(event.target.value)}
-        placeholder="Nombre, ruta o teléfono" /></label>
-      <ActionTooltip label="Buscar cliente"><button className="secondary eva-customer-search-icon" disabled={busy} aria-label="Buscar cliente"><Icon name="search" /></button></ActionTooltip>
-    </form>
-    <div className={styles.filters}>
-      {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).map((key) => <label key={key}>{(key === "location" ? t("Locación", "Location") : key === "route" ? t("Ruta", "Route") : key === "seller" ? t("Vendedor", "Sales rep") : t("Términos de pago", "Payment terms"))}
-        <select value={filters[key]} disabled={!options} onChange={(event) => {
-          setFilters({ ...filters, [key]: event.target.value }); setPage(0);
-        }}>
-          <option value="">Sin filtro</option>
-          {[...new Set([...(options?.[key] ?? []), ...(filters[key] ? [filters[key]] : [])])].map((value) => <option key={value}>{value}</option>)}
-        </select>
-      </label>)}
-      {(search || query || overdueDays !== 0 || Object.values(filters).some(Boolean)) && <button type="button" className="secondary" onClick={() => {
-        setQuery(""); setSearch(""); setFilters(emptyFilters); setOverdueDays(0); setPage(0);
-      }}><Icon name="close" /> Limpiar filtros</button>}
     </div>
-    </>}
-    </>}
     {paging && <Loading>Cargando clientes…</Loading>}
     {!paging && listError && <div className="flex flex-wrap items-center gap-2 text-sm" role="alert">
       {listError.includes("Pendiente de actualización")?t("Facturas abiertas pendientes de actualización. Reintenta en unos minutos.","Open invoices are awaiting an update. Try again in a few minutes."):t("No se pudo consultar la lista de clientes.","Could not load the customer list.")}
       <Button type="button" variant="outline" size="sm" className="border-border" onClick={()=>setListRetry(value=>value+1)}>{t("Reintentar","Retry")}</Button>
     </div>}
-    <div className={mode!=="sales" && highlighted ? "eva-workbench-pair eva-workbench-directory" : undefined}>
-    {mode === "sales" ? <>
-    <ul className="eva-portfolio-list sm:hidden" aria-label={t("Mis clientes","My customers")}>
-      {sortedCustomers.map(customer=>{
-        const key=customer.internal_id,name=customerName(customer);
-        const score=commercial?.rows?.get(key)?.score??null,payment=behavior?.scores?.[key]??null;
-        const band=commercialBand(score);
-        const terms=fieldValue(customer,"Terms"),route=fieldValue(customer,"CAD Territory");
+    <ul className={listStyle.list} aria-busy={paging} aria-label={t("Clientes","Customers")}>
+      {customers.slice(0,PAGE_SIZE).map(customer=>{
+        const key=customer.internal_id,name=customerName(customer),phone=fieldValue(customer,"Phone");
+        const score=customer.score??null,payment=customer.payment??null;
+        const amount=customer.fields.Balance;
+        const balance=typeof amount==="number"&&Number.isFinite(amount)?amount:null;
+        const finance=portfolioMetrics[key];
+        const label=balance===null?t("Balance oficial pendiente de actualización","Official balance awaiting refresh"):t("Balance oficial","Official balance");
         return <li key={key}>
-          <div><strong>{name}</strong><div className="text-xs text-muted-foreground">{route} · {terms}</div>
-          <div className="eva-portfolio-points">
-            <span style={{color:assessmentColor(score,commercialBands)}} title={band?"EVA Commercial":"EVA Commercial · evidencia insuficiente"} aria-label={"EVA Commercial "+(score??"sin evidencia")}>
-              <b style={{borderColor:assessmentColor(score,commercialBands)}}>{score??"—"}</b> {band?.[1]}
-            </span>
-            <span title={payment==null?"Comportamiento de pagos · evidencia insuficiente":"Comportamiento de pagos"} aria-label={"Comportamiento de pagos "+(payment??"sin evidencia")}>
-              {t("Pagos","Payments")} <b style={{color:assessmentColor(payment,behavior?.bands??[]),borderColor:assessmentColor(payment,behavior?.bands??[])}}>{payment??"—"}</b>
-            </span>
-          </div></div>
-          <div className="flex items-center">
-           <Button type="button" variant="ghost" size="icon" aria-label={"Ver ficha · "+name} onClick={()=>setDetail(customer)}><Eye/></Button>
-           <Button type="button" variant="ghost" size="icon" aria-label={"Registrar seguimiento · "+name} onClick={()=>setFollowup({internal_id:key,name,phone:fieldValue(customer,"Phone")==="—"?null:fieldValue(customer,"Phone")})}><MessageSquare/></Button>
+          <div className={listStyle.identity}>
+            <button type="button" className={listStyle.name} onClick={()=>setDetail(customer)}>{name}</button>
+            <div className={listStyle.meta}>{fieldValue(customer,"CAD Territory")} · {fieldValue(customer,"Terms")}</div>
           </div>
-        </li>
+          <div className={listStyle.gauges}>
+            <Meter score={score} label="EVA Commercial" color={assessmentColor(score,commercialBands)} />
+            <Meter payment score={payment} label={t("Comportamiento de pagos","Payment behavior")} color={assessmentColor(payment,pageInfo.bands)} />
+          </div>
+          <div className={listStyle.balance} data-large={balance!==null&&Math.abs(balance)>=100000} data-tone={balance===null||balance===0?"neutral":balance<0?"credit":"amount"} title={label}>
+            <span className="sr-only">{label} </span>{balance===null?"—":sellerMoney.format(balance)}
+            {customer.overdue===true&&<span className={listStyle.warning}><TriangleAlert size={13}/>{t("Vencido","Overdue")}</span>}
+          </div>
+          <div className={listStyle.actions}>
+            <Button type="button" variant="ghost" size="icon" aria-label={t("Ver ficha","Open customer")+" · "+name} onClick={()=>setDetail(customer)}><Eye/></Button>
+            {!readOnly&&<Button type="button" variant="ghost" size="icon" aria-label={t("Registrar seguimiento","Record follow-up")+" · "+name} onClick={()=>setFollowup({internal_id:key,name,phone:phone==="—"?null:phone})}><MessageSquare/></Button>}
+          </div>
+          {!restricted&&<div className={listStyle.context}>{fieldValue(customer,"Customer Location")} · {fieldValue(customer,"Sales Rep")}</div>}
+          {mode==="sales"&&finance&&<details className={listStyle.summary}>
+            <summary>{t("Detalles","Details")}</summary>
+            {phone!=="—"&&<span>{phone}</span>}
+            {finance.discount!=null&&<span> · {t("Descuento","Discount")} {finance.discount}</span>}
+            <SellerCustomerMetrics row={{...finance,balance}}/>
+            {customer.oldest_due&&<span>{t("Desde","Since")} {customer.oldest_due}</span>}
+          </details>}
+        </li>;
       })}
     </ul>
-    <Table aria-label={t("Mis clientes","My customers")} containerProps={{className:"hidden sm:block rounded-md border border-border","aria-busy":paging}} className="hf-customers table-fixed border-collapse">
-      <TableHeader><TableRow className="border-border">
-        <TableHead className="w-[45%] sm:w-[40%]" aria-sort={customerTableSort.key==="name"?(customerTableSort.direction==="asc"?"ascending":"descending"):"none"}>
-          <Button type="button" variant="ghost" size="xs" className="min-h-9 border-0 bg-transparent px-0 text-foreground" onClick={()=>toggleCustomerSort("name")}>{t("Cliente","Customer")} <ArrowDownUp /></Button>
-        </TableHead>
-        <TableHead className="px-1 text-right" aria-sort={customerTableSort.key==="overdue"?(customerTableSort.direction==="asc"?"ascending":"descending"):"none"}>
-          <Button type="button" variant="ghost" size="xs" className="min-h-9 border-0 bg-transparent px-0 text-foreground" onClick={()=>toggleCustomerSort("overdue")}>{t("Saldo","Balance")} <ArrowDownUp /></Button>
-        </TableHead>
-        <TableHead className="w-[6.25rem] text-right"><span className="sr-only">{t("Acciones","Actions")}</span></TableHead>
-      </TableRow></TableHeader>
-      <TableBody>{sortedCustomers.map((customer)=>{
-        const finance = portfolioMetrics[customer.internal_id];
-        const overdue = finance?.overdue ?? (customer.overdue_count ? Number(customer.overdue_cents)/100 : null);
-        const shown = overdue != null && overdue > 0 ? overdue : finance?.balance;
-        const open = ()=>setDetail(customer);
-        const terms = fieldValue(customer,"Terms");
-        const route = fieldValue(customer,"CAD Territory");
-        return <TableRow key={customer.internal_id} className="border-border">
-          <TableCell colSpan={3} className="px-2.5 py-1 whitespace-normal">
-            <Collapsible className="min-w-0">
-              <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 sm:items-center">
-                <Button type="button" variant="link" className="h-auto min-h-7! min-w-0 justify-start whitespace-normal break-words border-0 bg-transparent p-0 text-left text-foreground" onClick={open}>{customerName(customer)}</Button>
-                {ratings(customer.internal_id)}
-                {terms !== "—" ? <Badge variant="outline" className="mt-0.5 hidden max-w-28 sm:inline-flex whitespace-normal sm:max-w-40" data-tone={/^COD(?:\s*-?\s*HOT)?$/i.test(terms)?"success":"neutral"}>{terms}</Badge> : <span />}
-              </div>
-              <div className="flex min-w-0 flex-wrap items-center gap-x-2">
-                <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 text-xs text-muted-foreground">
-                  <span className="min-w-0 break-words">{route !== "—" ? route : ""}</span>
-                  <div className="hidden text-right leading-tight sm:block">
-                    <span className={overdue!=null && overdue>0?"font-medium text-red-800 tabular-nums dark:text-red-200":"font-medium text-foreground tabular-nums"}>
-                      {shown==null?"—":sellerMoney.format(shown)}
-                    </span>
-                    {overdue!=null && overdue>0 && <span className="block text-[11px]">{t("Vencido","Overdue")}</span>}
-                  </div>
-                </div>
-                <div className="ml-auto flex shrink-0 items-center">
-                  <ActionTooltip label={t("Ver ficha","Open customer")}><Button type="button" variant="ghost" size="icon" className="size-10 border-0 bg-transparent text-foreground" aria-label={t("Ver ficha","Open customer")+" · "+customerName(customer)} onClick={open}><Store /></Button></ActionTooltip>
-                  <ActionTooltip label={t("Hablar con EVA","Talk to EVA")}><Button type="button" variant="ghost" size="icon" className="size-10 border-0 bg-transparent text-foreground" aria-label={t("Hablar con EVA","Talk to EVA")+" · "+customerName(customer)} onClick={()=>setFollowup({
-                    internal_id:customer.internal_id,name:customerName(customer),phone:fieldValue(customer,"Phone")==="—" ? null : fieldValue(customer,"Phone"),
-                  })}><MessageSquare /></Button></ActionTooltip>
-                  <CollapsibleTrigger asChild><Button type="button" variant="ghost" size="icon" className="group hidden size-10 border-0 bg-transparent text-foreground sm:inline-flex" aria-label={t("Datos y seguimiento de","Details and follow-up for")+" "+customerName(customer)}>
-                    <ChevronDown className="group-data-[state=open]:rotate-180" />
-                  </Button></CollapsibleTrigger>
-                </div>
-              </div>
-              <CollapsibleContent className="space-y-1 border-t border-border py-2 text-xs">
-                {fieldValue(customer,"Phone") !== "—" && <span>{fieldValue(customer,"Phone")}</span>}
-                {finance?.discount != null && <span className="block">{t("Descuento","Discount")} · {finance.discount}%</span>}
-                <SellerCustomerMetrics row={finance} />
-                {customer.oldest_due && <span className="block">{t("Desde","Since")} {customer.oldest_due}</span>}
-              </CollapsibleContent>
-            </Collapsible>
-          </TableCell>
-        </TableRow>;
-      })}</TableBody>
-    </Table></> : mode==="business" ? <Table className="hf-customers" aria-label={t("Catálogo de clientes","Customer catalog")} containerProps={{"aria-busy":paging}}>
-      <TableHeader><TableRow>
-        {([["name",t("Cliente","Customer")],["route",t("Ruta","Route")],["location",t("Locación","Location")],
-          ["phone",t("Teléfono","Phone")],["terms",t("Términos","Terms")],["salesrep",t("Vendedor","Sales rep")]] as const).map(([key,label])=>
-          <TableHead key={key} className={key==="name"||key==="route"?undefined:"hidden sm:table-cell"} aria-sort={customerTableSort.key===key?customerTableSort.direction==="asc"?"ascending":"descending":"none"}>
-            <Button type="button" variant="ghost" size="sm" className="px-1" onClick={()=>toggleCustomerSort(key)}>{label}<ArrowDownUp/></Button>
-          </TableHead>)}
-        <TableHead>{t("Acciones","Actions")}</TableHead>
-      </TableRow></TableHeader>
-      <TableBody>{sortedCustomers.map(customer=><TableRow key={customer.internal_id}>
-        <TableCell className="min-w-36 whitespace-normal"><Button type="button" variant="link" className="h-auto whitespace-normal px-0 text-left" onClick={()=>setDetail(customer)}>{customerName(customer)}</Button>
-          <small className="block sm:hidden whitespace-normal">{["Customer Location","Sales Rep","Terms"].map(k=>fieldValue(customer,k)).join(" · ")}</small>{ratings(customer.internal_id)}
-        </TableCell>
-        {(["CAD Territory","Customer Location","Phone","Terms","Sales Rep"] as const).map(field=><TableCell key={field} className={field==="CAD Territory"?"whitespace-normal":"hidden sm:table-cell"}>
-          {field==="Terms" && fieldValue(customer,field)!=="?" ? <Badge variant="outline">{fieldValue(customer,field)}</Badge> : fieldValue(customer,field)}
-        </TableCell>)}
-        <TableCell><div className="flex items-center gap-1">
-          <ActionTooltip label={t("Ver ficha","Open customer")}><Button type="button" variant="ghost" size="icon" onClick={()=>setDetail(customer)} aria-label={t("Ver ficha","Open customer")+" ? "+customerName(customer)}><Eye/></Button></ActionTooltip>
-          {savedAccount && <ActionTooltip label={t("Abrir en NetSuite","Open in NetSuite")}><Button asChild variant="ghost" size="icon">
-            <a target="_blank" rel="noopener noreferrer" href={`https://${savedAccount}.app.netsuite.com/app/common/entity/custjob.nl?id=${encodeURIComponent(customer.internal_id)}&whence=`}
-              aria-label={t("Abrir en NetSuite","Open in NetSuite")}><ExternalLink/></a>
-          </Button></ActionTooltip>}
-        </div></TableCell>
-      </TableRow>)}</TableBody>
-    </Table> : <div className="table-scroll" aria-busy={paging}>
-      <table className="eva-mobile-records hf-customers">
-        <thead><tr>{customerSortHeader("Cliente", "name")}{customerSortHeader("Ruta", "route")}{customerSortHeader("Locación", "location")}{customerSortHeader("Teléfono", "phone")}{customerSortHeader("Términos", "terms")}<th>Acciones</th><th>Seguimiento</th></tr></thead>
-        <tbody key={customers.map(({ internal_id }) => internal_id).join(",")} className="eva-page-enter">{sortedCustomers.map((customer) => <CustomerRow key={customer.internal_id}>
-          <td data-label="Cliente"><ActionTooltip label="Abrir ficha en EVA"><button type="button" className="link eva-record-select" onClick={() => { setHighlightedCustomer(customer.internal_id); setDetail(customer); }}>
-            {customerName(customer)}
-          </button></ActionTooltip></td>
-          <td data-label="Ruta">{fieldValue(customer, "CAD Territory")}</td>
-          <td data-label="Locación" className="max-sm:hidden!">{fieldValue(customer, "Customer Location")}</td>
-          <td data-label="Teléfono" className="max-sm:hidden!">{fieldValue(customer, "Phone")}</td>
-          <td data-label="Términos" className="max-sm:hidden!">{fieldValue(customer, "Terms")}</td>
-          <td data-label="Acciones"><ActionTooltip label="Ver ficha"><button className="link icon-button" aria-label="Ver ficha" onClick={() => setDetail(customer)}><Icon name={"view"} /></button></ActionTooltip> {netSuiteLink(customer)}</td>
-          <td data-label="Seguimiento">{!readOnly && <ActionTooltip label="Hablar con EVA"><button className="secondary" onClick={() => setFollowup({
-            internal_id: customer.internal_id, name: customerName(customer),
-            phone: fieldValue(customer, "Phone") === "—" ? null : fieldValue(customer, "Phone"),
-          })} aria-label="Hablar con EVA"><Icon name="message" /></button></ActionTooltip>}</td>
-        </CustomerRow>)}</tbody>
-      </table>
-    </div>}
-    {mode!=="sales" && highlighted && <aside className="eva-record-detail" aria-label={t("Detalle del cliente", "Customer details")}>
-      <h3>{customerName(highlighted)}</h3>
-      <dl className="eva-document-fields">
-        {(["Phone", "Terms", "CAD Territory", "Customer Location", "Sales Rep"] as const).map((field, index) => <div key={field}>
-          <dt>{[t("Teléfono", "Phone"), t("Términos", "Terms"), t("Ruta", "Route"), t("Locación", "Location"), t("Vendedor", "Sales rep")][index]}</dt>
-          <dd>{fieldValue(highlighted, field)}</dd>
-        </div>)}
-      </dl>
-      <button type="button" className="secondary" onClick={() => setDetail(highlighted)}><Icon name="view" />{t("Abrir ficha", "Open customer record")}</button>
-    </aside>}
-    </div>
     {loaded && !paging && !listError && customers.length === 0 && <p className="muted" role="status">{t("No hay clientes para esta búsqueda.","No customers match this search.")}</p>}
-    {!listError && (page > 0 || customers.length > PAGE_SIZE) && (mode==="sales" || mode==="business" ? <RecordPagination page={page} hasNext={customers.length>PAGE_SIZE} busy={busy || paging} onChange={setPage} /> : <div className="row">
-      <button className="secondary" disabled={page === 0 || busy || paging} onClick={() => setPage(page - 1)}><Icon name="left" />Anterior</button>
-      <span>Página {page + 1}</span>
-      <button className="secondary" disabled={customers.length <= PAGE_SIZE || busy || paging} onClick={() => setPage(page + 1)}><Icon name="right" />Siguiente</button>
-    </div>)}
-    {detail && <CustomerDialog key={detail.internal_id} customer={detail} companyId={id} account={savedAccount} sellerView={mode==="sales"} readOnly={readOnly} internalOnly={readOnly || mode === "sales"} onClose={() => setDetail(undefined)} />}
+    {!listError&&(page>0||customers.length>PAGE_SIZE)&&<RecordPagination page={page} hasNext={customers.length>PAGE_SIZE} busy={busy||paging} onChange={setPage}/>}
+    {detail && <CustomerDialog key={detail.internal_id} customer={detail} companyId={id} account={savedAccount} sellerView={restricted} readOnly={readOnly} internalOnly={readOnly || restricted} onClose={() => setDetail(undefined)} />}
     {mode === "business" && <div className="catalog-settings catalog-block">
       <form className="stack" onSubmit={saveAccount}>
         <label>ID de cuenta de NetSuite
@@ -542,8 +350,8 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
 }
 
 type CustomerSort = { key: "name" | "route" | "location" | "phone" | "terms" | "overdue" | "age" | "salesrep"; direction: "asc" | "desc" };
-type SellerFilters = { route:string; terms:string; overdue:number; sort:CustomerSort; clearSearch?:boolean };
-const allSellerFilters: SellerFilters = {route:"",terms:"",overdue:0,sort:{key:"overdue",direction:"desc"}};
+type SellerFilters = { location:string;seller:string;commercial:string;payments:string;route:string;terms:string;overdue:number;sort:CustomerSort;clearSearch?:boolean };
+const allSellerFilters:SellerFilters={location:"",seller:"",commercial:"",payments:"",route:"",terms:"",overdue:0,sort:{key:"overdue",direction:"desc"}};
 
 function readSellerFilters(key: string | null): SellerFilters {
   if (!key || typeof window==="undefined") return allSellerFilters;
@@ -553,13 +361,14 @@ function readSellerFilters(key: string | null): SellerFilters {
       [0,1,8,31,61,91].includes(value.overdue) &&
       ["name","route","phone","terms","overdue","age"].includes(value.sort?.key) &&
       ["asc","desc"].includes(value.sort?.direction)) {
-      return {route:value.route,terms:value.terms,overdue:value.overdue,sort:value.sort};
+      return {...allSellerFilters,commercial:typeof value.commercial==="string"?value.commercial:"",payments:typeof value.payments==="string"?value.payments:"",route:value.route,terms:value.terms,overdue:value.overdue,sort:value.sort};
     }
   } catch { /* Invalid preferences do not limit the portfolio. */ }
   return allSellerFilters;
 }
 
-function SellerCustomerFilters({ open,onClose,draft,onChange,onApply,options }: {
+function SellerCustomerFilters({ open,onClose,draft,onChange,onApply,options,restricted,paymentBands }: {
+  restricted:boolean;paymentBands:[number,string,string][];
   open:boolean; onClose:()=>void; draft:SellerFilters; onChange:(draft:SellerFilters)=>void; onApply:()=>void;
   options?:FilterOptions;
 }) {
@@ -568,17 +377,19 @@ function SellerCustomerFilters({ open,onClose,draft,onChange,onApply,options }: 
   const prefix=useId();
   const noFilter="__all";
   const fields=[
+    ...restricted?[]:[{key:"location" as const,label:t("Locación","Location"),values:options?.location},{key:"seller" as const,label:t("Vendedor","Sales rep"),values:options?.seller}],
     {key:"route" as const,label:t("Ruta","Route"),values:options?.route},
     {key:"terms" as const,label:t("Términos de pago","Payment terms"),values:options?.terms},
   ];
   const sortOptions=[
+    ...restricted?[]:[{key:"location" as const,label:t("Locación","Location")},{key:"salesrep" as const,label:t("Vendedor","Sales rep")}],
     {key:"name", label:t("Cliente","Customer")},{key:"route",label:t("Ruta","Route")},
     {key:"phone",label:t("Teléfono","Phone")},{key:"terms",label:t("Términos de pago","Payment terms")},
     {key:"age",label:t("Factura más atrasada","Most overdue invoice")},
     {key:"overdue",label:t("Saldo vencido","Overdue balance")},
   ] as const;
   const title=t("Filtros de clientes","Customer filters");
-  const description=t("Acota los resultados de tu cartera.","Filter results within your portfolio.");
+  const description=restricted?t("Acota los resultados de tu cartera.","Filter results within your portfolio."):t("Filtra el catálogo de clientes.","Filter the customer catalog.");
   const form=<>
     <div className="grid min-h-0 gap-3 overflow-y-auto overscroll-contain px-4 py-3 sm:grid-cols-2">
       {fields.map(({key,label,values})=><Field key={key}><FieldLabel htmlFor={prefix+"-"+key}>{label}</FieldLabel>
@@ -587,6 +398,17 @@ function SellerCustomerFilters({ open,onClose,draft,onChange,onApply,options }: 
           <SelectContent className="z-[70]">
             <SelectItem value={noFilter}>{t("Sin filtro","All")}</SelectItem>
             {[...new Set([...(values??[]),draft[key]].filter(Boolean))].map((value)=><SelectItem key={value} value={value}>{value}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </Field>)}
+      {(["commercial","payments"] as const).map(key=><Field key={key}>
+        <FieldLabel htmlFor={prefix+key}>{key==="commercial"?"EVA Commercial":t("Pagos","Payments")}</FieldLabel>
+        <Select value={draft[key]||noFilter} onValueChange={v=>onChange({...draft,[key]:v===noFilter?"":v})}>
+          <SelectTrigger id={prefix+key} className="w-full border-border"><SelectValue/></SelectTrigger>
+          <SelectContent className="z-[70]">
+            <SelectItem value={noFilter}>{t("Todas las categorías","All ratings")}</SelectItem>
+            {(key==="commercial"?commercialBands:paymentBands).map(([min,label,code])=><SelectItem key={code} value={key==="commercial"?String(min):code}>{label}</SelectItem>)}
+            <SelectItem value="none">{t("Sin evaluación","Not evaluated")}</SelectItem>
           </SelectContent>
         </Select>
       </Field>)}
@@ -620,7 +442,7 @@ function SellerCustomerFilters({ open,onClose,draft,onChange,onApply,options }: 
     </div>
     <Separator />
     <footer className="flex shrink-0 justify-between gap-2 px-4 pt-2.5 pb-[max(.75rem,env(safe-area-inset-bottom))]">
-      <Button type="button" variant="outline" className="min-h-10 border-border" onClick={()=>onChange({route:"",terms:"",overdue:0,sort:{key:"overdue",direction:"desc"},clearSearch:true})}>
+      <Button type="button" variant="outline" className="min-h-10 border-border" onClick={()=>onChange({...allSellerFilters,clearSearch:true})}>
         {t("Limpiar","Clear")}
       </Button>
       <Button type="button" className="min-h-10 border-0" onClick={onApply}>{t("Aplicar filtros","Apply filters")}</Button>
@@ -642,6 +464,17 @@ function SellerCustomerFilters({ open,onClose,draft,onChange,onApply,options }: 
   </Dialog>;
 }
 
+function Meter({score,color,label,payment=false}:{score:number|null;color?:string;label:string;payment?:boolean}){
+  const t=usePortalText();
+  const GaugeIcon=payment?CircleGauge:Gauge;
+  const description=label+" · "+(score??t("Sin evidencia suficiente","Insufficient evidence"));
+  return <Popover>
+    <PopoverTrigger asChild><button type="button" className={listStyle.meter} aria-label={description} title={description} style={{color}}>
+      <GaugeIcon aria-hidden="true" size={17} strokeWidth={2.4}/>{score??"—"}
+    </button></PopoverTrigger>
+    <PopoverContent className="w-auto max-w-60 px-3 py-2 text-xs">{description}</PopoverContent>
+  </Popover>;
+}
 const sellerMoney = new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 function SellerCustomerMetrics({row}: {row?: {
   balance: number | null; invoice_count: number | null; credit: number | null;

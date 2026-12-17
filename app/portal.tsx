@@ -22,7 +22,7 @@ import { action, message, supabase } from "./client";
 import { CustomerCatalog } from "./customer-catalog";
 import { Billing } from "./billing";
 import { OnlineUsers, usePresenceReporting } from "./online-users";
-import { Activity } from "lucide-react";
+import { Activity,Database } from "lucide-react";
 import { CompanyDocumentSettings } from "./company-document-settings";
 import { LocationSettings } from "./location-settings";
 import { DriverWorkspace, SellerDeliveries } from "./driver-workspace";
@@ -661,7 +661,7 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
       <header className="eva-page-heading"><h1>{t("Configuración", "Settings")}</h1></header>
       <div className="eva-button-group" role="group" aria-label={t("Secciones de configuración", "Settings sections")}>
         {isAdmin&&<button type="button" className="secondary" onClick={()=>setPanel("team")}>{t("Equipo","Team")}</button>}
-        {isAdmin&&<a className="secondary" href="/business/ev-import">{t("Abrir consola EVA Imports","Open EVA Imports")}</a>}
+        {isAdmin&&<Button asChild variant="outline" className="eva-import-link"><a href="/business/ev-import"><Database aria-hidden="true" size={16}/>{t("Abrir consola EVA Imports","Open EVA Imports")}</a></Button>}
         {settingsSections.map(([value, label]) => <InternalTab key={value} active={settingsPane === value}
           onClick={() => setSettingsPane(value)}>{label}</InternalTab>)}
       </div>
