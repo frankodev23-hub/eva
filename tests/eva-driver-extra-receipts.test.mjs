@@ -38,8 +38,8 @@ test("additional driver collections reconcile a single check across invoices wit
      where $1='${c}' and $2 in ('${driver}','${reviewer}')$$;
    create function public.driver_delivery_stops(uuid,date) returns table(sheet_id text,row_key text) language sql as
      $$select 'sheet','stop' where auth.uid()='${driver}' and $1='${c}'$$;
-   create function public.driver_route_day(uuid,date) returns table(sheet_id text) language sql as
-     $$select 'sheet' where auth.uid()='${driver}' and $1='${c}'$$;
+   create function public.driver_route_day(uuid,date) returns table(sheet_id text,row_key text,invoice text,customer text) language sql as
+     $$select 'sheet','stop','INV100','Test' where auth.uid()='${driver}' and $1='${c}'$$;
    create function private.assigned_driver_stop_customer(uuid,date,text,text) returns table(customer_id text) language sql as
      $$select '123' where auth.uid()='${driver}' and $1='${c}' and $3='sheet' and $4='stop'$$;
    create function private.legacy_route_date(text) returns date language sql as $$select $1::date$$;
@@ -81,6 +81,19 @@ test("additional driver collections reconcile a single check across invoices wit
 
   assert.equal(await v("select count(*)::int from private.eva_driver_extra_allocations"),2);
   assert.deepEqual(await invoices(),[]);
+  await db.exec(`
+    alter table public.driver_delivery_results add column driver_id uuid, add column delivery_day date,add column sheet_id text,add column row_key text,add column customer text,add column payment_reference text;
+    create table private.eva_route_driver_details(company_id uuid,day date,sheet_id text,row_key text,driver_id uuid,invoice text,report_version timestamptz,check_number text,reference text,payment_state text);
+  `);
+  await db.exec(await readFile(new URL("../supabase/migrations/20261217110000_eva_route_collections.sql",import.meta.url),"utf8"));
+  await read("insert into public.driver_delivery_results(company_id,invoice,amount,payment,driver_id,delivery_day,sheet_id,row_key,customer) values($1,'INV100',12.34,'cash',$2,$3,'sheet','stop','Test')",[c,driver,day]);
+  const collections=()=>v("select public.eva_route_collections($1,$2,'sheet')",[c,day]);
+  const entries=await collections();
+  assert.equal(entries.length,2);
+  assert.equal(entries.reduce((sum,r)=>sum+r.cents,0),51234);
+  assert.equal(entries.find(r=>r.method==="check").cheque,"CHECK123");
+  assert.equal(await v("select public.eva_route_collections($1,$2,'other')",[c,day]),null);
+  await read("delete from public.driver_delivery_results where driver_id=$1",[driver]);
   assert.equal((await v("select public.eva_driver_extra_receipts_summary($1,$2,'sheet')",[c,day])).cents,50000);
   await assert.rejects(submit(other,{...report,check:"OTHER"}),{code:"23514"});
   assert.equal(await v("select public.eva_extra_receipt_file($1,$2)",[c,id]),null);
