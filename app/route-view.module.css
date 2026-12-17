@@ -120,3 +120,8 @@
  .head .date.date{min-width:58px;padding-inline:2px}
  .head>div:first-of-type button:not(:nth-child(2)){width:27px}
 }
+
+.stop.stop.stop{grid-template-areas:"num info status" ". info actions";grid-template-columns:auto minmax(0,1fr) auto}
+.info,.info h4{min-width:0;max-width:100%}.client,.address{cursor:pointer;text-align:left;color:inherit;overflow-wrap:anywhere;min-height:32px}.client{font:inherit}.address{display:flex;align-items:flex-start;gap:4px;text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px}.address svg{width:16px;height:16px;flex:none}.client:hover,.address:hover{text-decoration:underline}
+
+.info .client.client{display:block!important;height:auto!important;padding:0!important;white-space:normal!important;font:inherit!important;border:0!important;box-shadow:none!important;max-width:100%;color:inherit!important;background:transparent!important}

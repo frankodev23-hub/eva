@@ -2,7 +2,8 @@
 
 import { OpsLoader } from "./ops-loader";
 import {useEffect,useState,type FormEvent} from "react";
-import {Coins,Camera,Paperclip,ReceiptText} from "lucide-react";
+import {SharedModal} from "./shared-modal";
+import {Banknote,Camera,Paperclip,ReceiptText} from "lucide-react";
 import {supabase,message} from "./client";
 import {submitEvent} from "./retry-event";
 import {DatePicker} from "./ui/date-picker";
@@ -209,23 +210,47 @@ function ExtraReceiptReviewRow({companyId,receipt,onSaved}:{companyId:string;rec
   </Card>;
 }
 
-export function ExtraReceiptRouteSummary({companyId,day,sheet,revision,routePayments,methods}:{
-  companyId:string;day:string;sheet:string;revision:number;routePayments:Record<string,number>;methods:Record<string,string>;
+type CollectionRow={id:string;customer:string;document:string;method:string;cents:number;registered:string;cheque?:string;reference?:string};
+export function ExtraReceiptRouteSummary({companyId,day,sheet,revision,methods}:{
+  companyId:string;day:string;sheet:string;revision:number;methods:Record<string,string>;
 }){
-  const [summary,setSummary]=useState<{cents:number;scheduled_cents:number|null;methods:Record<string,number>}>();
+  const [rows,setRows]=useState<CollectionRow[]|null>();
+  const [open,show]=useState(false);
+  const [filter,select]=useState("Todos");
   useEffect(()=>{
     const controller=new AbortController();
-    void supabase!.rpc("eva_driver_extra_receipts_summary",{c:companyId,d:day,s:sheet}).abortSignal(controller.signal)
-      .then(({data,error})=>{if(!controller.signal.aborted)setSummary(error?undefined:data);});
+    void supabase!.rpc("eva_route_collections",{c:companyId,d:day,s:sheet}).abortSignal(controller.signal)
+      .then(({data,error})=>{if(!controller.signal.aborted)setRows(error||!Array.isArray(data)?null:data)});
     return ()=>controller.abort();
   },[companyId,day,sheet,revision]);
-  if(!summary)return <span>Total recibido —</span>;
-  const totalRoute=Object.values(routePayments).reduce((sum,amount)=>sum+amount,0);
-  const totals=new Set([...Object.keys(routePayments),...Object.keys(summary.methods)]);
-  return <details className="rounded-md border p-2 text-sm">
-    <summary className="cursor-pointer font-medium"><Coins aria-hidden="true"/>Total recibido <strong>{money(totalRoute+summary.cents)}</strong></summary>
-    {summary.scheduled_cents!=null&&<p className="m-0">Importe programado {money(summary.scheduled_cents)}</p>}
-    <p className="m-0">Facturas de la ruta {money(totalRoute)} · Otras facturas {money(summary.cents)}</p>
-    {[...totals].map(method=><p key={method} className="m-0 text-xs">{methods[method]??method} {money((routePayments[method]??0)+(summary.methods[method]??0))}</p>)}
-  </details>;
+  if(!rows)return <span role="status">{rows===null?"Cobros no disponibles":"Total recibido —"}</span>;
+  const entries=[...new Map(rows.map(r=>[r.id,r])).values()];
+  const groups=[...new Set(["cash","check",...entries.map(r=>r.method)])].map(method=>{
+    const items=entries.filter(r=>r.method===method);
+    const name=method==="cash"?"Cash":method==="check"?"Check":methods[method]??method;
+    return {name,items,cents:items.reduce((n,r)=>n+r.cents,0)};
+  });
+  const total=money(groups.reduce((n,g)=>n+g.cents,0));
+  return <>
+    <Button variant="ghost" type="button" className="h-auto! whitespace-normal! justify-start! px-1! min-w-0 max-w-[54%]! cursor-pointer gap-1 border-l pl-2 text-left text-xs tabular-nums hover:underline [overflow-wrap:anywhere]" onClick={()=>{select("Todos");show(true)}}>
+      <span className="grid min-w-0 gap-1 text-left"><span>Total recibido</span><strong>{total}</strong>
+      <span className="flex items-center gap-1 text-emerald-800 dark:text-emerald-300"><Banknote size={14}/>Cash {money(groups[0].cents)}</span>
+      <span className="flex items-center gap-1 text-blue-800 dark:text-blue-300"><ReceiptText size={14}/>Check {money(groups[1].cents)}</span></span>
+    </Button>
+    {open&&<SharedModal title="Detalle de dinero recibido" onClose={()=>show(false)}>
+      <div className="grid gap-3 p-3 text-sm tabular-nums [overflow-wrap:anywhere]">
+        <strong>{day} · {entries.length} cobros · Total {total}</strong>
+        <div>{groups.map(g=>g.name+" "+money(g.cents)).join(" · ")}</div>
+        <div className="flex flex-wrap gap-1">{["Todos","Cash","Check"].map(f=><Button key={f} variant={filter===f?"default":"outline"} aria-pressed={filter===f} onClick={()=>select(f)}>{f}</Button>)}</div>
+        {groups.filter(g=>filter==="Todos"||filter===g.name).map(g=><section key={g.name}>
+          <h3 className="font-semibold">{g.name} · Subtotal {money(g.cents)}</h3>
+          {g.items.map(r=><div key={r.id} className="grid gap-1 border-t py-2">
+            <b>{r.customer} · {money(r.cents)}</b>
+            <span>{[r.document,r.reference,r.cheque&&"Cheque "+r.cheque].filter(Boolean).join(" · ")}</span>
+            <time dateTime={r.registered}>{new Date(r.registered).toLocaleString("es-US",{timeZone:"America/New_York",timeZoneName:"short"})}</time>
+          </div>)}
+        </section>)}
+      </div>
+    </SharedModal>}
+  </>;
 }
