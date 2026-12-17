@@ -23,4 +23,20 @@ test("Demo browser transports only allowlisted reads, never a JWT or mutating re
  assert.equal(requests.length,1);assert.equal(requests[0][0],url+'/rest/v1/rpc/eva_demo_read');
  assert.equal(requests[0][1].headers.Authorization,undefined);
  assert.equal(JSON.parse(requests[0][1].body).ticket,ticket);
+ for(const [op,args,expected] of [
+   ["eva_history_page",{},"eva_history_page"],["eva_score_read",{},"eva_score_read"],
+   ["eva_customer_comment_history",{},"eva_customer_comment_history"],
+   ["eva_demo_manage",{op:"list"},"guest_directory"],
+   ["eva_open_cert_status",{request_now:false},"certification_status"],
+   ["ev_monitor",{},"ev_monitor"]
+ ]){
+   const response=await demo.demoFetch(url+"/rest/v1/rpc/"+op,{method:"POST",body:JSON.stringify(args)});
+   assert.equal(response.status,200);
+   assert.equal(JSON.parse(requests.at(-1)[1].body).op,expected);
+ }
+ const before=requests.length;
+ for(const [op,args] of [["eva_demo_manage",{op:"enable"}],["eva_open_cert_status",{request_now:true}],["ev_stage_begin_history",{}]]){
+   assert.equal((await demo.demoFetch(url+"/rest/v1/rpc/"+op,{method:"POST",body:JSON.stringify(args)})).status,403);
+ }
+ assert.equal(requests.length,before);
 });

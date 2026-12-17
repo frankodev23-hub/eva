@@ -1,5 +1,6 @@
 "use client";
 
+import {demoMode,denyDemo} from "./demo-read";
 import { DatePicker } from "./ui/date-picker";
 import { ActionTooltip } from "./ui/action-tooltip";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -142,6 +143,7 @@ export function MasterSync({ companyId, token, cad, admin, reload, manualVisible
   }
 
   async function synchronize() {
+    if(demoMode){denyDemo();return}
     const requested = selected.filter((id) => admin || allowed.includes(id));
     if (!cad || running.current || !requested.length) return;
     const period = { from: creditFrom, to: creditTo || creditSyncToday() };
