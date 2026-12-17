@@ -43,7 +43,7 @@ export function SyncPublicationIndicator({ companyId }: { companyId: string }) {
   const label = error ? t("Estado no disponible", "Status unavailable") : !sources ? t("Consultando capturas", "Checking captures") :
     failed ? t("Hay fuentes con errores o cancelaciones", "Some sources failed or were cancelled") :
     !sources.some(lastCapture) ? t("Sin capturas registradas", "No recorded captures") :
-    stale ? t(`${stale} fuentes requieren revisi?n`, `${stale} sources need review`) :
+    stale ? t(`${stale} fuentes requieren revisión`, `${stale} sources need review`) :
     t("Fuentes con actividad reciente", "Sources with recent activity");
   const format = (date: string | null) => date ? new Intl.DateTimeFormat(t("es-US", "en-US"), {
     timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
@@ -51,13 +51,13 @@ export function SyncPublicationIndicator({ companyId }: { companyId: string }) {
   return <section className="card">
     <h2>{t("Estado del sincronizador", "Sync status")}</h2>
     <p role="status">{label}</p>
-    {stale > 0 && <p>{t("En el equipo sincronizador, abre Chrome en el perfil de EVA, verifica que NetSuite tenga sesi?n activa y revisa el ?ltimo resultado del programador en modo normal.",
+    {stale > 0 && <p>{t("En el equipo sincronizador, abre Chrome en el perfil de EVA, verifica que NetSuite tenga sesión activa y revisa el ?ltimo resultado del programador en modo normal.",
       "On the sync computer, open Chrome in the EVA profile, verify the NetSuite session, and check the scheduler?s last result in normal mode.")}</p>}
     {sources?.length ? <div className="table-scroll"><table><thead><tr>
-      <th>{t("Fuente", "Source")}</th><th>{t("Captura validada", "Validated capture")}</th><th>{t("Publicaci?n", "Publication")}</th>
-      <th>{t("Cambios publicados", "Published changes")}</th><th>{t("Cobertura", "Coverage")}</th><th>{t("?ltima ejecuci?n", "Last run")}</th>
+      <th>{t("Fuente", "Source")}</th><th>{t("Captura validada", "Validated capture")}</th><th>{t("Publicación", "Publication")}</th>
+      <th>{t("Cambios publicados", "Published changes")}</th><th>{t("Cobertura", "Coverage")}</th><th>{t("Última ejecución", "Last run")}</th>
     </tr></thead><tbody>{sources.map((source) => <tr key={source.source}><th scope="row">{source.source}</th>
-      <td>{format(source.validated_at)}</td><td>{format(source.accepted_at)}</td><td>{source.changes ?? "?"}</td>
-      <td>{source.closed_through ?? source.covered_through ?? "?"}</td><td>{source.run_status ?? "?"}</td></tr>)}</tbody></table></div> : null}
+      <td>{format(source.validated_at)}</td><td>{format(source.accepted_at)}</td><td>{source.changes ?? "—"}</td>
+      <td>{source.closed_through ?? source.covered_through ?? "—"}</td><td>{source.run_status ?? "—"}</td></tr>)}</tbody></table></div> : null}
   </section>;
 }

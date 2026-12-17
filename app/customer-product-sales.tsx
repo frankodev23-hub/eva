@@ -126,7 +126,7 @@ export function CustomerProductSales({ companyId, customerId }: { companyId: str
         const safe = typeof value === "string" && /^[\s]*[=+@-]/.test(text) ? "'" + text : text;
         return '"' + safe.replaceAll('"', '""') + '"';
       };
-      const lines = [[t("C?digo", "Code"), t("Nombre del producto", "Product name"),
+      const lines = [[t("Código", "Code"), t("Nombre del producto", "Product name"),
         t("Cantidad", "Quantity"), t("Unidad", "Unit"), t("Precio unitario", "Unit price"),
         t("Fecha", "Date"), t("Documento", "Document"), "Total"].map(quote).join(",")];
       for (let index = 0; index <= 10_000; index++) {
@@ -155,13 +155,13 @@ export function CustomerProductSales({ companyId, customerId }: { companyId: str
   return <section className="@container min-w-0 space-y-2" data-eva-query-controls>
     <form data-slot="purchase-filters" className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); apply(filter.from,filter.to); }}>
       <div className="min-w-0 flex-1 basis-40">
-        <Label htmlFor="purchase-query" className="mb-1 text-xs">{t("C?digo, nombre, factura o vendedor","Code, name, invoice or sales rep")}</Label>
+        <Label htmlFor="purchase-query" className="mb-1 text-xs">{t("Código, nombre, factura o vendedor","Code, name, invoice or sales rep")}</Label>
         <Input id="purchase-query" type="search" maxLength={160} value={query} onChange={(event)=>setQuery(event.target.value)} />
       </div>
       <DateRangePicker from={filter.from} to={filter.to} onApply={apply} />
       <Button type="submit" variant="outline" size="sm" className="border-border"><Search />{t("Filtrar","Filter")}</Button>
       <Button type="button" variant="outline" size="sm" disabled={exporting || loading || Boolean(error) || !rows.length} onClick={() => void exportPurchases()}>
-        <Download />{exporting ? <OpsLoader>{t("Exportando?","Exporting?")}</OpsLoader> : t("Exportar CSV","Export CSV")}
+        <Download />{exporting ? <OpsLoader>{t("Exportando…","Exporting…")}</OpsLoader> : t("Exportar CSV","Export CSV")}
       </Button>
     </form>
     {exportError && <p role="alert" className="text-sm text-destructive">{t("No se pudo exportar el historial completo.","Could not export the complete history.")}</p>}

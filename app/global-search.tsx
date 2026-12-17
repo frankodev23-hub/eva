@@ -181,7 +181,7 @@ export function GlobalSearch({ readOnly = false, company, sellerOnly = false, co
                   const key = document ? document.kind + ":" + document.id : customer?.internal_id ?? href ?? label;
                   const seller = customer?.fields["Sales Rep"];
                   const location = customer ? detail?.split(":").at(-1)?.trim() : detail;
-                  const metadata = [location, typeof seller === "string" ? seller.trim() : null].filter(Boolean).join(" · ");
+                  const metadata = sellerOnly ? "" : [location, typeof seller === "string" ? seller.trim() : null].filter(Boolean).join(" · ");
                   return <Fragment key={key}>
                     {rowIndex > 0 && <Separator className="sm:hidden"/>}
                     <CommandItem value={key} onSelect={() => select(match)}
@@ -228,7 +228,7 @@ export function GlobalSearch({ readOnly = false, company, sellerOnly = false, co
     {detailDocument && <ExactDocumentDialog key={detailDocument.document.kind + detailDocument.document.id}
       companyId={company.id} {...detailDocument} context={context} onClose={() => setDetailDocument(undefined)} />}
     {detailCustomer && <CustomerDialog key={detailCustomer.internal_id} customer={detailCustomer} companyId={company.id}
-      account={company.netsuite_account} internalOnly={sellerOnly || readOnly} readOnly={readOnly} onClose={() => setDetailCustomer(undefined)} />}
+      account={company.netsuite_account} sellerView={sellerOnly} internalOnly={sellerOnly || readOnly} readOnly={readOnly} onClose={() => setDetailCustomer(undefined)} />}
   </>;
 }
 

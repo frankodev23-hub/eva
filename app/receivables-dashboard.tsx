@@ -35,6 +35,25 @@ import { CustomerCatalog, CustomerDialog, type Customer } from "./customer-catal
 import { Notifications } from "./notifications";
 import { type CustomerBalance, type OpenInvoice, type Snapshot } from "./netsuite-sync";
 type Portfolio = Omit<Snapshot,"customers"> & { customers:PortfolioCustomer[];locations?: string[]; provisional?: boolean };
+type Slice=Portfolio & {next?:string|null;summary?:{amount:number|null;count:number;clients:number}};
+async function readPortfolio(company:string,signal?:AbortSignal){
+  let joined:Slice|undefined;
+  do{
+    let request=supabase!.rpc("eva_receivables_slice",{c:company,after_key:joined?.next??null,overview:false});
+    if(signal)request=request.abortSignal(signal);
+    const reply=await request;
+    if(reply.error)throw reply.error;
+    const page=reply.data as Slice|null;
+    if(!page)return;
+    if(!joined)joined=page;
+    else {
+      if(joined.updated!==page.updated || page.next===joined.next)throw Error("La cartera cambió durante la lectura.");
+      joined.customers.push(...page.customers);
+      joined.next=page.next;
+    }
+  }while(joined.next);
+  return joined;
+}
 const columns=["customer","sales","balance","state","invoice","created","due"] as const;
 type Column=typeof columns[number];
 async function customerTerms(companyId:string,customers:PortfolioCustomer[],signal?:AbortSignal) {
@@ -92,23 +111,18 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
   const [exportError, setExportError] = useState("");
 
   const publication=useFinancialRevision(companyId,true,"invoices,openInvoices,paymentApplications");
-  useEffect(() => {
-    let active = true;
-    setRestoring(true);
-    setSnapshot(undefined);
-    setError("");
-    void supabase!.rpc("eva_receivables_portfolio", { c: companyId })
-      .then(({ data, error }) => {
-        if (active) setRestoring(false);
-        if (!active) return;
-        if (error) setError(error.code === "57014" ? "57014" : error.message);
-        else {
-          setError("");
-          setSnapshot((data as Portfolio | null) ?? undefined);
-        }
-      });
-    return () => { active = false; };
-  }, [companyId, revision,publication]);
+  const [overview,setOverview]=useState<Slice["summary"]>();
+  useEffect(()=>{
+    const controller=new AbortController();
+    const {signal}=controller;
+    setRestoring(true);setError("");setSnapshot(undefined);setOverview(undefined);
+    void supabase!.rpc("eva_receivables_slice",{c:companyId,after_key:null,overview:true}).abortSignal(signal)
+      .then(({data})=>{if(!signal.aborted)setOverview((data as Slice|null)?.summary)});
+    void readPortfolio(companyId,signal).then(data=>{if(!signal.aborted)setSnapshot(data)})
+      .catch(e=>{if(!signal.aborted)setError(e.code||e.message||"error")})
+      .finally(()=>{if(!signal.aborted)setRestoring(false)});
+    return ()=>controller.abort();
+  },[companyId,revision,publication]);
 
   useEffect(()=>{
     setTerms({});
@@ -140,15 +154,15 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
   },[allDates,period]);
   const customers = useMemo(()=>periodCustomers(snapshot),[periodCustomers,snapshot]);
   const locationOptions = useMemo(()=>filterOptions(snapshot?.locations ?? (scoped ? assignedLocations ?? [] : customers.map(item=>item.location))),[snapshot,scoped,assignedLocations,customers]);
-  const activeLocation = locationOptions.length === 1 ? locationOptions[0] : locationOptions.includes(location) ? location : "";
-  const byLocation = customers.filter((item) => (!scoped || locationOptions.includes(item.location)) && (!activeLocation || item.location === activeLocation));
+  const activeLocation = locationOptions.includes(location) ? location : "";
+  const byLocation = customers.filter((item) => (!activeLocation || item.location === activeLocation));
   const bySeller = byLocation.filter((item) => !seller || item.seller === seller);
-  const matchesLocation = (item: CustomerBalance) => (!scoped || locationOptions.includes(item.location)) && (!activeLocation || item.location === activeLocation);
+  const matchesLocation = (item: CustomerBalance) => (!activeLocation || item.location === activeLocation);
   const matchesSeller = (item: CustomerBalance) => !seller || item.seller === seller;
   const matchesCustomer = (item: CustomerBalance) => matchesCustomerStatus(item.route,customerStatus) && (!route || item.route === route) &&
     item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
   const filtered = useMemo(()=>customers.filter(item=>
-    (!scoped||locationOptions.includes(item.location))&&(!activeLocation||item.location===activeLocation)&&(!seller||item.seller===seller)&&(!route||item.route===route)&&matchesCustomerStatus(item.route,customerStatus)&&
+    (!activeLocation||item.location===activeLocation)&&(!seller||item.seller===seller)&&(!route||item.route===route)&&matchesCustomerStatus(item.route,customerStatus)&&
     item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())
   ),[customers,scoped,locationOptions,activeLocation,seller,route,search,customerStatus]);
 
@@ -203,11 +217,9 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
     setExporting(true);
     setExportError("");
     try {
-      const { data, error: responseError } = await supabase.rpc("eva_receivables_portfolio", { c: companyId });
-      if (responseError) throw new Error(responseError.message);
-      const fresh = data as Portfolio | null;
+      const fresh = await readPortfolio(companyId);
       if (!fresh || fresh.updated !== snapshot?.updated) {
-        throw new Error(t("La captura cambi?. Actualiza la cartera antes de exportar.","The capture changed. Refresh the portfolio before exporting."));
+        throw new Error(t("La captura cambió. Actualiza la cartera antes de exportar.","The capture changed. Refresh the portfolio before exporting."));
       }
       const freshRows=periodCustomers(fresh).filter(client=>matchesLocation(client)&&matchesSeller(client)&&matchesCustomer(client));
       const freshTerms=tableFilters.terms?await customerTerms(companyId,freshRows):{};
@@ -266,10 +278,9 @@ export function ReceivablesDashboard({ companyId, scoped = false, revision = 0, 
     </Tabs>}
     {tab === "health" && <FinancialScoreDashboard key={companyId} companyId={companyId} onOpenCustomer={id=>void openCustomerById(id)}/>}
     {tab === "invoices" && <>
+      {!snapshot && overview && <p role="status">{t("Cartera autorizada sin filtros","Unfiltered portfolio")} · {overview.clients} {t("clientes","customers")} · {overview.count} {t("facturas abiertas","open invoices")} · {overview.amount==null?"—":money.format(overview.amount/100)}</p>}
       {restoring && <Loading>{t("Cargando cartera…", "Loading receivables…")}</Loading>}
-      {error && <p role="alert" className="text-sm">{scoped && !locationOptions.length
-        ? t("No tienes locaciones autorizadas en Cobranzas.", "You have no authorized collections locations.")
-        : error === "57014" ? t("EVA tardó demasiado en leer la cartera.", "EVA timed out reading the portfolio.")
+      {error && <p role="alert" className="text-sm">{error === "57014" ? t("EVA tardó demasiado en leer la cartera.", "EVA timed out reading the portfolio.")
         : t("No se pudo consultar la cartera de Cobranzas.", "Could not load the receivables portfolio.")}</p>}
       {!restoring && !error && !snapshot && <p role="status">{t("No hay una cartera disponible.", "No portfolio is available.")}</p>}
       {snapshot?.provisional && <Badge variant="outline" className="w-fit max-w-full whitespace-normal">{t("Cartera provisional · última captura de facturas abiertas", "Provisional portfolio · latest open-invoice capture")}</Badge>}

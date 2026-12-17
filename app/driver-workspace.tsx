@@ -762,10 +762,16 @@ export function DispatchRoutes({ companyId, selectedDay, onAssigned }: {
     {!current ? <OpsLoader variant="table">Cargando rutas…</OpsLoader> : current.error ? <p role="alert">{current.error}</p> :
       !current.data ? <p role="status">Sin permiso para publicar rutas.</p> :
         !current.data.routes.length && <p role="status">No hay hojas de ruta autorizadas para esta fecha.</p>}
+    <div className={routeStyles.dispatchGrid}>
+    {!!current?.data?.routes.length&&<div aria-hidden="true" className={routeStyles.dispatchHead}>{["Ruta","Documentos","Progreso","Entregadas","Parciales","No entregadas","Conductor asignado","Acción"].map(l=><span key={l}>{l}</span>)}</div>}
     {current?.data?.routes.map((route) => <form key={`${day}:${route.id}:${route.driver_id}:${route.vehicle}`}
       className={routeStyles.dispatchRow} onSubmit={(event) => void assign(event, route.id)}>
-      <strong>{route.label || route.id} · {route.stops} documentos</strong>
-      <span>{route.recorded}/{route.stops} registradas · {route.delivered} entregadas · {route.partial} parciales · {route.failed} no entregadas</span>
+      <strong>{route.label || route.id}</strong>
+      <span data-caption="Documentos">{route.stops}</span>
+      <span data-caption="Progreso"><progress aria-label="Progreso" max={Math.max(1,route.stops)} value={route.recorded}/>{route.recorded}/{route.stops}</span>
+      <span data-caption="Entregadas">{route.delivered}</span>
+      <span data-caption="Parciales">{route.partial}</span>
+      <span data-caption="No entregadas">{route.failed}</span>
       <select name="driver" aria-label="Conductor" required defaultValue={route.driver_id ?? ""} disabled={busy}>
         <option value="">Seleccionar conductor</option>
         {current.data?.drivers.map((driver) => <option key={driver.user_id} value={driver.user_id}>{driver.label}</option>)}
@@ -784,6 +790,7 @@ export function DispatchRoutes({ companyId, selectedDay, onAssigned }: {
         </button>
       </>}
     </form>)}
+    </div>
     {status && <p role="status">{status}</p>}
     {failure && <p role="alert">{failure}</p>}
   </section>;

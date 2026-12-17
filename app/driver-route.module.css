@@ -111,3 +111,18 @@
 .eventForm {
   gap: 1rem;
 }
+
+.dispatchGrid{container-type:inline-size}
+.dispatchGrid .dispatchHead,.dispatchGrid .dispatchRow{display:grid;grid-template-columns:minmax(8rem,1.5fr) .9fr 1fr .9fr .8fr 1fr minmax(9.5rem,1.5fr) minmax(8rem,1fr);align-items:center;gap:.55rem;margin:0;padding:.65rem .35rem;border-bottom:1px solid var(--border);font-size:.8rem}
+.dispatchGrid .dispatchHead{font-weight:600}
+.dispatchRow>*{min-width:0;overflow-wrap:anywhere}
+.dispatchRow select,.dispatchRow button{width:100%;max-width:100%;margin:0;font-size:.82rem;white-space:normal}
+.dispatchRow select[name=vehicle]{grid-column:7}
+.dispatchRow progress{display:block;width:100%;height:.55rem;accent-color:var(--action)}
+@container (max-width: 58rem){
+ .dispatchGrid .dispatchHead{display:none}
+ .dispatchGrid .dispatchRow{grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--border);border-radius:.75rem;padding:.75rem;margin-block:.5rem}
+ .dispatchRow strong,.dispatchRow select,.dispatchRow select[name=vehicle],.dispatchRow button{grid-column:1/-1}
+ .dispatchRow span:nth-child(3){grid-column:span 2}
+ .dispatchRow span:before{content:attr(data-caption);display:block;font-size:.7rem;font-weight:500}
+}

@@ -37,7 +37,7 @@ export default function Page() {
   return () => { active=false; subscription.unsubscribe(); };
  },[]);
  return access==="allowed" ? <ConsoleContent/> : <main className="ev-console"><p role="status">
-  {access==="checking" ? "Verificando acceso administrativo?" : "La consola de NetSuite requiere acceso administrativo."}
+  {access==="checking" ? "Verificando acceso administrativo…" : "La consola de NetSuite requiere acceso administrativo."}
  </p></main>;
 }
 

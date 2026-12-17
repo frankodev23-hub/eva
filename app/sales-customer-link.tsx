@@ -34,6 +34,6 @@ export function SalesCustomerProvider({ companyId, account, personal, children }
   }, [name, companyId]);
   return <Context.Provider value={(value) => { setError(""); setName(value); }}>{children}
     {name && <div className="eva-sales-customer-status" role={error ? "alert" : "status"}>{error || "Abriendo ficha…"} <button type="button" className="secondary" onClick={() => setName("")}>Cerrar</button></div>}
-    {detail && <CustomerDialog key={detail.internal_id} customer={detail} companyId={companyId} account={account} internalOnly={personal} showHistory onClose={() => setDetail(undefined)} />}
+    {detail && <CustomerDialog key={detail.internal_id} customer={detail} companyId={companyId} account={account} sellerView={personal} internalOnly={personal} showHistory onClose={() => setDetail(undefined)} />}
   </Context.Provider>;
 }
