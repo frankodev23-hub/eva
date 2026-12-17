@@ -82,8 +82,8 @@ export function Portal({ mode }: { mode: PortalMode }) {
         const target=event.target instanceof Element?event.target.closest("button,a,input[type=submit]"):null;
         if(!target)return;
         const label=target.getAttribute("aria-label")||target.textContent?.trim()||"";
-        const external=target instanceof HTMLAnchorElement&&target.origin!==location.origin;
-        if(external||/^(guardar|enviar|confirmar|eliminar|iniciar ruta|reasignar|importar|sincronizar|publicar|exportar|descargar|restablecer contraseña|revocar|desactivar)( |$)/i.test(label)){
+        const external=target instanceof HTMLAnchorElement&&target.origin!==location.origin&&!(target.protocol==="https:"&&target.hostname==="www.google.com"&&target.pathname.startsWith("/maps/"))&&target.protocol!=="blob:";
+        if(external||/^(guardar|enviar|confirmar|eliminar|iniciar ruta|reasignar|importar|sincronizar|publicar|restablecer contraseña|revocar|desactivar)( |$)/i.test(label)){
           event.preventDefault();event.stopImmediatePropagation();warn();
         }
       }
@@ -681,9 +681,9 @@ function Team({ company, session, navigation, syncSlot, searchSlot }: {
     {panel === "dashboard" && <BusinessDashboard key={syncRevision} company={company.id} onNavigate={setPanel} />}
     {panel === "customers" && <CustomerCatalog key={id} catalogRevision={syncRevision} company={company} token={session.access_token} user={session.user.id} mode="business" />}
     <div hidden={panel !== "config" || settingsPane !== "netsuite"}>
-      {!demoMode&&<MasterSync key={id} companyId={id} token={session.access_token} admin={isAdmin} cad={hasNetSuiteSettings}
+      <MasterSync key={id} companyId={id} token={session.access_token} admin={isAdmin} cad={hasNetSuiteSettings}
         manualVisible={panel === "config" && settingsPane === "netsuite" && hasNetSuiteSettings}
-        reload={() => setSyncRevision((version) => version + 1)} />}
+        reload={() => setSyncRevision((version) => version + 1)} />
     </div>
     {panel === "config" && data && <>
       <header className="eva-page-heading"><h1>{t("Configuración", "Settings")}</h1></header>
