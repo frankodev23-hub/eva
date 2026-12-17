@@ -65,8 +65,8 @@
  .card[data-next=true]{animation:next-stop 2.5s ease-in-out infinite}
 }
 @keyframes next-stop{
- 0%,100%{border-color:color-mix(in srgb,var(--primary) 22%,var(--border));background:color-mix(in srgb,var(--primary) 3%,var(--card))}
- 50%{border-color:color-mix(in srgb,var(--primary) 64%,var(--border));background:color-mix(in srgb,var(--primary) 9%,var(--card))}
+ 0%,100%{transform:scale(1);border-color:color-mix(in srgb,var(--primary) 22%,var(--border));background:color-mix(in srgb,var(--primary) 3%,var(--card))}
+ 50%{transform:scale(1.015);border-color:color-mix(in srgb,var(--primary) 64%,var(--border));background:color-mix(in srgb,var(--primary) 9%,var(--card))}
 }
 @container(max-width:580px){
  .head h2{font-size:16px;gap:4px}
@@ -92,4 +92,31 @@
  .head>div:first-of-type button:nth-child(2) svg{display:none}
  .info h4{font-size:13px}
  .stop.stop{grid-template-columns:32px minmax(0,1fr) 94px;padding:7px}
+}
+
+.route{padding-inline:clamp(3px,.85vw,8px)}
+.head .date.date{min-width:clamp(100px,31cqi,205px);font-size:14px;font-weight:550;letter-spacing:normal}
+.stop .store.store,.actions.actions a,.actions.actions button:disabled:not([data-register]){
+ background:var(--chrome-background)!important;
+ color:var(--chrome-foreground)!important;
+ border:1px solid var(--chrome-border)!important;
+ box-shadow:0 1px 3px #0001!important;
+ border-radius:10px;
+}
+.stop .store.store:is(:hover,:focus-visible),.actions.actions a:is(:hover,:focus-visible){background:var(--chrome-secondary)!important;outline-color:var(--chrome-ring)}
+.stop .store.store:active,.actions.actions a:active{background:color-mix(in srgb,var(--chrome-foreground) 12%,var(--chrome-background))!important}
+@container(max-width:500px){
+ .head .date.date{min-width:clamp(76px,27cqi,120px);font-size:13px}
+ .head h2{white-space:nowrap}
+}
+@container(max-width:460px){
+ .mapText{display:none}
+}
+@container(max-width:365px){
+ .head h2 svg{display:none}
+ .head .date.date{min-width:76px}
+}
+@container(max-width:280px){
+ .head .date.date{min-width:58px;padding-inline:2px}
+ .head>div:first-of-type button:not(:nth-child(2)){width:27px}
 }

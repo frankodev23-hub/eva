@@ -4,6 +4,7 @@ import { ArrowUpRight, Building2, Ellipsis, Truck, UserRound, UsersRound } from 
 import { useEffect, useState } from "react";
 import { usePortalText } from "./account-menu";
 import { supabase } from "./client";
+import {UsersRound as Clients,Wallet,TriangleAlert,Receipt,TrendingUp,Truck as RouteTruck} from "lucide-react";
 import {AdminActivity} from "./admin-activity";
 import { Badge } from "./ui/shadcn/badge";
 import { Button } from "./ui/shadcn/button";
@@ -68,7 +69,7 @@ export function BusinessDashboard({ company, onNavigate }: {
   const activity = stats?.last_import;
   const count = t("Cantidad", "Count");
 
-  return <section aria-labelledby="business-home-title" className="@container min-w-0 space-y-4">
+  return <section aria-labelledby="business-home-title" className="eva-executive @container min-w-0 space-y-4">
     <div className="flex min-h-10 items-center justify-between gap-3">
       <h1 id="business-home-title" className="m-0 text-xl font-semibold tracking-tight">{t("Inicio", "Home")}</h1>
       <DropdownMenu>
@@ -87,11 +88,11 @@ export function BusinessDashboard({ company, onNavigate }: {
       {current.error || t("No se pudieron cargar los indicadores.", "Could not load metrics.")}
     </p> : <>
       <div className="grid grid-cols-2 gap-3 @4xl:grid-cols-4" aria-label={t("Indicadores de la empresa", "Company metrics")} aria-busy={!stats}>
-        {metrics.map(({ label, icon: Icon, value, target }) => <Card key={target} className="relative min-w-0 gap-0 border-border py-3.5">
+        {metrics.map(({ label, icon: Icon, value, target }) => <Card data-signal={target==="drivers"?"logistics":target==="team"?"system":"commercial"} key={target} className="relative min-w-0 gap-0 border-border py-3.5">
           <CardHeader className="gap-1.5 px-3.5">
-            <Icon aria-hidden="true" className="size-4 text-muted-foreground" />
+            <Icon aria-hidden="true" className="eva-kpi-icon" />
             <CardDescription className="pr-6 text-xs leading-tight">{label}</CardDescription>
-            <CardTitle className="text-xl tabular-nums @sm:text-2xl">
+            <CardTitle className="eva-kpi-value text-xl tabular-nums @sm:text-2xl">
               {value === undefined ? <Skeleton className="h-6 w-14" /> : value.toLocaleString(locale)}
             </CardTitle>
           </CardHeader>
@@ -108,9 +109,9 @@ export function BusinessDashboard({ company, onNavigate }: {
         </Card>)}
       </div>
       <div className="grid grid-cols-2 gap-3 @4xl:grid-cols-4">
-        {([["Clientes activos",stats?.activeCustomers,"customers"],["Por cobrar",stats?.receivable,"receivables"],["Vencido",stats?.overdue,"receivables"],["Créditos del mes",stats?.monthCredits,"credits"]] as const).map(([label,value,target])=>
-          <button key={label} type="button" className="eva-home-stat rounded-xl border border-border bg-card p-3 text-left text-card-foreground hover:bg-muted" onClick={()=>onNavigate(target)}>
-            <span className="text-xs text-muted-foreground">{label}</span>
+        {([["Clientes activos",stats?.activeCustomers,"customers"],["Por cobrar",stats?.receivable,"receivables"],["Vencido",stats?.overdue,"receivables"],["Créditos del mes",stats?.monthCredits,"credits"]] as const).map(([label,value,target],index)=>
+          <button data-signal={["commercial","pending","alert","credit"][index]} key={label} type="button" className="eva-home-stat rounded-xl border border-border bg-card p-3 text-left text-card-foreground hover:bg-muted" onClick={()=>onNavigate(target)}>
+            <span className="flex items-center gap-2 text-xs">{[Clients,Wallet,TriangleAlert,Receipt].map((Symbol,i)=>index===i?<Symbol aria-hidden="true" key={i} className="eva-kpi-icon"/>:null)}{label}</span>
             {!stats?<Skeleton className="h-6 w-14"/>:<strong className="block text-lg tabular-nums">{value==null?"—":target==="receivables"?value.toLocaleString(locale,{style:"currency",currency:"USD"}):value.toLocaleString(locale)}</strong>}
           </button>)}
       </div>
@@ -228,27 +229,28 @@ function CompanyActivity({company,onNavigate}:{company:string;onNavigate:(target
   return <div className="grid gap-2 sm:grid-cols-2">
     {totals&&<div className="grid grid-cols-2 gap-2 sm:col-span-2 lg:grid-cols-4">
       {([["Ventas de hoy",totals.today],["Semana",totals.week],["Mes",totals.month],["Facturas del mes",totals.invoices]] as const).map(([label,value],index)=>
-        <button type="button" className="eva-home-stat rounded-xl p-3 text-left text-xs" key={label} onClick={()=>onNavigate("sales")}>
+        <button type="button" data-signal="success" className="eva-home-stat rounded-xl p-3 text-left text-xs" key={label} onClick={()=>onNavigate("sales")}>
           {label}<strong className="block text-base tabular-nums">{index===3?value:(value/100).toLocaleString("en-US",{style:"currency",currency:"USD"})}</strong>
         </button>)}
     </div>}
     <button type="button" className="eva-home-stat rounded-xl border border-border bg-card p-3 text-left" onClick={()=>onNavigate("drivers")}>
+      <strong data-signal="logistics" className="mb-3 flex items-center gap-2"><RouteTruck size={18}/>Logística de hoy</strong>
       <span className="grid grid-cols-2 gap-3">
         {([ [t("Rutas en curso","Routes in progress"),delivery?.routes],
           [t("Entregas completadas hoy","Deliveries completed today"),delivery?.completed],
           [t("Rutas asignadas","Assigned routes"),delivery?.assigned],
           [t("Sin registrar","Unrecorded"),delivery?.pending],
           [t("Incidencias","Incidents"),delivery?.incidents]
-        ] as const).map(([label,value])=><span key={label} className="text-xs">{label}
+        ] as const).map(([label,value],i)=><span data-signal={["logistics","success","logistics","pending","alert"][i]} key={label} className="text-xs">{label}
           <strong className="block text-xl tabular-nums">{delivery===undefined?"…":value??"—"}</strong></span>)}
       </span>
     </button>
     {!requested?<Button variant="outline" onClick={()=>request(true)}>{t("Ver ventas de los últimos seis meses","View six months of sales")}</Button>:
       trend===undefined?<Skeleton className="h-16 w-full"/>:trend===null?<p role="alert">{t("Ventas no disponibles","Sales unavailable")}</p>:
       !trend.length?<p>{t("Sin ventas documentadas","No sales records")}</p>:<button className="eva-home-stat grid gap-1 rounded-xl p-3 text-xs" type="button" onClick={()=>onNavigate("sales")}>
-        <strong className="text-left text-sm">{t("Ventas · últimos seis meses","Sales · past six months")}</strong>
+        <strong data-signal="success" className="flex items-center gap-2 text-left text-sm"><TrendingUp size={18}/>{t("Ventas · últimos seis meses","Sales · past six months")}</strong>
         {trend.map(r=><span key={r.period} className="grid grid-cols-[auto_1fr_auto] items-center gap-2">
-          {r.period.slice(0,7)}<span className="block h-2 rounded bg-primary" style={{width:Math.abs(Number(r.cents))*100/max+"%"}}/>
+          {r.period.slice(0,7)}<span className="eva-track-sales"><span className="block h-2 rounded" data-signal={Number(r.cents)<0?"alert":"success"} style={{background:"var(--signal)",width:Math.abs(Number(r.cents))*100/max+"%"}}/></span>
           {(Number(r.cents)/100).toLocaleString("en-US",{style:"currency",currency:"USD"})}
         </span>)}
       </button>}
