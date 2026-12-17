@@ -85,10 +85,13 @@ function useNotificationRefresh(company: string, load: () => Promise<void>) {
   }, [company, load]);
 }
 
-export function NotificationBell({ company, onOpen }: { company: string; onOpen: () => void }) {
+export function NotificationBell({ company, onOpen,onRoutes }: { onRoutes?:()=>void; company: string; onOpen: () => void }) {
   const t = usePortalText();
-  const [count, setCount] = useState<number>();
+  const [routeCount,setRouteCount]=useState<number>();
+  const driver=Boolean(onRoutes);
+  const [general, setCount] = useState<number>();
   const [open, setOpen] = useState(false);
+  const count=(general??0)+(driver?routeCount??0:0);
   const [preview, setPreview] = useState<{ rows: Task[]; failed: boolean }>();
   const requests = useRef(0);
   const load = useCallback(async () => {
@@ -99,6 +102,23 @@ export function NotificationBell({ company, onOpen }: { company: string; onOpen:
   }, [company]);
   useEffect(() => () => { requests.current++; }, [company]);
   useNotificationRefresh(company, load);
+  useEffect(()=>{
+    setRouteCount(undefined);
+    if(!driver)return;
+    let current:AbortController|undefined;
+    function refresh(){
+      if(document.hidden)return;
+      current?.abort();
+      const token=current=new AbortController();
+      void supabase!.rpc("eva_driver_inbox",{c:company,page_number:0}).abortSignal(token.signal)
+        .then(({data,error})=>{if(!token.signal.aborted&&!error&&Number.isInteger(data?.unread))setRouteCount(data.unread)});
+    }
+    refresh();
+    const timer=window.setInterval(refresh,30000);
+    window.addEventListener("eva-route-notice-change",refresh);
+    document.addEventListener("visibilitychange",refresh);
+    return ()=>{current?.abort();clearInterval(timer);window.removeEventListener("eva-route-notice-change",refresh);document.removeEventListener("visibilitychange",refresh)};
+  },[company,driver,open]);
   useEffect(() => {
     if (!open) return;
     setPreview(undefined);
@@ -109,16 +129,19 @@ export function NotificationBell({ company, onOpen }: { company: string; onOpen:
       });
     return () => request.abort();
   }, [company, open, count]);
-  const label = t("Notificaciones", "Notifications") + (count === undefined ? "" : ` · ${count}${count === 100 ? "+" : ""}`);
+  const label = t("Notificaciones", "Notifications") + (general === undefined && routeCount === undefined ? "" : ` · ${count}`);
   return <Popover open={open} onOpenChange={setOpen}>
     <ActionTooltip label={label}><PopoverTrigger asChild><Button type="button" variant="ghost" size="icon" className="relative eva-notification-bell" aria-label={label}>
-    <Icon name="bell" />{!!count && <Badge variant="destructive" className="absolute right-0 top-0 h-3.5 min-w-3.5 rounded-full">{count === 100 ? "100+" : count}</Badge>}
+    <Icon name="bell" />{!!count && <Badge variant="destructive" className="absolute right-0 top-0 h-3.5 min-w-3.5 rounded-full">{count}</Badge>}
     </Button></PopoverTrigger></ActionTooltip>
     <PopoverContent align="end" className="eva-notification-popover w-[min(22rem,calc(100vw-1rem))] p-0">
       <div className="flex items-center justify-between border-b px-3 py-2">
         <strong className="text-sm">{t("Notificaciones", "Notifications")}</strong>
         <Button type="button" variant="ghost" size="sm" onClick={() => { setOpen(false); onOpen(); }}>{t("Ver todas", "View all")}</Button>
       </div>
+      {onRoutes&&<Button variant="outline" className="w-full justify-between" onClick={()=>{setOpen(false);onRoutes()}}>
+        {t("Avisos de rutas","Route notices")}<Badge>{routeCount??"—"}</Badge>
+      </Button>}
       <ScrollArea className="h-64">
         {!preview || preview.failed || !preview.rows.length
           ? <p className="px-3 py-4 text-sm text-muted-foreground" role="status">

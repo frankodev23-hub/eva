@@ -4,6 +4,7 @@ import { ArrowUpRight, Building2, Ellipsis, Truck, UserRound, UsersRound } from 
 import { useEffect, useState } from "react";
 import { usePortalText } from "./account-menu";
 import { supabase } from "./client";
+import {AdminActivity} from "./admin-activity";
 import { Badge } from "./ui/shadcn/badge";
 import { Button } from "./ui/shadcn/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/shadcn/card";
@@ -114,6 +115,7 @@ export function BusinessDashboard({ company, onNavigate }: {
           </button>)}
       </div>
       <CompanyActivity key={company} company={company} onNavigate={onNavigate}/>
+      <AdminActivity key={"activity"+company} company={company}/>
       <Tabs defaultValue="team" className="gap-3">
         <TabsList aria-label={t("Información administrativa", "Administrative information")} className="grid w-full grid-cols-2 @sm:w-fit">
           <TabsTrigger value="team">{t("Equipo", "Team")}</TabsTrigger>
@@ -175,6 +177,7 @@ export function BusinessDashboard({ company, onNavigate }: {
 function CompanyActivity({company,onNavigate}:{company:string;onNavigate:(target:DashboardTarget)=>void}){
   const t=usePortalText();
   const [trend,setTrend]=useState<{period:string;cents:number}[]|null>();
+  const [totals,setTotals]=useState<{today:number;week:number;month:number;invoices:number}>();
   const [requested,request]=useState(false);
   useEffect(()=>{const timer=window.setTimeout(()=>request(true),1400);return ()=>window.clearTimeout(timer)},[]);
   const [delivery,setDelivery]=useState<{routes:number;completed:number;pending:number;incidents:number;assigned:number}|null>();
@@ -198,13 +201,37 @@ function CompanyActivity({company,onNavigate}:{company:string;onNavigate:(target
     const [year,month]=day.split("-").map(Number);
     const first=new Date(Date.UTC(year,month-6,1)).toISOString().slice(0,10);
     const abort=new AbortController();
-    void supabase!.rpc("eva_sales_trend",{c:company,first_day:first,last_day:day,filters:{},daily:false}).abortSignal(abort.signal).then(({data,error})=>{
-      if(!abort.signal.aborted)setTrend(error?null:(data??[]).filter((r:{cents:unknown})=>r.cents!=null&&Number.isFinite(Number(r.cents))));
+    void supabase!.rpc("eva_sales_trend",{c:company,first_day:first,last_day:day,filters:{},daily:true}).abortSignal(abort.signal).then(({data,error})=>{
+      if(abort.signal.aborted)return;
+      setTotals(undefined);
+      if(error||!Array.isArray(data)||data.some(r=>!r.period||r.cents==null||!Number.isFinite(Number(r.cents))||!Number.isInteger(r.invoices))){
+        setTrend(null);return;
+      }
+      const start=new Date(day+"T00:00:00Z");
+      start.setUTCDate(start.getUTCDate()-(start.getUTCDay()+6)%7);
+      const week=start.toISOString().slice(0,10),currentMonth=day.slice(0,7);
+      const grouped=new Map<string,number>();
+      const counts={today:0,week:0,month:0,invoices:0};
+      for(const row of data){
+        const key=row.period.slice(0,7),amount=Number(row.cents);
+        grouped.set(key,(grouped.get(key)??0)+amount);
+        if(row.period===day)counts.today+=amount;
+        if(row.period>=week)counts.week+=amount;
+        if(key===currentMonth){counts.month+=amount;counts.invoices+=row.invoices}
+      }
+      setTrend(Array.from(grouped,([period,cents])=>({period,cents})));
+      if(data.length)setTotals(counts);
     });
     return ()=>abort.abort();
   },[requested,company,day]);
   const max=Math.max(1,...(trend??[]).map(r=>Math.abs(Number(r.cents))));
   return <div className="grid gap-2 sm:grid-cols-2">
+    {totals&&<div className="grid grid-cols-2 gap-2 sm:col-span-2 lg:grid-cols-4">
+      {([["Ventas de hoy",totals.today],["Semana",totals.week],["Mes",totals.month],["Facturas del mes",totals.invoices]] as const).map(([label,value],index)=>
+        <button type="button" className="eva-home-stat rounded-xl p-3 text-left text-xs" key={label} onClick={()=>onNavigate("sales")}>
+          {label}<strong className="block text-base tabular-nums">{index===3?value:(value/100).toLocaleString("en-US",{style:"currency",currency:"USD"})}</strong>
+        </button>)}
+    </div>}
     <button type="button" className="eva-home-stat rounded-xl border border-border bg-card p-3 text-left" onClick={()=>onNavigate("drivers")}>
       <span className="grid grid-cols-2 gap-3">
         {([ [t("Rutas en curso","Routes in progress"),delivery?.routes],

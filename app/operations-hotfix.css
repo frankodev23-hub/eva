@@ -76,3 +76,18 @@ button.eva-home-stat:hover,button.eva-home-stat:active{background:color-mix(in s
 .ops-invite button,.eva-home-stat,.eva-home-stat :is(span,strong){transition-property:transform,box-shadow!important}
 .ops-invite button:disabled,.eva-home-stat:disabled{opacity:1!important;cursor:not-allowed;border-style:dashed!important}
 .ops-invite button[data-variant="outline"]:not([aria-label]):not([role=checkbox]),.ops-invite button[data-variant="ghost"]:not([aria-label]):not([role=checkbox]){background:var(--chrome-background)!important;color:var(--chrome-foreground)!important}
+
+button.eva-customer-search-icon {
+  color:var(--chrome-foreground,var(--ink))!important;
+  background:var(--chrome-background,var(--surface))!important;
+  border:1px solid var(--chrome-border,var(--border))!important;
+}
+button.eva-customer-search-icon:is(:hover,:active,:focus-visible) {
+  background:color-mix(in srgb,var(--chrome-foreground,var(--ink)) 9%,var(--chrome-background,var(--surface)))!important;
+}
+button.eva-customer-search-icon svg {
+  color:inherit!important;
+  stroke:currentColor!important;
+  stroke-width:2.25;
+}
+button.eva-customer-search-icon:disabled {opacity:.72}
