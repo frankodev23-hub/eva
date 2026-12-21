@@ -100,7 +100,7 @@ export function ExactDocumentDialog({ companyId, document, reference, context, o
       const current=data as (Detail & {currentCompanyProfile?: import("./company-document-settings").CompanyDocumentProfile}) | null;
       if(error || !current?.document || !Array.isArray(current.lines) || !current.lines.length) throw new Error("missing_document");
       const {generateDocumentPdf}=await import("./document-pdf");
-      setPreview(generateDocumentPdf({...current.document,...current.print,lines:current.lines,commercialTotal:current.commercialLineTotal,currentCompanyProfile:current.currentCompanyProfile}));
+      setPreview(await generateDocumentPdf({...current.document,...current.print,lines:current.lines,commercialTotal:current.commercialLineTotal,currentCompanyProfile:current.currentCompanyProfile}));
     } catch {
       setPrintError(true);
     } finally {setGenerating(false);}
