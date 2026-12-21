@@ -112,3 +112,14 @@ test("base del catálogo para cualquier categoría sin ventas del cliente",()=>{
     assert.equal(line.totalCents,981);
   }
 });
+
+import {decodeItems,purchaseLabel} from "../app/credit-purchase.ts";
+test("catálogo de crédito normal y Demo conservan el precio y el estado de compra",()=>{
+  const row={code:"P1",verified:true,base_price:4.50};
+  const [normal,demo]=decodeItems([{item:row},row]);
+  assert.deepEqual(normal,demo);
+  assert.match(purchaseLabel(normal),/Producto no encontrado en el historial del cliente/);
+  assert.match(purchaseLabel({...normal,verified:false}),/Historial no verificado/);
+  assert.match(purchaseLabel({...normal,purchase:{unit_price:3,invoice:"INV12"}}),/COMPRADO/);
+  assert.throws(()=>decodeItems([{}]));
+});
