@@ -123,6 +123,7 @@ export function Portal({ mode }: { mode: PortalMode }) {
 }
 
 function Login({ mode }: { mode: PortalMode }) {
+  const [recover, setRecover] = useState(false);
   const [employeeSignup, setEmployeeSignup] = useState(false);
   const register = mode === "registration" || employeeSignup;
   const [status, setStatus] = useState("");
@@ -134,6 +135,27 @@ function Login({ mode }: { mode: PortalMode }) {
     if (!supabase) return;
     const input = new FormData(event.currentTarget);
     const email = String(input.get("email")).trim();
+    if (recover) {
+      setError("");
+      setStatus("");
+      if (Number(localStorage.getItem("eva-reset-after")) > Date.now()) {
+        setError("Espera un minuto antes de solicitar otro enlace.");
+        return;
+      }
+      setBusy(true);
+      try {
+        localStorage.setItem("eva-reset-after", String(Date.now() + 60000));
+        const result = await supabase.auth.resetPasswordForEmail(email, {redirectTo: new URL("/employee/setup", location.origin).href});
+        if (result.error && (!result.error.status || result.error.status===429 || result.error.status>=500)) {
+          setError("Servicio temporalmente no disponible. Inténtalo de nuevo más tarde.");
+          return;
+        }
+        setStatus("Si la cuenta admite recuperación, recibirás un enlace por correo. Revisa también el correo no deseado.");
+      } catch {
+        setError("No se pudo conectar. Inténtalo de nuevo en un minuto.");
+      } finally { setBusy(false); }
+      return;
+    }
     const password = String(input.get("password"));
     setBusy(true);
     setStatus("");
@@ -157,15 +179,16 @@ function Login({ mode }: { mode: PortalMode }) {
     <h1>{mode === "registration" ? "Registrar empresa" : employeeSignup ? "Crear cuenta de empleado" : "Acceso de empresas"}</h1>
     <form onSubmit={submit} className="stack">
       <label>Correo<input name="email" type="email" autoComplete="email" required /></label>
-      <label>Contraseña<input name="password" type="password" autoComplete={register ? "new-password" : "current-password"} minLength={register ? 8 : undefined} required /></label>
-      <button disabled={busy}>{busy ? "Procesando…" : register ? "Crear cuenta" : "Iniciar sesión"}</button>
+      {!recover && <label>Contraseña<input name="password" type="password" autoComplete={register ? "new-password" : "current-password"} minLength={register ? 8 : undefined} required /></label>}
+      <button disabled={busy}>{busy ? "Procesando…" : recover ? "Enviar enlace" : register ? "Crear cuenta" : "Iniciar sesión"}</button>
     </form>
+    {!register && <button type="button" className="link" disabled={busy} onClick={() => { setRecover(!recover); setError(""); setStatus(""); }}>{recover ? "Volver al inicio de sesión" : "¿Olvidaste tu contraseña? / Forgot password?"}</button>}
     {error && <p role="alert">{error}</p>}
     {status && <p role="status">{status}</p>}
     <div className="row portal-links">
       {mode === "business" && <Link href="/business/register">Registrar empresa</Link>}
       {mode === "registration" && <Link href="/business">Business Login</Link>}
-      {mode === "business" && <button className="link" onClick={() => { setEmployeeSignup(!employeeSignup); setStatus(""); setError(""); }}>
+      {mode === "business" && <button className="link" onClick={() => { setRecover(false); setEmployeeSignup(!employeeSignup); setStatus(""); setError(""); }}>
         {employeeSignup ? "Ya tengo una cuenta" : "Crear cuenta de empleado"}
       </button>}
       {mode === "business" && <Link href="/customer">Customer Login</Link>}

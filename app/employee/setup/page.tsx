@@ -72,6 +72,10 @@ export default function EmployeeSetup() {
 
   useEffect(() => {
     if (!startup.current) {
+      if (new URLSearchParams(location.hash.slice(1)).get("type")==="recovery") {
+        location.replace("/password"+location.hash);
+        return;
+      }
       callback.current = readCallback();
       startup.current = validate();
     }

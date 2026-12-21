@@ -144,6 +144,7 @@ const reads=new Set([
   "load_customer_financial_summary",
   "load_driver_stop_finances",
   "read_eva_billing_documents",
+  "eva_credit_items",
   "read_eva_credit_product_sales",
   "read_eva_transaction_archive",
   "receivables_customer_assignments",
