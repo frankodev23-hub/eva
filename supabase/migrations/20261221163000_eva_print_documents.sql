@@ -53,7 +53,7 @@ begin
   'billTo',coalesce(bill,nm),'shipTo',ship,
   'phone',coalesce(nullif(pr->>'phone',''),a->>'customerPhone',nullif(f->>'Phone',''),f->>'Main Phone'),
   'route',coalesce(nullif(pr->>'route',''),a->>'cadTerritory',f->>'CAD Territory'),
-  'subsidiary',coalesce(pr->>'subsidiary',a->>'subsidiary',case when cid='32a84624-e9e4-45da-af42-e9446f8f45a9' then 'CAD Import Inc' end)));
+  'subsidiary',coalesce(pr->>'subsidiary',a->>'subsidiary',case when exists(select from public.companies where id=cid and netsuite_account='5616726' and name='CAD Import Inc') then 'CAD Import Inc' end)));
  p:=jsonb_set(p,'{print}',pr);
  if d->>'kind'='credit' and ref ~ '^[0-9]{1,18}$' then
   with billed as (
@@ -128,6 +128,6 @@ set fields=jsonb_build_object('legalName','CAD Import Inc','phone','(302) 628-41
  'invoiceTerms',$terms$Any check with NSF will be charged $50.00.
 Damaged Product: Claim must be made within a maximum of 36 hours after delivery.
 If not paid by due date, a 2% finance charge will be applied.$terms$)||fields,updated_at=clock_timestamp()
-where company_id='32a84624-e9e4-45da-af42-e9446f8f45a9';
+where company_id=(select id from public.companies where netsuite_account='5616726' and name='CAD Import Inc');
 notify pgrst,'reload schema';
 commit;
