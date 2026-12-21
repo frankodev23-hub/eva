@@ -20,6 +20,7 @@ const fields = [
   ["email","Correo electrónico","Email"],["website","Sitio web","Website"],["taxId","Identificación fiscal","Tax ID"],
   ["billingInfo","Información de facturación","Billing information"],
   ["locations","Subsidiaria | Almacén | Dirección de despacho (una fila por sede)","Subsidiary | Warehouse | Dispatch address (one per line)"],
+  ["invoiceNotice","Aviso del encabezado de facturas","Invoice header notice"],
   ["invoiceTerms","Condiciones comerciales y legales de facturas","Invoice terms and conditions"],
   ["creditTerms","Condiciones comerciales y legales de créditos","Credit memo terms and conditions"],
   ["additional","Información adicional","Additional information"],["footer","Pie de página","Document footer"],
