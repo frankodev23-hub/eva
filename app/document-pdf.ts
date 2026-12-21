@@ -52,59 +52,108 @@ function heading(pdf: jsPDF, doc: PrintableDocument, credit: boolean) {
   pdf.setDrawColor(110).setLineWidth(.6).line(margin,103,576,103);
 }
 
+const face = "NotoSans";
+let fonts:Promise<string[]>|undefined;
+async function invoiceFonts(pdf:jsPDF) {
+  fonts ??= Promise.all(["Regular","Bold"].map(async style=>{
+    const response=await fetch("/invoice-fonts/NotoSans-"+style+".ttf");
+    if(!response.ok) throw new Error("Fuente de impresión no disponible");
+    const bytes=new Uint8Array(await response.arrayBuffer());
+    let binary="";
+    for(let i=0;i<bytes.length;i+=8192) binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    return btoa(binary);
+  })).catch(error=>{fonts=undefined;throw error});
+  (await fonts).forEach((data,index)=>{
+    const style=index?"bold":"normal";
+    const filename=face+"-"+style+".ttf";
+    pdf.addFileToVFS(filename,data);
+    pdf.addFont(filename,face,style);
+  });
+  pdf.setLineHeightFactor(1);
+}
+
+function invoiceHeading(pdf:jsPDF,doc:PrintableDocument) {
+  pdf.setTextColor(0).setFont(face,"normal");
+  if(doc.logo){
+    const image=pdf.getImageProperties(doc.logo);
+    const ratio=Math.min(75/image.width,72/image.height);
+    pdf.addImage(doc.logo,"PNG",41.6,40,image.width*ratio,image.height*ratio,undefined,"FAST");
+  }
+  const x=doc.logo?127:margin;
+  pdf.setFontSize(10).text(doc.company || "",x,44);
+  if(doc.companyAddress){
+    const address=doc.companyAddress.replace(/\s+/g," ").trim().replace(/\b(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
+    const lines=pdf.splitTextToSize(address,216);
+    if(lines.length>6) pdf.setFontSize(8);
+    pdf.text(pdf.splitTextToSize(address,lines.length>6?300:216),x,54);
+  }
+  pdf.setFontSize(28).text("Invoice",576,58,{align:"right"});
+  pdf.setFontSize(16).text("#"+doc.number,576,89,{align:"right"});
+  if(doc.date)pdf.setFontSize(10).text(doc.date,576,113,{align:"right"});
+}
+
+function invoiceUnit(unit?:string|null) {
+  const labels:Record<string,string>={PIECES:"PCS",DISPLAY:"DIS",DOZEN:"DZ",CASE:"CASE"};
+  return labels[unit?.trim().toUpperCase()??""]??unit??"";
+}
+
 function invoice(pdf: jsPDF, doc: PrintableDocument) {
-  pdf.setFont("helvetica","bold").setFontSize(9);
-  pdf.text("Bill To",margin,127);
-  pdf.text("Ship To",183,127);
-  pdf.setFont("helvetica","normal").setFontSize(8);
-  const bill = pdf.splitTextToSize(doc.billTo || doc.customer || "—",139);
-  const ship = pdf.splitTextToSize(doc.shipTo || "—",139);
-  pdf.text(bill,margin,140);
-  pdf.text(ship,183,140);
-  pdf.setFillColor(226,226,226).rect(330,115,246,77,"F");
-  pdf.setFont("helvetica","bold").setFontSize(11).text("TOTAL $",337,130);
-  pdf.setFont("helvetica","normal").setFontSize(26).text(cents(doc.amount),569,164,{align:"right"});
-  pdf.setFontSize(9).text("Due date: "+plain(doc.due),569,185,{align:"right"});
-  let start = Math.max(205,148+Math.max(bill.length,ship.length)*10);
-  const notice = doc.currentCompanyProfile?.fields.invoiceNotice;
+  pdf.setFont(face,"bold").setFontSize(8).setTextColor(0);
+  pdf.text("Bill To",40,126);
+  pdf.text("Ship To",188,126);
+  pdf.setFont(face,"normal").setFontSize(9);
+  const address=(value:string)=>pdf.splitTextToSize(value.replace(/\s+/g," ").trim(),139);
+  const bill=address(doc.billTo||doc.customer||"");
+  const ship=address(doc.shipTo||"");
+  pdf.text(bill,40,141);
+  pdf.text(ship,188,141);
+  pdf.setFillColor(227,227,227).rect(331,115,245,81,"F");
+  pdf.setFont(face,"bold").setFontSize(12).text("TOTAL$",335,128);
+  pdf.setFont(face,"normal").setFontSize(28).text(cents(doc.amount),572,172,{align:"right"});
+  pdf.setFontSize(9).text("Due date: "+plain(doc.due),572,191,{align:"right"});
+  const notice=doc.currentCompanyProfile?.fields.invoiceNotice;
+  let start=Math.max(214,151+Math.max(bill.length,ship.length)*9);
   if(notice){
-    pdf.setFont("helvetica","bold").setFontSize(8);
+    pdf.setFont(face,"normal").setFontSize(10);
     const lines=pdf.splitTextToSize(notice,width);
-    pdf.text(lines,306,start+5,{align:"center"});
-    start+=lines.length*10+10;
+    pdf.text(lines,margin,start);
+    start+=lines.length*10+2;
   }
-  autoTable(pdf,{startY:start,margin:{left:margin,right:margin},theme:"plain",
+  const headStyles={fillColor:227,textColor:0,font:face,fontSize:8,fontStyle:"bold" as const,valign:"middle" as const};
+  const styles={font:face,fontSize:9,textColor:0,cellPadding:{top:4.3,bottom:4.3,left:3,right:3}};
+  autoTable(pdf,{startY:start,margin:{left:margin,right:margin},theme:"plain",tableWidth:width,
     head:[["Terms","Customer Phone","Route","Total Weight","Sales Rep","Order Number","Warehouse Location"]],
-    body:[[doc.terms,doc.phone,doc.route,doc.weight,doc.seller,doc.order,doc.location].map(plain)],
-    headStyles:{fillColor:226,textColor:25},styles:{fontSize:8,cellPadding:3}});
-  autoTable(pdf,{ startY:(pdf as jsPDF & {lastAutoTable:{finalY:number}}).lastAutoTable.finalY+10,
-    margin:{ top:116,bottom:65,left:margin,right:margin },showHead:"everyPage",rowPageBreak:"avoid",theme:"plain",
+    body:[[doc.terms,doc.phone?.replace(/^\((\d{3})\) (\d{3})-(\d{4})$/,"$1$2$3"),doc.route,doc.weight,doc.seller,doc.order,doc.location].map(v=>v??"")],
+    headStyles,styles:{...styles,cellWidth:width/7,cellPadding:3.5}});
+  const endTable=()=> (pdf as jsPDF & {lastAutoTable:{finalY:number}}).lastAutoTable.finalY;
+  autoTable(pdf,{startY:endTable()+9,margin:{top:115,bottom:70,left:margin,right:margin},showHead:"everyPage",rowPageBreak:"avoid",theme:"plain",
     head:[["Order","Ship","U/M","UPC Code","Item Code","Description","Suggest","Price","Amount"]],
-    body:doc.lines.map(line=>[plain(line.ordered),plain(line.shipped),plain(line.unit==="Pieces"?"PCS":line.unit),plain(line.upc),plain(line.code),
-      documentDescription(line),
-      decimal(line.suggested),decimal(line.unitPrice),decimal(line.amount)]),
-    headStyles:{fillColor:226,textColor:25},styles:{fontSize:8,cellPadding:2.5,overflow:"linebreak"},
-    columnStyles:{0:{cellWidth:32,halign:"right"},1:{cellWidth:29,halign:"right"},2:{cellWidth:31,halign:"center"},3:{cellWidth:73},4:{cellWidth:47},
-      6:{cellWidth:42,halign:"right"},7:{cellWidth:42,halign:"right"},8:{cellWidth:51,halign:"right"}}});
-  let end=(pdf as jsPDF & {lastAutoTable:{finalY:number}}).lastAutoTable.finalY+14;
+    body:doc.lines.map(l=>[l.ordered??"",l.shipped??"",invoiceUnit(l.unit),l.upc??"",l.code??"",documentDescription(l),
+      l.suggested==null?"":decimal(l.suggested),l.unitPrice==null?"":decimal(l.unitPrice),l.amount==null?"":decimal(l.amount)]),
+    headStyles:{...headStyles,minCellHeight:32,cellPadding:{top:3,bottom:3,left:2,right:2}},styles,
+    columnStyles:{0:{cellWidth:33,halign:"center"},1:{cellWidth:29,halign:"center"},2:{cellWidth:32},
+      3:{cellWidth:77},4:{cellWidth:46},5:{cellWidth:172},6:{cellWidth:40,halign:"right"},7:{cellWidth:52,halign:"right"},8:{cellWidth:59,halign:"right"}},
+    didParseCell:({section,column,cell})=>{
+      if(section==="body" && column.index===3 && cell.text[0]?.length>=14)cell.styles.fontSize=8;
+      if(section==="head")cell.styles.halign=column.index>=6?"right":"left";
+    }});
+  pdf.setFont(face,"normal").setFontSize(10);
+  const conditions=(doc.conditions||[]).flatMap(t=>pdf.splitTextToSize(t,width) as string[]);
+  let y=endTable()+15;
+  if(y+119+10*conditions.length>724){pdf.addPage();y=132;}
   pdf.setFontSize(9);
-  const conditions = (doc.conditions || []).flatMap(line=>pdf.splitTextToSize(line,width) as string[]);
-  const totalsHeight=15*[doc.subtotal,doc.tax,doc.discount].filter(value=>value!=null).length;
-  if(end+totalsHeight+81+conditions.length*12>723){pdf.addPage();end=123;}
-  pdf.setFontSize(9).setFont("helvetica","normal");
-  for(const [label,value] of [["Subtotal",doc.subtotal],["Tax Total",doc.tax],["Discount",doc.discount]] as const){
-    if(value==null) continue;
-    pdf.text(label,475,end,{align:"right"});pdf.text(cents(value),572,end,{align:"right"});end+=15;
+  for(const [label,value] of [["Subtotal",doc.subtotal],["Tax Total (%)",doc.tax],["Discount",doc.discount]] as const){
+    pdf.text(label,476,y,{align:"right"});
+    if(value!=null) pdf.text(cents(value),572,y,{align:"right"});
+    y+=15;
   }
-  pdf.setFillColor(226,226,226).rect(margin,end-10,width,20,"F");
-  pdf.setFont("helvetica","bold").text("Total",475,end+3,{align:"right"});
-  pdf.text(cents(doc.amount),572,end+3,{align:"right"});
-  pdf.setFont("helvetica","normal").setFontSize(9);
-  pdf.text("Received by: ____________________",margin,end+29);
-  pdf.text("PymtMet: ____________________",323,end+29);
-  pdf.text("CollectBy: ____________________",margin,end+49);
-  pdf.text("Date: ____________________",323,end+49);
-  if(conditions.length) pdf.text(conditions,margin,end+72,{lineHeightFactor:1.25});
+  pdf.setFillColor(227,227,227).rect(margin,y-10,width,25,"F");
+  pdf.setFont(face,"bold").text("Total",476,y+5,{align:"right"});
+  pdf.text(cents(doc.amount),572,y+5,{align:"right"});
+  const receipt="Received by: ____________________   PymtMet __________   CollectBy __________   Date ________";
+  pdf.setFont(face,"normal").setFontSize(11);
+  pdf.setFontSize(Math.min(11,11*width/pdf.getTextWidth(receipt))).text(receipt,margin,y+35);
+  if(conditions.length)pdf.setFontSize(10).text(conditions,margin,y+56,{lineHeightFactor:1});
 }
 
 function creditMemo(pdf: jsPDF, doc: PrintableDocument) {
@@ -144,7 +193,7 @@ function creditMemo(pdf: jsPDF, doc: PrintableDocument) {
   }
 }
 
-export function generateDocumentPdf(doc: PrintableDocument) {
+export async function generateDocumentPdf(doc: PrintableDocument) {
   const profile=doc.currentCompanyProfile;
   if(profile) {
     const {fields,logo}=profile;
@@ -168,15 +217,15 @@ export function generateDocumentPdf(doc: PrintableDocument) {
   }
   const pdf=new jsPDF({unit:"pt",format:"letter",compress:true});
   pdf.setProperties({title:doc.number,subject:doc.kind==="credit"?"Credit Memo":"Invoice"});
-  if(doc.kind==="credit") creditMemo(pdf,doc); else invoice(pdf,doc);
+  if(doc.kind==="credit") creditMemo(pdf,doc); else {await invoiceFonts(pdf);invoice(pdf,doc);}
   const barcode=document.createElement("canvas");
   toCanvas(barcode,{bcid:"code128",text:doc.number,scale:3,height:8,includetext:true,textsize:8,paddingwidth:3});
   const pages=pdf.getNumberOfPages();
   for(let page=1;page<=pages;page++){
     pdf.setPage(page);
-    heading(pdf,doc,doc.kind==="credit");
+    if(doc.kind==="credit") heading(pdf,doc,true); else invoiceHeading(pdf,doc);
     pdf.addImage(barcode.toDataURL("image/png"),"PNG",margin,734,124,124*barcode.height/barcode.width);
-    pdf.setFont("helvetica","normal").setFontSize(8).setTextColor(65);
+    pdf.setFont(doc.kind==="credit"?"helvetica":face,"normal").setFontSize(8).setTextColor(doc.kind==="credit"?65:0);
     pdf.text(`${page} of ${pages}`,572,742,{align:"right"});
     const profile=doc.currentCompanyProfile;
     const fields=profile?.fields;
