@@ -36,7 +36,6 @@ export function DocumentPreview({ number, pdf, onClose }: { number: string; pdf:
     });
   }
   return <SharedModal title={t("Vista previa","Print preview")+" · "+number} closeLabel={t("Cerrar vista previa","Close preview")} onClose={onClose} mobileSheet className="sm:max-w-4xl">
-    <p className="text-sm text-muted-foreground">{t("Reconstrucción de EVA. Los campos sin una fuente verificable aparecen con un guion.","EVA reconstruction. Fields without a verified source are marked with a dash.")}</p>
     <div className="flex flex-wrap gap-2">
       <ActionTooltip label={t("Abrir PDF para imprimir","Open PDF to print")}>
         <Button asChild variant="outline" size="sm"><a href={url || undefined} target="_blank" rel="noreferrer"><Printer/>{t("Imprimir","Print")}</a></Button>
