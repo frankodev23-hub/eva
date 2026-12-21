@@ -4,7 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 export const supabase = url && key ? createClient(url, key, {
-  ...(demoMode?{global:{fetch:demoFetch},auth:{persistSession:false,detectSessionInUrl:false,autoRefreshToken:false,storageKey:"eva-demo-anon"}}:{auth: { detectSessionInUrl: typeof window === "undefined" || window.location.pathname.replace(/\/$/, "") !== "/employee/setup" }}),
+  ...(demoMode?{global:{fetch:demoFetch},auth:{persistSession:false,detectSessionInUrl:false,autoRefreshToken:false,storageKey:"eva-demo-anon"}}:{auth: { detectSessionInUrl: typeof window === "undefined" || !["/employee/setup","/password"].includes(window.location.pathname.replace(/\/$/, "")) }}),
 }) : null;
 export const api = process.env.NEXT_PUBLIC_EVA_API_URL || "http://localhost:8000";
 

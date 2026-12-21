@@ -1,5 +1,6 @@
 "use client";
 
+import {findCreditItems,purchaseLabel} from "./credit-item-search";
 import { ActionTooltip } from "./ui/action-tooltip";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -8,10 +9,9 @@ import { productBarcodePattern, type CreditProduct } from "./credit-product-csv"
 import { Icon } from "./eva-icon";
 import styles from "./credit-workspace.module.css";
 
-const fields = "code,upc_code,display_name,sale_unit,base_price,product_type,last_modified";
 
-export function MobileCreditProduct({ companyId, classificationReady, initial, onSelect, onClose, onSave, children }: {
-  companyId: string; classificationReady: boolean; initial?: CreditProduct; onSelect: (product: CreditProduct | undefined) => void;
+export function MobileCreditProduct({ customerIds, companyId, classificationReady, initial, onSelect, onClose, onSave, children }: {
+  customerIds:string[]; companyId: string; classificationReady: boolean; initial?: CreditProduct; onSelect: (product: CreditProduct | undefined) => void;
   onClose: () => void; onSave: (advance: boolean) => void; children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -80,19 +80,15 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
       return;
     }
     setStatus("Buscando producto…");
-    const query = supabase!.from("credit_products").select(fields).eq("company_id", companyId).not("code", "is", null);
-    const matches = kind === "code" ? query.eq("code", value.toUpperCase())
-      : kind === "upc" ? query.in("upc_code", /^\d{12}$/.test(value) ? [value, "0" + value]
-        : /^0\d{12}$/.test(value) ? [value, value.slice(1)] : [value])
-      : query.ilike("display_name", `%${value.replace(/[%_\\]/g, "\\$&")}%`);
-    const response = await matches.order("code").limit(30);
-    let data: CreditProduct[] = response.data ?? [];
-    if (id !== lookupId.current) return;
-    if (response.error) {
-      if (scanned) void playScanTone(false);
-      setStatus("No se pudo consultar el catálogo. Intenta de nuevo.");
+    let data: CreditProduct[];
+    try {
+      data = await findCreditItems(companyId,customerIds,value);
+      if (kind==="upc") data=data.filter(p=>p.upc_code?.replace(/^0/,"")===value.replace(/^0/,""));
+    } catch {
+      if (id===lookupId.current) setStatus("Historial no verificado. Intenta de nuevo.");
       return;
     }
+    if (id !== lookupId.current) return;
     if (!data.length) {
       const options = /^0?\d{12}$/.test(value) ? [value, value.length === 12 ? "0" + value : value.slice(1)] : [value];
       const lookup = supabase!.from("credit_midway_products").select("upc,code,description,price").eq("company_id",companyId);
@@ -118,7 +114,7 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
       return;
     }
     setStatus("");
-    if (data.length === 1 && kind !== "name") select(data[0]);
+    if (data.length === 1 && (kind==="upc" || data[0].code===value.toUpperCase())) select(data[0]);
     else setResults(data);
   }
 
@@ -298,9 +294,9 @@ export function MobileCreditProduct({ companyId, classificationReady, initial, o
     </form>
     {status && <p role="status" className={notFound ? styles.productMissing : undefined}>{status}</p>}
     {!!results.length && <ul className={styles.productResults}>{results.map((item) => <li key={item.code}>
-      <button type="button" className="secondary" onClick={() => select(item)}>{item.display_name || item.code} · {item.code}</button>
+      <button type="button" className="secondary" onClick={() => select(item)}>{item.display_name || item.code} · {item.code}<small>{[item.upc_code,item.sale_unit,purchaseLabel(item)].filter(Boolean).join(" · ")}</small></button>
     </li>)}</ul>}
-    {product && <div className={`${styles.productSummary} ${styles.productFound}`} role="status"><strong>{product.display_name || product.code}</strong>
+    {product && <div className={`${styles.productSummary} ${styles.productFound}`} role="status"><strong>{product.display_name || product.code}</strong><small>{purchaseLabel(product)}</small>
       <small>{[product.code, product.upc_code, product.sale_unit, product.base_price == null ? "" : `$${product.base_price}`].filter(Boolean).join(" · ")}</small>
     </div>}
     <form onSubmit={(event) => { event.preventDefault(); if (product && classificationReady) onSave(false); }}>

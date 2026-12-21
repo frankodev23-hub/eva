@@ -18,6 +18,10 @@ const fields = [
   ["postalCode","Código postal","Postal code"],["country","País","Country"],
   ["phone","Teléfono principal","Primary phone"],["phone2","Teléfono secundario","Secondary phone"],
   ["email","Correo electrónico","Email"],["website","Sitio web","Website"],["taxId","Identificación fiscal","Tax ID"],
+  ["billingInfo","Información de facturación","Billing information"],
+  ["locations","Subsidiaria | Almacén | Dirección de despacho (una fila por sede)","Subsidiary | Warehouse | Dispatch address (one per line)"],
+  ["invoiceTerms","Condiciones comerciales y legales de facturas","Invoice terms and conditions"],
+  ["creditTerms","Condiciones comerciales y legales de créditos","Credit memo terms and conditions"],
   ["additional","Información adicional","Additional information"],["footer","Pie de página","Document footer"],
 ] as const;
 
@@ -79,9 +83,10 @@ export function CompanyDocumentSettings({companyId}: {companyId:string}) {
         finally {setBusy(false);}
       }}>
         <fieldset disabled={busy} className="grid min-w-0 gap-3 sm:grid-cols-2">
-          {fields.map(([id,es,en]) => <div key={id} className={id==="additional" || id==="footer" ? "grid gap-1 sm:col-span-2" : "grid gap-1"}>
+          <label><input type="checkbox" checked={draft.fields.printLogo!=="off"} onChange={e=>setDraft({...draft,fields:{...draft.fields,printLogo:e.target.checked?"on":"off"}})}/> {t("Imprimir logo corporativo","Print company logo")}</label>
+          {fields.map(([id,es,en]) => <div key={id} className={["additional","footer","invoiceTerms","creditTerms","locations"].includes(id) ? "grid gap-1 sm:col-span-2" : "grid gap-1"}>
             <Label htmlFor={"company-field-"+id}>{t(es,en)}</Label>
-            {id==="additional" || id==="footer" ? <Textarea id={"company-field-"+id} maxLength={id==="footer"?180:1000} value={draft.fields[id] ?? ""}
+            {["additional","footer","invoiceTerms","creditTerms","locations"].includes(id) ? <Textarea id={"company-field-"+id} maxLength={id==="footer"?180:1000} value={draft.fields[id] ?? ""}
               onChange={event=>setDraft({...draft,fields:{...draft.fields,[id]:event.target.value}})}/>
               : <Input id={"company-field-"+id} type={id==="email"?"email":id.startsWith("phone")?"tel":"text"} maxLength={160} value={draft.fields[id] ?? ""}
                 onChange={event=>setDraft({...draft,fields:{...draft.fields,[id]:event.target.value}})}/>}

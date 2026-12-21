@@ -1,5 +1,6 @@
 "use client";
 
+import {findCreditItems,purchaseLabel} from "./credit-item-search";
 import { fixedPrice as midwayPrice, midwayProduct, type MidwayProduct, type MidwayStatus } from "./midway";
 import { createPortal } from "react-dom";
 import { es, enUS } from "react-day-picker/locale";
@@ -264,7 +265,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
 
   function groupFor(entry: Entry, product = products[catalogKey(entry.code)]) {
     return midwayItem(entry.code, product)?.category ??
-      (/^PH(?:\s|$)/i.test(product?.display_name?.trim() ?? "") ? "PH" : undefined);
+      (/^PH/i.test(product?.display_name?.trim() ?? "") ? "PH" : undefined);
   }
   function metadataTarget(entry: Entry, product = products[catalogKey(entry.code)]) {
     const category = groupFor(entry, product);
@@ -365,30 +366,26 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
   }, [companyId]);
   const codesKey = [...new Set(entries.map((entry) => catalogKey(entry.code)).filter(Boolean))].sort().join("\n");
   useEffect(() => {
-    let active = true;
     if (!codesKey) { setProducts({}); return; }
-    const timer = setTimeout(() => {
-      void supabase!.from("credit_products").select("code,upc_code,display_name,sale_unit,base_price")
-        .eq("company_id", companyId).in("code", codesKey.split("\n")).then((result) => {
-          if (!active) return;
-          if (result.error) { setError(result.error.message); setProducts({}); }
-          else setProducts(Object.fromEntries((result.data as CreditProduct[]).flatMap((product) => product.code ? [[product.code, product]] : [])));
-        });
-    }, 250);
-    return () => { active = false; clearTimeout(timer); };
-  }, [companyId, codesKey, catalogVersion]);
+    const controller=new AbortController();
+    const timer=setTimeout(async()=>{
+      try{
+        const rows=await findCreditItems(companyId,shops.map(s=>s.internal_id),"",codesKey.split("\n"),controller.signal);
+        if(!controller.signal.aborted) setProducts(Object.fromEntries(rows.flatMap(item=>item.code?[[item.code,item]]:[])));
+      } catch {
+        if(!controller.signal.aborted){setProducts({});setError("Historial no verificado. Intenta de nuevo.");}
+      }
+    },300);
+    return ()=>{controller.abort();clearTimeout(timer);};
+  }, [companyId,codesKey,catalogVersion,shops]);
   useEffect(() => {
     const term = descriptionSearch?.term.trim() ?? "";
     if (term.length < 2) return;
     let current = true;
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
-      const pattern = term.replace(/[%_\\]/g, "\\$&");
       try {
-        const { data, error } = await supabase!.from("credit_products")
-          .select("code,upc_code,display_name,sale_unit,base_price").eq("company_id", companyId)
-          .not("code", "is", null).ilike("display_name", `%${pattern}%`)
-          .order("display_name").order("code").limit(30);
-        if (error) throw error;
+        const data = await findCreditItems(companyId,shops.map(s=>s.internal_id),term,[],controller.signal);
         if (!current) return;
         const results=new Map((data as CreditProduct[]).map(product=>[product.code,product]));
         for(const item of midway) {
@@ -402,8 +399,8 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
         if (current) setDescriptionStatus("No se pudo buscar en el catálogo");
       }
     }, 250);
-    return () => { current = false; clearTimeout(timer); };
-  }, [companyId, descriptionSearch, catalogVersion, midway]);
+    return () => { current = false; controller.abort(); clearTimeout(timer); };
+  }, [shops, companyId, descriptionSearch, catalogVersion, midway]);
   useEffect(() => {
     if (section !== "saved") return;
     let current = true;
@@ -431,24 +428,40 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
   const primary = shops[0];
   const location = primary?.fields["Customer Location"] || "";
 
-  async function search(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true); setError("");
-    try {
-      const result = await supabase!.rpc("credit_customer_choices", { target_company: companyId, term: query.trim() });
-      if (result.error) throw new Error(result.error.message);
-      setCandidates((result.data ?? []) as Customer[]);
-      setNotice(result.data?.length ? "" : "No se encontraron clientes.");
-    } catch (reason) { setError(message(reason)); }
-    finally { setBusy(false); }
-  }
+  const [customerPage, setCustomerPage] = useState(0);
+  const [searchRevision, retrySearch] = useState(0);
+  const [finding, setFinding] = useState(false);
+  useEffect(() => {
+    const term = query.trim();
+    if (term.length < 2) return;
+    const request = new AbortController();
+    const timer = setTimeout(async () => {
+      setFinding(true);
+      setError("");
+      setNotice("");
+      try {
+        const result = await supabase!.rpc("credit_customer_choices", {
+          target_company: companyId, term, page_number: customerPage,
+        }).abortSignal(request.signal);
+        if (request.signal.aborted) return;
+        if (result.error) throw new Error(result.error.message);
+        setCandidates(result.data ?? []);
+        if (!result.data?.length) setNotice("No se encontraron clientes.");
+      } catch (reason) {
+        if (!request.signal.aborted) setError(message(reason));
+      } finally {
+        if (!request.signal.aborted) setFinding(false);
+      }
+    }, 300);
+    return () => { clearTimeout(timer); request.abort(); };
+  }, [companyId, query, customerPage, searchRevision]);
 
   function change(id: number, changes: Partial<Entry>) {
     setEntries((previous) => previous.map((entry) => {
       if (entry.id !== id) return entry;
       const productChanged = changes.code !== undefined && changes.code !== entry.code;
       const metadataOnly = Object.keys(changes).every((key) => ["expiry","lot","expiryMonth","lotMonth"].includes(key));
-      return { ...entry, ...(productChanged ? {midwayBase:undefined,expiry:"",lot:"",expiryMonth:undefined,lotMonth:undefined} : {}),
+      return { ...entry, ...(productChanged ? {manual:"",unitRate:undefined,percentage:undefined,midwayBase:undefined,expiry:"",lot:"",expiryMonth:undefined,lotMonth:undefined} : {}),
         ...(metadataOnly ? {} : {previewEdits:undefined}), ...changes };
     }));
     if ("code" in changes) setHistory(undefined);
@@ -543,7 +556,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
         return prior && base>0 ? {...entry,midwayBase:base} : entry;
       })); setNextId(Math.max(0, ...details.entries.map((entry) => entry.id)) + 1);
       setProducts({}); setSavedProducts(details.products); setHistory(details.history);
-      setDraftId(id); setCandidates([]); setQuery(""); setDescriptionSearch(undefined); setSection("draft");
+      setDraftId(id); setCandidates([]); setFinding(false); setQuery(""); setDescriptionSearch(undefined); setSection("draft");
     } catch (reason) { setError(message(reason)); }
     finally { setBusy(false); }
   }
@@ -586,35 +599,23 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
   async function load() {
     setBusy(true); setConsulting(true); setProgress(""); setError(""); setNotice(""); setHistory(undefined);
     try {
-      const lookup = async (customerIds: string[] | null, code: string) => {
-        const sales: Sale[] = [];
-        for (let offset = 0; ; offset += 250) {
-          const { data, error } = await supabase!.rpc("read_eva_credit_product_sales", {
-            target_company: companyId, product_code: code, customer_ids: customerIds, page_offset: offset,
-          });
-          if (error) throw new Error(error.message);
-          sales.push(...data.map((row: { customer: string; customer_id: string; code: string; invoice: string; description: string; sales_price: string | number }) => ({
-            customer: row.customer, customerId: row.customer_id, code: row.code, invoice: row.invoice,
-            description: row.description, salesPrice: String(row.sales_price),
-          })));
-          if (data.length < 250) return sales;
-        }
-      };
       const results = new Map<string, { sales: Sale[] } | { error: string }>();
       const uniqueCodes = [...new Set(lineEntries.map((entry) => catalogKey(entry.code)))];
-      for (const [index, code] of uniqueCodes.entries()) {
-        setProgress(`Consultando ${code} (${index + 1}/${uniqueCodes.length})…`);
-        try {
-          const fixed = midwayItem(code);
-          if (fixed?.fixed_report_price && fixed.price != null) {
-            results.set(code, { sales: [] });
-            continue;
-          }
-          const found = await lookup(shops.map((shop) => shop.internal_id), code);
-          const isPH = products[code]?.display_name?.trimStart().startsWith("PH");
-          results.set(code, { sales: found.length || !isPH ? found : await lookup(null, code) });
-        } catch (reason) {
-          results.set(code, { error: message(reason) });
+      const ids = shops.map(shop=>shop.internal_id);
+      for(let index=0;index<uniqueCodes.length;index+=30){
+        const codes=uniqueCodes.slice(index,index+30);
+        setProgress("Verificando historial de compras…");
+        const items=await findCreditItems(companyId,ids,"",codes);
+        for(const code of codes){
+          const fixed=midwayItem(code);
+          const item=items.find(p=>p.code===code);
+          if(item && !fixed?.fixed_report_price && (Number(item.base_price)!==Number(products[code]?.base_price) || (item.base_price==null)!=(products[code]?.base_price==null))) throw new Error("El catálogo cambió. Vuelve a seleccionar el producto.");
+          if(fixed?.fixed_report_price && fixed.price!=null) results.set(code,{sales:[]});
+          else if(!item || (!item.verified && !item.purchase) || (item.purchase && !item.sales?.length)) results.set(code,{error:"Historial no verificado"});
+          else results.set(code,{sales:(item.sales??[]).map(row=>({
+            customer:row.customer_id,customerId:row.customer_id,code,invoice:row.invoice,
+            description:row.description??item.display_name??"",salesPrice:String(row.unit_price)
+          }))});
         }
       }
       const snapshot = Object.fromEntries(results);
@@ -634,7 +635,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
       return { entry, result: { status: "history-error", error: lookup.error } as const, preview: null };
     }
     const matching = lookup?.sales ?? [];
-    const product = savedProducts[catalogKey(entry.code)] ?? products[catalogKey(entry.code)];
+    const product = locked ? savedProducts[catalogKey(entry.code)] ?? products[catalogKey(entry.code)] : products[catalogKey(entry.code)];
     const displayName = catalogItem?.fixed_report_price ? catalogItem.description : product?.display_name ?? "";
     const saleUnit = fixedPrice != null ? "PCS" : product?.sale_unit ?? "";
     const pieces = fixedPrice != null ? 1 : piecesInSaleUnit(saleUnit, displayName);
@@ -643,8 +644,8 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
       reason: entry.reason, percentage: entry.percentage ? Number(entry.percentage) : undefined, quantity: Number(entry.quantity), presentation: entry.presentation === "catalog" && !saleUnit ? "piece" : entry.presentation,
       piecesPerPackage: entry.presentation === "catalog" || caseUnit.test(saleUnit) || !product?.sale_unit ? pieces ?? undefined : undefined,
       customerIds: shops.map((shop) => shop.internal_id), manualUnitPrice: catalogItem ? undefined : entry.manual,
-      allowCatalogWithoutSales: groupFor(entry) === "GNA" || groupFor(entry) === "Mix",
-      catalogPrice: String(fixedPrice ?? (catalogItem ? "" : product?.base_price) ?? ""), catalogPieces: pieces, catalogSoldByCase: caseUnit.test(saleUnit) || /^DISPLAY(?:[ -]?\d+)?$/i.test(saleUnit.trim()),
+      allowCatalogWithoutSales: (!!product && !!lookup) || fixedPrice != null,
+      catalogPrice: String(fixedPrice ?? product?.base_price ?? ""), catalogPieces: pieces, catalogSoldByCase: caseUnit.test(saleUnit) || /^DISPLAY(?:[ -]?\d+)?$/i.test(saleUnit.trim()),
     }, matching.map((row) => ({
       ...row,
       customerId: row.customerId ?? shops.find((shop) => customerName(shop).localeCompare(row.customer, undefined, { sensitivity: "base" }) === 0)?.internal_id ?? row.customer,
@@ -799,10 +800,10 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
         <label><span><Icon name="invoice" /> PO #</span><input value={po} onChange={(event) => setPo(event.target.value)} maxLength={100} disabled={busy} /></label>
       </div>
       <div className={styles.customer}>
-        <form className={styles.search} onSubmit={search}>
+        <form className={styles.search} onSubmit={(event) => { event.preventDefault(); retrySearch(n => n+1); }}>
           <input aria-label={primary ? "Buscar sucursal" : "Buscar cliente principal"} placeholder={primary ? "Buscar sucursal" : "Buscar cliente principal"}
-            value={query} onChange={(event) => { setQuery(event.target.value); setCandidates([]); }} maxLength={100} required />
-          <button disabled={busy || query.trim().length < 2}><Icon name="search" /> {t("Buscar", "Search")}</button>
+            value={query} onChange={(event) => { setNotice(""); setFinding(false); setCustomerPage(0); setQuery(event.target.value); setCandidates([]); }} maxLength={100} required />
+          <button disabled={busy || finding || query.trim().length < 2}><Icon name="search" /> {t("Buscar", "Search")}</button>
         </form>
         <div className={styles.selected}>
         {shops.length > 0 && <ul className={styles.shops}>{shops.map((shop, index) => <li key={shop.internal_id}>
@@ -813,7 +814,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
           }}><Icon name="close" /></button>
         </li>)}</ul>}
         </div>
-        {candidates.length > 0 && <ul className={styles.candidates}>{candidates.map((item) => {
+        {candidates.length > 0 && <ul className={styles.candidates}>{candidates.slice(0,25).map((item) => {
           const rawAddress = item.fields["Shipping Address"] || item.fields["Default Shipping Address"] ||
             [item.fields["Shipping Address 1"] || item.fields["Shipping Address1"] || item.fields["Ship Address 1"] || item.fields["Address"], item.fields["City"]].filter(Boolean).join(", ");
           const address = [customerName(item), item.fields["Company Name"]]
@@ -831,6 +832,10 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
             <small>{address || "Sin dirección"}</small>
           </button>
         </li>; })}</ul>}
+        {query.trim().length >= 2 && (customerPage > 0 || candidates.length > 25) && <nav>
+          <button type="button" disabled={finding || !customerPage} onClick={() => { setCandidates([]); setCustomerPage(p=>p-1); }}>Anterior</button>
+          <button type="button" disabled={finding || candidates.length <= 25} onClick={() => { setCandidates([]); setCustomerPage(p=>p+1); }}>Siguiente</button>
+        </nav>}
       </div>
     </div>
     </fieldset>
@@ -856,9 +861,9 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
         </div>
       </li>)}</ul>}
     </div>
-    {mobileEntry && <MobileCreditProduct key={mobileEntry.id} classificationReady={midwayReady && !metadataLoading} companyId={companyId} initial={mobileProduct} onSelect={(item) => {
+    {mobileEntry && <MobileCreditProduct customerIds={shops.map(s=>s.internal_id)} key={mobileEntry.id} classificationReady={midwayReady && !metadataLoading} companyId={companyId} initial={mobileProduct} onSelect={(item) => {
       setMobileProduct(item);
-      setMobileEntry({ ...mobileEntry, midwayBase: item?.code === mobileEntry.code ? mobileEntry.midwayBase : undefined, presentation: item?.code === mobileEntry.code ? mobileEntry.presentation : "catalog", code: item?.code || "", description: item?.display_name || "", expiry: item?.code === mobileEntry.code ? mobileEntry.expiry : "", lot: item?.code === mobileEntry.code ? mobileEntry.lot : "", expiryMonth: item?.code === mobileEntry.code ? mobileEntry.expiryMonth : undefined, lotMonth: item?.code === mobileEntry.code ? mobileEntry.lotMonth : undefined, previewEdits: undefined });
+      setMobileEntry({ ...mobileEntry, midwayBase: item?.code === mobileEntry.code ? mobileEntry.midwayBase : undefined, presentation: item?.code === mobileEntry.code ? mobileEntry.presentation : "catalog", code: item?.code || "", description: item?.display_name || "", unitRate: item?.code===mobileEntry.code ? mobileEntry.unitRate : undefined, manual:item?.code===mobileEntry.code?mobileEntry.manual:"", expiry: item?.code === mobileEntry.code ? mobileEntry.expiry : "", lot: item?.code === mobileEntry.code ? mobileEntry.lot : "", expiryMonth: item?.code === mobileEntry.code ? mobileEntry.expiryMonth : undefined, lotMonth: item?.code === mobileEntry.code ? mobileEntry.lotMonth : undefined, previewEdits: undefined });
     }} onClose={() => setMobileEntry(undefined)} onSave={(advance) => {
       if (!mobileProduct?.code || !midwayReady || metadataLoading) return;
       const category = groupFor(mobileEntry,mobileProduct);
@@ -906,7 +911,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
             change(entry.id, { code });
           }} /></td>
         <td><input id={`${tabsId}-description-${entry.id}`} aria-label={`Buscar producto por descripción, línea ${entry.id}`}
-          list={`${tabsId}-products-${entry.id}`} autoComplete="off" disabled={busy} placeholder="Buscar por nombre"
+          list={`${tabsId}-products-${entry.id}`} autoComplete="off" disabled={busy} placeholder="Nombre, código, UPC o Internal ID"
           value={descriptionSearch?.id === entry.id ? descriptionSearch.term : products[catalogKey(entry.code)]?.display_name ?? ""}
           onChange={(event) => {
             const term = event.target.value;
@@ -923,8 +928,9 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
           }} />
           <datalist id={`${tabsId}-products-${entry.id}`}>
             {descriptionSearch?.id === entry.id && matches.map((item) =>
-              <option key={item.code} value={`${item.display_name} · ${item.code}`} />)}
+              <option key={item.code} label={purchaseLabel(item)} value={`${item.display_name} · ${item.code}`} />)}
           </datalist>
+          {products[catalogKey(entry.code)] && <small>{purchaseLabel(products[catalogKey(entry.code)])}</small>}
           {descriptionSearch?.id === entry.id && descriptionStatus && <small role="status">{descriptionStatus}</small>}
         </td>
         <td><input id={`${tabsId}-quantity-${entry.id}`} aria-label={t("Cantidad", "Quantity")} type="number" inputMode="numeric" min="1" required disabled={busy} value={entry.quantity}

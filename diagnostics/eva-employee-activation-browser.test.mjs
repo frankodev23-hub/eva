@@ -81,3 +81,40 @@ test("Chrome aislado activa desde el enlace y reintenta sin volver a cambiar la 
     await browser.close();
   }
 });
+
+test("Chrome aislado valida recuperación sin aceptar una sesión accidental", {skip:!modulePath||!base},async()=>{
+  assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
+  const {chromium}=await import(pathToFileURL(modulePath));
+  const browser=await chromium.launch({channel:"chrome",headless:true});
+  try{
+    const page=await browser.newPage({viewport:{width:320,height:600},isMobile:true,serviceWorkers:"block"});
+    page.setDefaultTimeout(15000);
+    let writes=0;
+    await page.route("**/*",r=>{
+      const url=new URL(r.request().url());
+      if(url.origin===base)return r.continue();
+      if(url.pathname==="/auth/v1/user"){
+        if(r.request().method()==="PUT")writes++;
+        return r.fulfill({json:employee});
+      }
+      if(url.pathname==="/auth/v1/logout")return r.fulfill({status:204});
+      return r.abort();
+    });
+    await page.goto(base+"/password#error=invalid");
+    await page.getByText(/Enlace inválido/).waitFor();
+    const jwt=[encode({alg:"HS256",typ:"JWT"}),encode({sub:identity,role:"authenticated",exp:Math.floor(Date.now()/1000)+3600}),encode("synthetic")].join(".");
+    await page.goto(base+"/employee/setup#type=recovery&access_token="+jwt+"&refresh_token=synthetic");
+    await page.locator("[name=password]").fill("synthetic-one");
+    await page.locator("[name=confirmation]").fill("synthetic-two");
+    await page.getByText("Guardar contraseña").click();
+    await page.getByText("Las contraseñas no coinciden.").waitFor();
+    assert.equal(writes,0);
+    assert.equal(page.url(),base+"/password");
+    await page.locator("[name=confirmation]").fill("synthetic-one");
+    await page.getByText("Guardar contraseña").click();
+    await page.getByText(/Contraseña actualizada/).waitFor();
+    assert.equal(writes,1);
+    await page.reload();
+    await page.getByText(/Enlace inválido/).waitFor();
+  }finally{await browser.close()}
+});

@@ -34,7 +34,11 @@ const documentDescription = (line: PrintableLine) =>
 
 function heading(pdf: jsPDF, doc: PrintableDocument, credit: boolean) {
   pdf.setTextColor(26);
-  if (doc.logo?.startsWith("data:image/png;base64,")) pdf.addImage(doc.logo,"PNG",margin,28,68,48,undefined,"FAST");
+  if (doc.logo?.startsWith("data:image/png;base64,")) {
+    const {width,height} = pdf.getImageProperties(doc.logo);
+    const ratio = Math.min(68/width,48/height);
+    pdf.addImage(doc.logo,"PNG",margin,28,width*ratio,height*ratio,undefined,"FAST");
+  }
   pdf.setFont("helvetica",credit ? "bold" : "normal").setFontSize(credit ? 16 : 26);
   if (credit) pdf.text("Credit Memo",365,52);
   else pdf.text("Invoice",576,58,{align:"right"});
@@ -84,6 +88,7 @@ function invoice(pdf: jsPDF, doc: PrintableDocument) {
     columnStyles:{0:{cellWidth:32},1:{cellWidth:29},2:{cellWidth:31},3:{cellWidth:73},4:{cellWidth:47},
       6:{cellWidth:42,halign:"right"},7:{cellWidth:42,halign:"right"},8:{cellWidth:51,halign:"right"}}});
   let end=(pdf as jsPDF & {lastAutoTable:{finalY:number}}).lastAutoTable.finalY+14;
+  pdf.setFontSize(9);
   const conditions = (doc.conditions || []).flatMap(line=>pdf.splitTextToSize(line,width) as string[]);
   if(end+120+conditions.length*10>723){pdf.addPage();end=123;}
   pdf.setFontSize(9).setFont("helvetica","normal");
@@ -93,7 +98,7 @@ function invoice(pdf: jsPDF, doc: PrintableDocument) {
   pdf.setFillColor(226,226,226).rect(margin,end-10,width,20,"F");
   pdf.setFont("helvetica","bold").text("Total",475,end+3,{align:"right"});
   pdf.text(cents(doc.amount),572,end+3,{align:"right"});
-  pdf.setFont("helvetica","normal").text("Received by: ____________________  PymtMet: __________  CollectBy: __________  Date: _________",margin,end+28);
+  pdf.setFont("helvetica","normal").text("Received by: ____________________  Payment Method: ______  Collected by: __________  Date: _________",margin,end+28);
   if(conditions.length) pdf.text(conditions,margin,end+44,{lineHeightFactor:1.15});
 }
 
@@ -113,9 +118,12 @@ function creditMemo(pdf: jsPDF, doc: PrintableDocument) {
     headStyles:{fillColor:[102,104,104],textColor:255},
     columnStyles:{0:{cellWidth:50},1:{cellWidth:44,halign:"right"},2:{cellWidth:42},3:{cellWidth:104},5:{cellWidth:43,halign:"right"},6:{cellWidth:56},7:{cellWidth:50,halign:"right"}}});
   let end=(pdf as jsPDF & {lastAutoTable:{finalY:number}}).lastAutoTable.finalY+18;
-  if(end>721){pdf.addPage();end=132;}
+  pdf.setFontSize(8);
+  const conditions=(doc.conditions||[]).flatMap(line=>pdf.splitTextToSize(line,width) as string[]);
+  if(end+32+10*conditions.length>721){pdf.addPage();end=132;}
   pdf.setFont("helvetica","bold").setFontSize(10).text("Total",487,end,{align:"right"});
   pdf.setFont("helvetica","normal").text(cents(doc.amount),572,end,{align:"right"});
+  if(conditions.length) pdf.setFontSize(8).text(conditions,margin,end+28);
   if(doc.amount == null && doc.commercialTotal != null) {
     pdf.setFontSize(8).text("Commercial line total",487,end+12,{align:"right"});
     pdf.text(decimal(doc.commercialTotal),572,end+12,{align:"right"});
@@ -124,14 +132,25 @@ function creditMemo(pdf: jsPDF, doc: PrintableDocument) {
 
 export function generateDocumentPdf(doc: PrintableDocument) {
   const profile=doc.currentCompanyProfile;
-  if(profile && !doc.companyAddress && !doc.logo) {
+  if(profile) {
+    const {fields,logo}=profile;
+    const key=(value?:string|null)=>value?.trim().toLowerCase();
+    const sites=(fields.locations||"").split("\n").map(row=>row.split("|").map(v=>v.trim()))
+      .filter(([subsidiary,warehouse,address])=>address && warehouse && key(warehouse)===key(doc.location || doc.shippedFrom)
+        && (!doc.subsidiary || key(doc.subsidiary)===key(subsidiary)));
+    const site=sites.length===1?sites[0]:undefined;
+    const legal=doc.kind==="credit"?fields.creditTerms:fields.invoiceTerms;
+    doc={...doc,logo:fields.printLogo==="off"?null:doc.logo || (logo?"data:image/png;base64,"+logo:null),
+      conditions:doc.conditions?.length?doc.conditions:[legal,fields.billingInfo,site?.[2] && "Dispatch: "+site[2]].filter((v):v is string=>!!v)};
+  }
+  if(profile && !doc.companyAddress) {
     const fields=profile.fields;
-    const name=fields.tradeName || fields.legalName;
+    const name=fields.legalName || fields.tradeName || doc.company;
     if(name || profile.logo) doc={...doc,company:name || doc.company,companyIdentityIsCurrent:true,
       companyAddress:[fields.address,fields.address2,[fields.city,fields.region,fields.postalCode,fields.country].filter(Boolean).join(" "),
         [fields.phone,fields.phone2,fields.email,fields.website].filter(Boolean).join(" | "),
         fields.taxId ? "Tax ID: "+fields.taxId : ""].filter(Boolean).join("\n"),
-      logo:profile.logo?"data:image/png;base64,"+profile.logo:null};
+      logo:doc.logo};
   }
   const pdf=new jsPDF({unit:"pt",format:"letter",compress:true});
   pdf.setProperties({title:doc.number,subject:"EVA document reconstruction"});
@@ -150,9 +169,9 @@ export function generateDocumentPdf(doc: PrintableDocument) {
     const fields=profile?.fields;
     if(fields?.footer) {
       pdf.setFontSize(7);
-      pdf.text(pdf.splitTextToSize("Current company footer: " + fields.footer,width),margin,777);
+      pdf.text(pdf.splitTextToSize("Current company footer: " + fields.footer,width),margin,775);
     }
-    if(doc.lines.some(catalogDescription))pdf.text("Descriptions may reflect the current item catalog",572,767,{align:"right"});
+    if(doc.lines.some(line=>catalogDescription(line)||line.upc||line.suggested!=null))pdf.text("Description, UPC and suggested price may reflect the current catalog",572,767,{align:"right"});
   }
   return pdf.output("blob");
 }

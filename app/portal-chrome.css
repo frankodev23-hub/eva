@@ -368,3 +368,28 @@
 [data-slot="sheet-content"]:has(> [data-slot="sheet-close"]) > [data-slot="sheet-header"] {
   padding-inline-end: 3rem;
 }
+
+@media (max-width: 768px), (pointer: coarse) {
+  .eva-command[data-slot="dialog-content"] {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    height: min(42rem, calc(var(--search-viewport-height, 100dvh) - 1rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  }
+  .eva-command :is([cmdk-root],[data-slot="tabs"],[data-slot="tabs-content"]) {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .eva-command [data-slot="command-list"] {
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+    touch-action: pan-y;
+    overscroll-behavior-y: contain;
+  }
+  .eva-command [cmdk-input-wrapper] { flex-shrink: 0; }
+}

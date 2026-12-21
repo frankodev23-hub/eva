@@ -22,9 +22,10 @@ test("dañado con historial acredita el total y un no PH sin historial no se agr
   assert.equal(creditLine(damaged, [sale("otra", "24")]).status, "not-added");
 });
 
-test("PH se lee del nombre visible, usa otros clientes y admite precio manual si no hay ventas", () => {
+test("PH se lee del nombre visible, excluye otros clientes y admite precio manual si no hay ventas", () => {
   const ph = { ...request, displayName: "PH Té", presentation: "six-pack", quantity: 2 };
-  assert.equal(creditLine(ph, [sale("otra", "1.45")]).totalCents, 1740);
+  assert.equal(creditLine(ph, [sale("otra", "1.45")]).status, "manual-price-pending");
+  assert.equal(creditLine({...ph,catalogPrice:"2.00",catalogPieces:1}, [sale("otra","1.45")]).totalCents,2400);
   assert.equal(creditLine(ph, []).status, "manual-price-pending");
   assert.equal(creditLine({ ...ph, manualUnitPrice: "0" }, []).description, request.description);
 });
@@ -102,4 +103,23 @@ test("edita cantidad en piezas, descripción y tarifa final antes de enviar a Ne
   assert.equal(editCreditPreview(original, { rate: "" }), null);
   assert.equal(editCreditPreview(original, { quantity: "1.5" }), null);
   assert.equal(editCreditPreview(original, { quantity: "15" }).needsReview, true);
+});
+
+test("base del catálogo para cualquier categoría sin ventas del cliente",()=>{
+  for(const displayName of ["PH Té","GNA","Mix","Otro"]){
+    const line=creditLine({...request,displayName,quantity:3,presentation:"piece",reason:"damage",catalogPrice:"3.27",catalogPieces:1,allowCatalogWithoutSales:true},[sale("ajeno","10")]);
+    assert.equal(line.usedCatalogPrice,true);
+    assert.equal(line.totalCents,981);
+  }
+});
+
+import {decodeItems,purchaseLabel} from "../app/credit-purchase.ts";
+test("catálogo de crédito normal y Demo conservan el precio y el estado de compra",()=>{
+  const row={code:"P1",verified:true,base_price:4.50};
+  const [normal,demo]=decodeItems([{item:row},row]);
+  assert.deepEqual(normal,demo);
+  assert.match(purchaseLabel(normal),/Producto no encontrado en el historial del cliente/);
+  assert.match(purchaseLabel({...normal,verified:false}),/Historial no verificado/);
+  assert.match(purchaseLabel({...normal,purchase:{unit_price:3,invoice:"INV12"}}),/COMPRADO/);
+  assert.throws(()=>decodeItems([{}]));
 });

@@ -192,7 +192,7 @@ export function GlobalSearch({ readOnly = false, company, sellerOnly = false, co
                         <div className={styles.name}>{label}</div>
                         {sellerOnly && customer && typeof customer.fields.Terms === "string" && customer.fields.Terms.trim() &&
                           <Badge variant="secondary" className={styles.sellerTerms}>{customer.fields.Terms.trim()}</Badge>}
-                        {document ? <div className={styles.metadata}><span>{document.number}</span> · <time dateTime={documentDay(document.date) || undefined}>{exactDocumentDate(document.date)}</time></div>
+                        {document ? <div className={styles.metadata}><span>{document.number}</span>{document.kind==="credit" && document.poNumber && <span> · PO # {document.poNumber}</span>} · <time dateTime={documentDay(document.date) || undefined}>{exactDocumentDate(document.date)}</time></div>
                           : metadata && <div className={styles.metadata}>{metadata}</div>}
                       </div>
                     </div>

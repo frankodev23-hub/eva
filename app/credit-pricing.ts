@@ -40,7 +40,7 @@ function validPieces(value: number | null | undefined): value is number {
 }
 
 export function defaultCreditPercentage(displayName: string, reason: CreditReason) {
-  return displayName.trimStart().startsWith("PH") || reason === "damage" ? 100 : 25;
+  return displayName.trimStart().toUpperCase().startsWith("PH") || reason === "damage" ? 100 : 25;
 }
 
 export function creditLine(request: CreditRequest, sales: readonly Sale[]) {
@@ -48,12 +48,12 @@ export function creditLine(request: CreditRequest, sales: readonly Sale[]) {
   const packageSize = request.presentation === "six-pack" ? 6 : request.presentation === "dozen" ? 12
     : request.presentation === "case" || request.presentation === "other" || request.presentation === "catalog" ? request.piecesPerPackage : 1;
   if (!validPieces(request.quantity)) return { status: "quantity-pending" } as const;
-  const isPH = request.displayName.trimStart().startsWith("PH");
+  const isPH = request.displayName.trimStart().toUpperCase().startsWith("PH");
   const percentage = request.percentage ?? defaultCreditPercentage(request.displayName, request.reason);
   if (!Number.isInteger(percentage) || percentage < 0 || percentage > 100) return { status: "percentage-pending" } as const;
   const matching = sales.filter((sale) => sale.code.trim().toUpperCase() === request.code.trim().toUpperCase());
   const selected = matching.filter((sale) => request.customerIds.includes(sale.customerId));
-  const eligible = selected.length || !isPH ? selected : matching;
+  const eligible = selected;
   if (!eligible.length && !isPH && !request.allowCatalogWithoutSales) return { status: "not-added" } as const;
   const catalogCents = priceInCents(request.catalogPrice ?? "");
   const caseNeedsReview = request.catalogSoldByCase &&

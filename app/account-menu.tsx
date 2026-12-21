@@ -14,6 +14,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { InstallApp } from "./install-app";
 import { disableDevicePush, PushSettings } from "./push-settings";
 import { Icon } from "./eva-icon";
+import { demoMode } from "./demo-read";
 import { supabase } from "./client";
 import { accountPreferences, defaultPreferences, paletteTokens, palettes, preferenceKey, validHex, type Preferences } from "./account-preferences";
 
@@ -195,6 +196,7 @@ export function AccountMenu({ userId, email, profile, setLanguage }: {
         </DropdownMenuItem>
         <InstallApp english={prefs.language === "en"}/>
         <DropdownMenuSeparator/>
+        {!demoMode && <DropdownMenuItem onSelect={() => location.assign("/password?profile=1")}>{t("Cambiar contraseña", "Change password")}</DropdownMenuItem>}
         <DropdownMenuItem onSelect={async () => {
           await disableDevicePush().catch(() => undefined);
           await supabase?.auth.signOut();
