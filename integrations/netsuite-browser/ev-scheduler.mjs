@@ -3,10 +3,11 @@ export const financialSources = Object.freeze(["customerBalances","customers","i
 export const backgroundSources = Object.freeze([...financialSources,"items","inventory","salesDetails"]);
 // A completed rotation is a scheduling hint only. The database checks each receipt.
 export const reconciliationSources = financialSources.filter(name=>name!=="customers");
+export const operational = new Set(reconciliationSources);
 export function financialTurn(state, ordinary, now, probeDue) {
  const progress=state.financialProgress;
  if(ordinary==="deletedRecords" || state.mode==="intensive" || !progress) return ordinary;
- if(progress.drainUntil>now && (progress.retryAt??0)<=now) return "openCertificationScore";
+ if(progress.drainUntil>now && (progress.retryAt??0)<=now) return operational.has(ordinary)?ordinary:"openCertificationScore";
  // A restored browser can lose its local rotation. Only ask PostgreSQL
  // for admission after a successful source, never override a known failure.
  const receipts=reconciliationSources.map(name=>progress.completed?.[name]);
@@ -24,14 +25,20 @@ export function nextBackgroundSource(state, now) {
  // Start new snapshot sources after a full interval on upgrade, so they don't
  // displace the first financial cycle or create a burst on worker restart.
  const ready=sources.filter(source=>Object.hasOwn(due,source) ? due[source]<=now : financialSources.includes(source));
+ // Bound starvation without letting a late inventory sweep displace due payments.
  const oldest=nextSource(due,now,ready);
- if(oldest && now-(due[oldest]??now)>=60000) return oldest;
- return nextSource(due,now,ready.filter(source=>incremental.has(source)))??oldest;
+ if(oldest && now-(due[oldest]??now)>=10*60000)return oldest;
+ const p0=ready.filter(s=>operational.has(s));
+ const first=nextSource(due,now,p0);
+ if(first && now-(due[first]??now)>=15000)return first;
+ return nextSource(due,now,p0.filter(s=>incremental.has(s)))??first
+   ??nextSource(due,now,ready.filter(s=>s==="customers"||s==="salesDetails"))??oldest;
 }
 export function nextSource(due, now, sources = Object.keys(intervals)) {
  return sources.filter(s => Object.hasOwn(intervals,s) && (due[s] ?? 0)<=now).sort((a,b)=>(due[a]??0)-(due[b]??0))[0];
 }
-export function nextDue(source, now, success, failures=1) {
+export function nextDue(source, now, success, failures=1, started=now) {
+ if(success && operational.has(source))return Math.max(now+15000,started+intervals[source]*60000);
  return now + (success ? intervals[source] : Math.min(15,2**Math.min(4,Math.max(1,failures))))*60000;
 }
 
