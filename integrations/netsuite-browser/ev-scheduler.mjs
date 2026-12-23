@@ -1,4 +1,4 @@
-export const intervals = Object.freeze({openInvoices:5,openCreditMemos:5,unappliedPayments:5,customers:30,invoices:5,creditMemos:5,payments:5,salesDetails:2,items:30,inventory:5,customerBalances:5,paymentApplications:5,salesOrders:5,fulfillments:5});
+export const intervals = Object.freeze({openInvoices:5,openCreditMemos:5,unappliedPayments:5,customers:5,invoices:5,creditMemos:5,payments:5,salesDetails:2,items:30,inventory:5,customerBalances:5,paymentApplications:5,salesOrders:5,fulfillments:5});
 export const financialSources = Object.freeze(["customerBalances","customers","invoices","creditMemos","payments","paymentApplications","unappliedPayments","openInvoices","openCreditMemos"]);
 export const backgroundSources = Object.freeze([...financialSources,"items","inventory","salesDetails"]);
 // A completed rotation is a scheduling hint only. The database checks each receipt.
