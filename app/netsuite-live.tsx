@@ -588,7 +588,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
       if (state !== "available") return {expired:"Crédito vencido",applied:"Crédito aplicado",excluded:"Crédito excluido",unknown:"Disponibilidad sin verificar"}[state];
     }
     if (row.detail?.routeEligible === false) {
-      if (!row.detail.customerId) return "Cliente sin identificar";
+      if ("customerId" in row.detail && !row.detail.customerId) return "Cliente sin identificar";
       if (row.detail.currency && row.detail.currency !== "USD") return "Moneda distinta de USD";
       if (row.detail.status?.trim().toLowerCase() !== "open") return "Documento no abierto";
       return "Documento no autorizado para esta hoja";
