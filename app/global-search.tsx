@@ -9,7 +9,7 @@ import { Fragment, useEffect, useState } from "react";
 import { supabase } from "./client";
 import { CustomerDialog, customerName, type Customer } from "./customer-catalog";
 
-import { documentDay } from "./credit-availability";
+import { documentDay, operationalCreditTotal } from "./credit-availability";
 import { FinancialStatusBadge } from "./financial-status-badge";
 import { ActionTooltip } from "./ui/action-tooltip";
 import { Badge } from "./ui/shadcn/badge";
@@ -199,8 +199,8 @@ export function GlobalSearch({ readOnly = false, company, sellerOnly = false, co
                     </div>
                     {customer && <>
                         <span className={styles.balance}><small className={styles.mobileAmountLabel}><Icon name="wallet"/>{t("Balance","Balance")}</small>{catalogBalance(customer,company.netsuite_account==="5616726")}</span>
-                        <span className={styles.invoices}><small className={styles.mobileAmountLabel}><Icon name="invoice"/>{t("Facturas","Invoices")}</small>—</span>
-                        <span className={styles.credits}><small className={styles.mobileAmountLabel}><Icon name="credit"/>{t("Créditos","Credits")}</small>—</span>
+                        <span className={styles.invoices}><small className={styles.mobileAmountLabel}><Icon name="invoice"/>{t("Facturas","Invoices")}</small>{openAmount(customer.fields.evaInvoiceCents)}</span>
+                        <span className={styles.credits}><small className={styles.mobileAmountLabel}><Icon name="credit"/>{t("Créditos","Credits")}</small>{openAmount(availableCredits(customer.fields.evaOpenCredits))}</span>
                       </>}
                     {document && <DocumentAmounts document={document}/>}
                     <ActionTooltip label={t("Abrir ficha","Open record")}>
@@ -263,4 +263,15 @@ function catalogBalance(customer: Customer,cad:boolean) {
   }
   const text=Number.isFinite(value)?new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(value):"—";
   return <span title={observed?"NetSuite · "+new Date(observed).toLocaleString():undefined}>{text}</span>;
+}
+
+const openMoney = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+function openAmount(cents: unknown) {
+  return typeof cents === "number" && Number.isSafeInteger(cents) ? openMoney.format(cents / 100) : "—";
+}
+
+function availableCredits(value: unknown) {
+  if (!Array.isArray(value) || !value.every(doc => Number.isSafeInteger(doc?.cents))) return null;
+  return operationalCreditTotal(value);
 }
