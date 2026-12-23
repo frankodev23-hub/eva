@@ -24,7 +24,7 @@ type Customer = { internal_id: string; fields: Record<string, string | undefined
 type Sale = { customer: string; customerId?: string; code: string; invoice: string; salesPrice: string; description: string };
 type Entry = { midwayBase?: number; id: number; code: string; quantity: string; presentation: CreditPresentation; reason: CreditReason; manual: string; unitRate?: string; description?: string; percentage?: string; previewEdits?: CreditPreviewEdits; expiry?: string; lot?: string; expiryMonth?: string; lotMonth?: string };
 type History = Record<string, { sales: Sale[] } | { error: string }>;
-type NetSuiteSubmission = { date: string; po: string; customerId: string; customerName: string };
+type NetSuiteSubmission = { amountCents?: number | null; date: string; po: string; customerId: string; customerName: string };
 type DraftDetails = { previouslySent?: boolean; submission?: NetSuiteSubmission; reportLines?: MonthlyReportLine[]; shops: Customer[]; entries: Entry[]; history?: History; products: Record<string, CreditProduct> };
 type DraftStatus = "saved" | "consulted" | "sent";
 const draftStatusLabel = { saved: "Guardado", consulted: "Consultado", sent: "Cargado al borrador en NetSuite" };
@@ -38,7 +38,7 @@ function CreditStatus({ status, documentNumber }: { status: DraftStatus; documen
   </span>;
 }
 
-type SavedCredit = { cm_id:string|null; match_state:string|null; workflow_status: DraftStatus; netsuite_document_number: string | null; id: string; credit_date: string; po: string; customer_name: string; updated_at: string };
+type SavedCredit = { confirmed_amount?:number|null; confirmed_date?:string|null; candidates?:number|null; cm_id:string|null; match_state:string|null; workflow_status: DraftStatus; netsuite_document_number: string | null; id: string; credit_date: string; po: string; customer_name: string; updated_at: string };
 const draftPageSize = 20;
 const sections = [
   { id: "dashboard", icon: "grid", label: "Resumen", short: "Resumen" },
@@ -405,17 +405,22 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
     if (section !== "saved") return;
     let current = true;
     const offset = savedPage * draftPageSize;
-    let request = supabase!.from("eva_linked_credits").select("id,credit_date,po,customer_name,updated_at,workflow_status,netsuite_document_number,cm_id,match_state").eq("company_id", companyId);
+    let request = supabase!.from("eva_linked_credits").select("id,credit_date,po,customer_name,updated_at,workflow_status,netsuite_document_number,cm_id,match_state,confirmed_amount,confirmed_date,candidates").eq("company_id", companyId);
     const filter = savedQuery.trim().replace(/[(),"]/g, "").replace(/[%_\\]/g, "\\$&");
     if (savedStatus === "confirmed") request = request.not("netsuite_document_number", "is", null);
     else if (savedStatus) request = request.eq("workflow_status", savedStatus).is("netsuite_document_number", null);
     if (filter) request = request.or(`po.ilike.%${filter}%,customer_name.ilike.%${filter}%`);
-    const loadSaved = () => void request.order("updated_at", { ascending: false }).order("id", { ascending: false })
-      .range(offset, offset + draftPageSize).then(({ data, error }) => {
-        if (!current) return;
-        if (error) setError(error.message);
+    const page = request.order("updated_at", { ascending: false }).order("id", { ascending: false })
+      .range(offset, offset + draftPageSize);
+    let revision = 0;
+    const loadSaved = () => {
+      const latest = ++revision;
+      void page.then(({ data, error }) => {
+        if (!current || latest !== revision) return;
+        if (error) setError("Error al actualizar créditos guardados. " + error.message);
         else { setSaved(data.slice(0, draftPageSize)); setMoreSaved(data.length > draftPageSize); }
       });
+    };
     loadSaved();
     const poll=setInterval(()=>{if(!document.hidden)loadSaved()},60000);
     function refresh(event: Event) {
@@ -684,7 +689,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
       const savedState = await supabase!.from("credit_drafts")
         .update({ workflow_status: "sent", updated_at: new Date().toISOString(), details: {
           ...details, previouslySent: true,
-          submission: { date, po: po.trim(), customerId: primary.internal_id, customerName: customerName(primary) },
+          submission: { amountCents: result.inserted === prepared.length ? reviewed?.reduce((sum, line) => sum + (line.preview?.totalCents ?? 0), 0) : null, date, po: po.trim(), customerId: primary.internal_id, customerName: customerName(primary) },
         } })
         .eq("company_id", companyId).eq("id", id).eq("workflow_status", "consulted").select("id").single();
       if (savedState.error) throw new Error(`El borrador se abrió en NetSuite, pero EVA no confirmó el estado: ${savedState.error.message}`);
@@ -769,7 +774,8 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
       {!saved.length ? <p>No hay créditos para esta búsqueda.</p> : <ul>{saved.map((item) => <li key={item.id}>
         <div className={styles.savedInformation}>
           <ActionTooltip label={item.customer_name}><strong>{item.customer_name}</strong></ActionTooltip>
-          <div className={styles.savedMeta}><time dateTime={item.credit_date}>{item.credit_date}</time><span>PO {item.po || "—"}</span><span>{item.netsuite_document_number || (item.match_state==="ambiguous"?"CM ambiguo":item.match_state==="review"?"CM por verificar":"CM pendiente de importación")}</span></div>
+          <div className={styles.savedMeta}><time dateTime={item.credit_date}>{item.credit_date}</time><span>PO {item.po || "—"}</span><span>{item.netsuite_document_number || (item.match_state==="ambiguous" ? "Coincidencia ambigua · " + (item.candidates ?? "—") + " CM" : item.match_state==="review" ? "CM pendiente de verificación documental" : item.workflow_status==="sent" ? (item.match_state==="pending" ? "Sin registro definitivo confirmado" : "Pendiente de sincronización") : null)}</span>
+            {item.match_state==="confirmed" && item.confirmed_date && item.confirmed_amount != null && <span>CM sincronizado · {item.confirmed_date} · {money(Math.round(item.confirmed_amount*100))}</span>}</div>
           {item.cm_id&&item.netsuite_document_number&&<a href={transactionLink(item.netsuite_document_number,item.cm_id)} target="_blank" rel="noreferrer">Ver CM en NetSuite</a>}
           <CreditStatus status={item.workflow_status} documentNumber={item.netsuite_document_number} />
         </div>
