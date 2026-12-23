@@ -1,4 +1,5 @@
 "use client";
+import { observedBalance } from "./observed-balance";
 import { useFinancialRevision } from "./use-financial-revision";
 
 
@@ -252,8 +253,14 @@ function catalogBalance(customer: Customer,cad:boolean) {
   const observed=typeof fields.evaBalanceObserved==="string"?fields.evaBalanceObserved:null;
   const raw=String(fields.Balance??"").trim();
   const value=raw?Number(raw.replace(/[$,]/g,"")):NaN;
-  if(cad&&(!observed||!fields.evaBalanceRun||!Number.isFinite(value)||Date.now()-Date.parse(observed)>1800000))
-    return <small>— · Pendiente</small>;
+  if(cad){
+    const result=fields.evaBalanceRun && observedBalance(fields.Balance,fields.evaBalanceHistorical,observed,fields.evaBalanceCurrency);
+    if(!result)return <small>— · Pendiente</small>;
+    return <span title={new Date(result.date).toLocaleString()}>
+      {new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(result.value)}
+      {result.provisional && <small> · Provisional · {new Date(result.date).toLocaleString()}</small>}
+    </span>;
+  }
   const text=Number.isFinite(value)?new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(value):"—";
   return <span title={observed?"NetSuite · "+new Date(observed).toLocaleString():undefined}>{text}</span>;
 }

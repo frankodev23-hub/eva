@@ -6,7 +6,7 @@ import {historyStep} from './ev-auto-history.mjs';
 import {cadOpenInvoicePolicy,invoiceControlBudgetMs,prepareDocumentaryReconciliation} from './ev-open-invoice-certification.mjs';
 import {openConsensus,retryNavigation} from './ev-open-consensus.mjs';
 import {parseCsv,parseUnapplied,parseOpenDocuments,validateEvCsv} from './ev-csv.mjs';
-import {captureIdControl,nextBackgroundSource,nextDue,intervals,financialSources,backgroundSources,financialTurn,reconciliationSources} from './ev-scheduler.mjs';
+import {operational,captureIdControl,nextBackgroundSource,nextDue,intervals,financialSources,backgroundSources,financialTurn,reconciliationSources} from './ev-scheduler.mjs';
 import {syncDeletedRecords} from './ev-deleted-records.mjs';
 export function installBackground(download, probeSession) {
  const key='evBackground', authKey='evBackgroundAuth', alarm='ev-sync-pilot';
@@ -46,8 +46,18 @@ export function installBackground(download, probeSession) {
   try{return await fetch(url,options);}
   catch(error){throw Error(`${label}: ${error.name==='TimeoutError'?'tiempo de espera agotado':'fallo de conexión'}`,{cause:error});}
  }
- async function rpc(a,name,body,timeout=120000){const r=await requestEndpoint(`${a.url}/rest/v1/rpc/${name}`,`Supabase RPC ${name}`,{method:'POST',headers:{apikey:a.key,Authorization:`Bearer ${a.token}`,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});return readJson(r,name);}
- async function tick(){if(running||changing||Date.now()<waitUntil)return;running=true;let refreshPreview,pulse,heartbeat,renewing,leaseLost=false;let a,holder,leased=false,source,completed=false,phase='autorización';const timings={}, metrics={};const category=name=>/^(captura|descarga)/.test(name)?'download':/^(procesamiento)/.test(name)?'processing':name==='staging'?'staging':/^(publicación|actualización de saldos)/.test(name)?'publication':null;let mark=Date.now();const closePhase=()=>{const elapsed=Date.now()-mark;timings[phase]=Math.round(elapsed/1000);const key=category(phase);if(key)metrics[key]=(metrics[key]??0)+elapsed;};const step=name=>{closePhase();phase=name;mark=Date.now();activity={source,phase,started,phaseStarted:mark};};const detail=()=>Object.entries({...timings,[phase]:Math.round((Date.now()-mark)/1000)}).map(([k,v])=>`${k} ${v}s`).join(', ');const started=Date.now();try{
+ async function requestRpc(a,name,body,timeout=120000){const r=await requestEndpoint(`${a.url}/rest/v1/rpc/${name}`,`Supabase RPC ${name}`,{method:'POST',headers:{apikey:a.key,Authorization:`Bearer ${a.token}`,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});return readJson(r,name);}
+ async function rpc(a,name,body,timeout){
+  try{return await requestRpc(a,name,body,timeout)}
+  catch(error){
+   if(!['eva_sales_live_window','ev_document_sync_plan'].includes(name)||!['TimeoutError','TypeError'].includes(error.cause?.name)||pauseRequested)throw error;
+   await new Promise(resolve=>setTimeout(resolve,1200));
+   if(pauseRequested)throw error;
+   return requestRpc(a,name,body,timeout);
+  }
+ }
+ let receipt={};
+ async function tick(){if(running||changing||Date.now()<waitUntil)return;running=true;receipt={};let refreshPreview,pulse,heartbeat,renewing,leaseLost=false;let a,holder,leased=false,source,completed=false,phase='autorización';const timings={}, metrics={};const category=name=>/^(captura|descarga)/.test(name)?'download':/^(procesamiento)/.test(name)?'processing':name==='staging'?'staging':/^(publicación|actualización de saldos)/.test(name)?'publication':null;let mark=Date.now();const closePhase=()=>{const elapsed=Date.now()-mark;timings[phase]=Math.round(elapsed/1000);const key=category(phase);if(key)metrics[key]=(metrics[key]??0)+elapsed;};const step=name=>{if(category(phase)==='download')receipt.download=Date.now();closePhase();phase=name;mark=Date.now();activity={source,phase,started,phaseStarted:mark};};const detail=()=>Object.entries({...timings,[phase]:Math.round((Date.now()-mark)/1000)}).map(([k,v])=>`${k} ${v}s`).join(', ');const started=Date.now();try{
  const s=await read();
  if(s.pausePending){await finishPause();return;}
  if(!s.enabled||pauseRequested)return;
@@ -72,7 +82,9 @@ export function installBackground(download, probeSession) {
  }
  if(s.problem)await mutate(v=>({...v,problem:null}));
 
- source=Date.now()>=(s.deletedRecordsDue??0)?'deletedRecords':selectModeSource(current,nextBackgroundSource(current,Date.now()));
+ const dueSource=nextBackgroundSource(current,Date.now());
+ source=current.mode!=='intensive' && operational.has(dueSource) ? dueSource :
+   Date.now()>=(s.deletedRecordsDue??0)?'deletedRecords':selectModeSource(current,dueSource);
  const recovery=current.documentaryRecovery;
  const savedAttempt=(await getLocal(documentaryBookmark))[documentaryBookmark];
  const interruptedAttempt=!pendingCertification && savedAttempt?.company===a.company
@@ -148,7 +160,7 @@ export function installBackground(download, probeSession) {
     }});
    const handled=new Set([...recoveryResult.resolved,...recoveryResult.pending]);
    await mutate(v=>({...v,documentaryRecovery:{...recovery,ids:recovery.ids.filter(id=>!handled.has(id)),failures:0,retryAt:Date.now()+60000},
-     log:[...v.log.slice(-999),`${new Date().toISOString()} - recuperacion documental: ${recoveryResult.resolved.length} sincronizados, ${recoveryResult.pending.length} conservados; corrida ${recoveryResult.runId??'ninguna'}`]}));
+     log:[...v.log.slice(-999),`${new Date().toISOString()} - recuperacion documental: ${recoveryResult.resolved.length} sincronizados, ${recoveryResult.pending.length} conservados [${recoveryResult.pending.join(', ')}]; corrida ${recoveryResult.runId??'ninguna'}`]}));
    completed=true;
   }catch(error){
    await mutate(v=>({...v,documentaryRecovery:{...recovery,failures:(recovery.failures??0)+1,retryAt:Date.now()+300000},
@@ -259,7 +271,8 @@ export function installBackground(download, probeSession) {
     if(result.confirmation_dates)throw Error('Las capturas agrupadas no confirman las líneas retiradas');
    }
    await mutate(v=>({...v,commercialCapture:null}));
-   completed=true;await record(source,true,started,`salesDetails ${window.from}: ${result.documents} documentos cambiados [${detail()}]`);
+   if(result.documents>0)receipt.changed=Date.now();
+  completed=true;await record(source,true,started,`salesDetails ${window.from}: ${result.documents} documentos cambiados [${detail()}]`);
   }catch(error){
    if(error.code&&!canRetryCommercialPublish(error)&&!/Capacity stop/i.test(error.message)){
     await mutate(v=>({...v,commercialCapture:null}));
@@ -414,6 +427,7 @@ export function installBackground(download, probeSession) {
   if(!consensus.rows.length)throw Error('Sin documentos coincidentes; saldos conservados');
   if(pauseRequested||!(await read()).enabled)return;
   step('actualización de saldos');await guard();const p=await rpc(a,'ev_refresh_open_documents',{...base,holder,target_source:source,rows:consensus.rows});
+  receipt.pending=p.missing_retained;if(p.changed>0)receipt.changed=Date.now();
   completed=true;await record(source,true,started,`${source}: ${p.rows} coincidentes; ${p.changed} actualizados; ${consensus.different} diferentes; ${consensus.firstOnly}/${consensus.secondOnly} solo primera/segunda captura; ${p.missing_retained} saldos previos fuera del consenso (provisional) [${detail()}]`);return;
  }
  if(source==='unappliedPayments'){
@@ -424,6 +438,7 @@ export function installBackground(download, probeSession) {
  if(canonical(rows)!==canonical(parseUnapplied(second.csv)))throw Error('Capturas 2889 diferentes; se conserva el snapshot anterior');
  if(pauseRequested||!(await read()).enabled)return;
  step('publicación 2889');await guard();const p=await rpc(a,'ev_replace_unapplied_v2',{...base,holder,rows});
+ receipt.pending=p.missing_retained;
  completed=true;await record(source,true,started,`${source}: publicado; ${p.rows} pagos (provisional); ${p.missing_retained} ausentes pendientes de verificar [${detail()}]`);return;
  }
  const w=await rpc(a,'ev_recovery_window',{...base,target_source:source});
@@ -434,6 +449,7 @@ export function installBackground(download, probeSession) {
  if(pendingRun){
   step('publicación');await guard();
   const p=await rpc(a,'ev_publish_recovery',{...base,target_source:source,target_run:pendingRun,holder});
+  if(p.new_rows>0||p.modified_rows>0)receipt.changed=Date.now();
   completed=true;await record(source,true,started,`${source}: publicación recuperada; nuevos ${p.new_rows}; modificados ${p.modified_rows}; idénticos ${p.unchanged_rows} [${detail()}]`);
   return;
  }
@@ -451,6 +467,7 @@ export function installBackground(download, probeSession) {
  step('descarga');
  const result=await callDownload({type:'eva-stage-ev-csv',report:source,mode:w.mode,from:w.from,to:w.to,
   certificationTotal:source==='inventory'},AbortSignal.timeout(source==='inventory'?175000:["customers","customerBalances"].includes(source)?200000:110000));
+ receipt.download=Date.now();
  if(source==='inventory'){
   if(!Number.isSafeInteger(result.total)||result.total<1)
    throw Error('Inventario diferencial rechazado: TOTAL de NetSuite no verificable');
@@ -472,6 +489,8 @@ export function installBackground(download, probeSession) {
   });
   await mutate(v=>({...v,inventoryArchiveCompany:a.company}));
   completed=true;
+  if(published.new_rows>0||published.modified_rows>0)receipt.changed=Date.now();
+  receipt.pending=published.missing_retained;
   await record(source,true,started,'Inventario diferencial: '+published.modified_rows+' modificados, '+published.new_rows+
    ' nuevos, '+published.unchanged_rows+' idénticos, '+published.missing_retained+' ausencias conservadas');
   return;
@@ -482,6 +501,9 @@ export function installBackground(download, probeSession) {
  const latest=await read();if(!latest.enabled||pauseRequested)throw Error('Pausado: staging conservado, no publicado');
  step('publicación');await guard();
  const p=await rpc(a,'ev_publish_recovery',{...base,target_source:source,target_run:output.run_id,holder});
+ if(!p || (p.run_id && p.run_id!==output.run_id))throw Error('Publicación no confirmada para el lote descargado');
+ if(p.new_rows>0||p.modified_rows>0)receipt.changed=Date.now();
+ receipt.run=output.run_id;
  completed=true;await record(source,true,started,(p.empty_window?`${source}: sincronizado; sin movimientos (provisional)`:`${source}: publicado; nuevos ${p.new_rows}; modificados ${p.modified_rows}; idénticos ${p.unchanged_rows}`)+` [${detail()}]`);
  }catch(e){
   if(source)console.warn('[EVA sync]',source,phase,e.message);
@@ -510,7 +532,7 @@ export function installBackground(download, probeSession) {
    if(leased&&!leaseLost&&financialSources.includes(source)&&Object.keys(metrics).length){
     await rpc(a,'ev_record_ingest_phases',{target_company:a.company,holder,target_source:source,succeeded:completed,phases:metrics},2500).catch(()=>{});
    }
-   if(leased&&!leaseLost&&!pauseRequested&&source==='customerBalances'){
+   if(completed&&leased&&!leaseLost&&!pauseRequested&&source==='customerBalances'){
     try{await rpc(a,'ev_financial_check',{target_company:a.company,holder});}
     catch(e){await mutate(s=>({...s,log:[...s.log.slice(-999),`${new Date().toISOString()} — Conciliación: ERROR — ${e.message}`]}));}
    }
@@ -533,7 +555,7 @@ export function installBackground(download, probeSession) {
   }
  }
 }
- async function record(source,ok,started,line,error){if(source==='history'){await mutate(s=>({...s,historyDue:ok?s.historyDue:Date.now()+historyRetryDelay(error,(s.historyFailures??0)+1),historyFailures:ok?0:(s.historyFailures??0)+1,financialTurns:0,log:[...s.log.slice(-999),`${new Date().toISOString()} — ${Math.round((Date.now()-started)/1000)}s — ${line}${ok?'':` · reintento previsto ${historyRetryDelay(error,(s.historyFailures??0)+1)/1000}s`}`]}));return;}await mutate(s=>({...s,financialTurns:(s.financialTurns??0)+1,due:{...s.due,[source]:nextDue(source,Date.now(),ok,ok?0:(s.failures?.[source]??0)+1)},failures:{...s.failures,[source]:ok?0:(s.failures?.[source]??0)+1},log:[...s.log.slice(-999),`${new Date().toISOString()} — ${Math.round((Date.now()-started)/1000)}s — ${line}`]}));}
+ async function record(source,ok,started,line,error){if(source==='history'){await mutate(s=>({...s,historyDue:ok?s.historyDue:Date.now()+historyRetryDelay(error,(s.historyFailures??0)+1),historyFailures:ok?0:(s.historyFailures??0)+1,financialTurns:0,log:[...s.log.slice(-999),`${new Date().toISOString()} — ${Math.round((Date.now()-started)/1000)}s — ${line}${ok?'':` · reintento previsto ${historyRetryDelay(error,(s.historyFailures??0)+1)/1000}s`}`]}));return;}await mutate(s=>({...s,receipts:{...s.receipts,[source]:{...s.receipts?.[source],attempt:started,...receipt,error:ok?null:line.slice(0,220)}},financialTurns:(s.financialTurns??0)+1,due:{...s.due,[source]:nextDue(source,Date.now(),ok,ok?0:(s.failures?.[source]??0)+1,started)},failures:{...s.failures,[source]:ok?0:(s.failures?.[source]??0)+1},log:[...s.log.slice(-999),`${new Date().toISOString()} — ${Math.round((Date.now()-started)/1000)}s — ${line}`]}));}
  async function ensure(){const existing=await chrome.alarms.get(alarm);if(existing?.periodInMinutes!==0.5)await chrome.alarms.create(alarm,{periodInMinutes:0.5});}
  let restoring;
  function restore(retry=true){

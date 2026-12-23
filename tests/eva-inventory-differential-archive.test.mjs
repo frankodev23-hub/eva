@@ -33,6 +33,8 @@ test("complete inventory archive deduplicates payloads, retains absences and rej
     for each row execute function eva_sync.record_test_publication();`);
   await db.exec(await sql("20261216191000_eva_inventory_differential_archive"));
   await db.exec(await sql("20261216195000_eva_inventory_grouped_publication"));
+  const engine=await sql("20261223032000_eva_financial_receipts");
+  await db.exec("do $install$ declare orig text; ddl text; begin "+engine.slice(engine.indexOf(" -- Reuse the exact coverage delta"),engine.indexOf("-- Compact Sales Details")));
   const query=async(text,params=[])=>(await db.query(text,params)).rows;
   const [{expected_headers:headers}]=await query("select expected_headers from eva_sync.sync_sources where source='inventory'");
   const row=(id,qty)=>Object.assign(Object.fromEntries(headers.map(key=>[key,""])),{

@@ -25,7 +25,8 @@ test('a complete financial rotation gets a turn despite ordinary backlog, withou
 
 test('financial batches resume under the same scheduler after restart and stop on the last partial batch',async t=>{
  const {cadOpenInvoicePolicy:{companyId:company}}=await import('../integrations/netsuite-browser/ev-open-invoice-certification.mjs');
- const h=harness(t,{company,invoiceDue:true});
+ // Score batches resume in free slots. Operational invoices have priority.
+ const h=harness(t,{company,invoiceDue:false});
  h.data.evBackground.financialProgress={company,drainUntil:Date.now()+300000};
  let calls=0;
  globalThis.fetch=async(url,opts)=>{
