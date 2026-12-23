@@ -148,7 +148,7 @@ export function CustomerFinances({ companyId, customerId, compact = false, inter
         denied || operationalCredits == null ? "—" : money.format(operationalCredits / 100)]}/>
       {denied ? <p className={cardStyles.note}>{t("Saldos fuera de tu asignación.", "Balances outside your assignment.")}</p> : <>
         {observation?.observed && <small className={cardStyles.note} title={observation.publication}>
-          NetSuite · {t("Corte","Cutoff")} {new Date(observation.published??observation.observed).toLocaleString()}
+          NetSuite · {t("Corte financiero","Financial cutoff")} {new Date(observation.published??observation.observed).toLocaleString()}
           {reconciliation?.official==null&&observation.value!=null?" · "+t("Histórico","Historical")+" "+money.format(observation.value):""}
         </small>}
         {reconciliation?.status!=="agrees" && <small className={cardStyles.note}>

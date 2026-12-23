@@ -497,7 +497,10 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
         }
         if (item) {
           const identity=identities.find(row=>row.upc===item.upc);
-          if (!identity?.item_id) throw new Error("Coincidencia NetSuite pendiente para "+entry.code);
+          if (!identity || !identity.candidates) throw new Error("Producto sin sincronizar en NetSuite: "+entry.code);
+          if (identity.candidates>1) throw new Error("Coincidencia ambigua de código o UPC en NetSuite: "+entry.code);
+          if (identity.inactive==="Yes") throw new Error("Producto inactivo en NetSuite: "+entry.code);
+          if (!identity.item_id) throw new Error("No se pudo confirmar el Internal ID. Revisa el código, UPC y descripción de "+entry.code);
           if (entry.midwayBase==null && identity.price!==midwayPrice(item)) throw new Error("El catálogo cambió. Actualiza antes de guardar "+entry.code);
           if (entry.midwayBase==null && midwayPrice(item)==null) throw new Error("Falta el precio fijo de "+entry.code);
         }
@@ -1025,7 +1028,7 @@ export function CreditWorkspace({ companyId, token, userLocation }: { companyId:
           <span>{reviewed.some(({ preview }) => preview?.needsReview) ? "Total provisional" : "Total previsto"}</span>
           <strong>{money(reviewed.reduce((sum, { preview }) => sum + (preview?.totalCents ?? 0), 0))}</strong>
         </div>
-        {priceReviewPending && <p role="status">Corrige el precio unitario de las líneas en naranja antes de cargar el borrador en NetSuite.</p>}
+        {priceReviewPending && <p role="status">No se pudo verificar la equivalencia del empaque a piezas. Confirma el precio por pieza en las líneas en naranja antes de cargar el borrador en NetSuite.</p>}
         {prepared.length > 0 && omitted > 0 && <p>{historyFailed ? "La vista previa está incompleta. Vuelve a consultar antes de cargar el borrador." : "El borrador incluirá únicamente las líneas con importe válido."}</p>}
         <button type="button" disabled={busy || metadataLoading || !canOpen} onClick={() => void open()}><Icon name="invoice" /> {previouslySent || documentNumber ? "Volver a enviar a NetSuite" : "Cargar borrador en NetSuite"}</button>
       </>}

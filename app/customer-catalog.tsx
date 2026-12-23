@@ -97,6 +97,7 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
   const [loaded, setLoaded] = useState(false);
   const [paging, setPaging] = useState(view!=="agenda");
   const [metrics, setMetrics] = useState<{ customers: number; locations: number; routes: number; withoutSeller: number }>();
+  const customerRevision=useFinancialRevision(id,view!=="agenda","customers");
   const metricsRevision=useFinancialRevision(id,view!=="agenda");
   const [pageInfo,setPageInfo]=useState<{total?:number;restricted?:boolean;bands:[number,string,string][]}>({bands:[]});
   const restricted=mode==="sales"||pageInfo.restricted===true;
@@ -147,7 +148,9 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
       setCustomers([]);
       throw new Error(result.error.code==="P0484"?"Pendiente de actualización de facturas abiertas":result.error.message);
     }
-    setCustomers(result.data?.rows??[]);
+    const latest: Customer[] = result.data?.rows??[];
+    setCustomers(latest);
+    setDetail(current=>current && (latest.find(row=>row.internal_id===current.internal_id)??current));
     setPageInfo({total:result.data?.total,restricted:result.data?.restricted,bands:result.data?.bands??[]});
     setLoaded(true);
   },[id,search,page,shared,filters,bands,overdueDays,customerStatus,mask,pref.key,prefKey,customerTableSort]);
@@ -186,7 +189,7 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
         else setMetrics(data);
       });
     return () => { current = false; };
-  }, [id, mode, shared, view, catalogRevision]);
+  }, [id, mode, shared, view, catalogRevision,customerRevision]);
 
   useEffect(() => {
     if (view === "agenda") return;
@@ -199,7 +202,7 @@ export function CustomerCatalog({ readOnly = false, company, token, user, mode, 
         else setOptions(data as FilterOptions);
       });
     return () => controller.abort();
-  }, [id, shared, view, catalogRevision]);
+  }, [id, shared, view, catalogRevision,customerRevision]);
 
 
 
@@ -527,6 +530,7 @@ export function CustomerDialog({ sellerView=false, customer, companyId, account,
     { label: t("Teléfono", "Phone"), icon: null, value: dial.length >= 7 ? <a href={`tel:${dial}`}>{phone}</a> : phone },
     { label: t("Nivel de precio", "Price level"), icon: "invoice", value: fieldValue(customer, "Price Level") },
     { label: t("Vendedor", "Sales rep"), icon: "people", value: fieldValue(customer, "Sales Rep") },
+    { label: t("Última modificación del cliente", "Customer last modified"), icon: null, value: fieldValue(customer, "Last Modified").replace("T"," ") },
     { label: t("Territorio", "Territory"), icon: "route", value: fieldValue(customer, "CAD Territory") },
     { label: t("Locación", "Location"), icon: "mapPin", value: fieldValue(customer, "Customer Location") },
     { label: t("Dirección de envío", "Shipping address"), wide: true, icon: "truck", value: addressLines.map((line) => line.trim()).filter(Boolean).join(", ") },
