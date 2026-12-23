@@ -8,7 +8,11 @@ export async function stageDirect({source,window,csv,rpc,guard,onStaging=()=>{}}
  if(validation.rows>30000||(!validation.rows&&mode!=='modified'))throw Error('Cantidad de filas inválida');
  const parsed=parseCsv(csv),headers=parsed.shift().map(h=>h.trim());
  const ordered=headers.map((key,index)=>({key,index})).filter(({key})=>source!=='payments'||!['amount_remaining','amount_paid'].includes(key)).sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0);
- const rows=parsed.map(row=>Object.fromEntries(ordered.map(({key,index})=>[key,row[index]])));
+ // Match parseOpenDocuments for territory before hashing the same transaction.
+ // Preserve identifiers, monetary strings and every other CSV field as received.
+ const normalizeTerritory=source==='invoices'||source==='creditMemos';
+ const rows=parsed.map(row=>Object.fromEntries(ordered.map(({key,index})=>
+  [key,normalizeTerritory&&key==='territory'?row[index].trim():row[index]])));
  const manifest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(rows)))),x=>x.toString(16).padStart(2,'0')).join('');
  const args={target_source:source,target_mode:mode,total_rows:rows.length,manifest};
  if(mode==='modified')Object.assign(args,{window_from:window.from,window_to:window.to});
