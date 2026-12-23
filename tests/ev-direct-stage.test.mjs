@@ -29,3 +29,19 @@ for (const [source, id] of [['items', 2876], ['inventory', 2877]]) {
   assert.deepEqual(session.calls.map(([name]) => name), ['ev_stage_begin','ev_stage_batch','ev_stage_finish']);
  });
 }
+
+test('whitespace in territory cannot alternate open and incremental financial payloads',async()=>{
+ for(const source of ['creditMemos','invoices']){
+  const hashes=[];
+  for(const territory of ['New Heaven ','New Heaven']){
+   const headers=reports[source].headers;
+   const input=[headers.join(','),headers.map(k=>k==='territory'?territory:k==='amount_remaining'?'38.17':k==='internal_id'?'00123':'').join(',')].join('\n');
+   const session=setup();
+   await stageDirect({...session,source,window:{mode:'modified',from:'2026-12-22',to:'2026-12-22'},csv:input});
+   const row=session.calls[1][1].input_rows[0];
+   assert.equal(row.territory,'New Heaven');assert.equal(row.internal_id,'00123');assert.equal(row.amount_remaining,'38.17');
+   hashes.push(session.calls[0][1].manifest);
+  }
+  assert.equal(hashes[0],hashes[1]);
+ }
+});
