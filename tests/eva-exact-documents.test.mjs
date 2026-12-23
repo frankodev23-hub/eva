@@ -238,6 +238,35 @@ test("exact invoice and credit lookup preserves context, exclusions, route valid
     assert.deepEqual((await run("select id from eva_ops_credit_page($1,'1',null,null,0,'all','{\"reference\":\"CM 23\",\"amountMin\":1500}')",[company])).map(r=>r.id),["23"]);
     await role("outsider");
     assert.deepEqual(await search("10"),[]);
+    // Reproduce the billing part of the customer read-scope migration.
+    const scope = await read("supabase/migrations/20261217000400_eva_customer_read_scope.sql");
+    const patch = await read("supabase/migrations/20261222233000_eva_shipping_cm.sql");
+    await db.exec(`
+      create function private.eva_client_keys(uuid,text,text) returns boolean language sql as $$select true$$;
+      create function private.eva_client_document(uuid,jsonb) returns boolean language sql as $$select true$$;
+      do $$ declare r record; begin
+        execute replace(pg_get_functiondef('private.eva_exact_document_rows(uuid,text,text)'::regprocedure),
+          'FUNCTION private.eva_exact_document_rows(', 'FUNCTION private.eva_client_exact_rows(');
+        for r in select * from (values ${scope.slice(scope.indexOf("(33,'public'"),scope.indexOf("(39,'public'")).trim().slice(0,-1)}
+        ) t(i,s,f,before_sql,after_sql) order by i loop
+          execute replace(pg_get_functiondef((r.s||'.'||r.f)::regproc),r.before_sql,r.after_sql);
+          if r.i=34 then
+            -- Fixture predates the General Sales branch of the scope check.
+            execute regexp_replace(pg_get_functiondef('private.eva_client_exact_rows'::regproc),
+              'and [(]p.manager or [(]x.internal_id is not null.*?else false end[)][)]',r.after_sql);
+          end if;
+        end loop;
+      end $$;`);
+    await role("billing");
+    const eligible = async () => (await run("select document from private.eva_client_exact_rows($1,'INV12','billing')",[company]))[0]?.document.routeEligible;
+    assert.equal(await eligible(),false);
+    await db.exec(patch.slice(patch.indexOf("do $patch$"),patch.indexOf("create function private.eva_cm_po")));
+    assert.equal(await eligible(),true);
+    const sheet12=JSON.stringify([{id:"test",rows:[{kind:"INVOICE",invoiceId:"12",document:"INV12"}]}]);
+    await run("insert into billing_route_folders values($1,$2)",[company,sheet12]);
+    await role("collections");
+    assert.notEqual(await eligible(),true);
+    await assert.rejects(run("insert into billing_route_folders values($1,$2)",[company,sheet12]),{code:"42501"});
     await db.exec("rollback");
     const historicSheet = JSON.stringify([{id:"existing",rows:[{kind:"CREDIT",invoiceId:"22",document:"cm-22"}]}]);
     await assert.rejects(run("insert into billing_route_folders values($1,$2)",[company,historicSheet]), {code:"42501"});

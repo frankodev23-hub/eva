@@ -426,7 +426,6 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
           const assignment = { route: saved?.route || document.territory || "",
             seller: saved?.seller || document.seller || "", location: saved?.customer_location || document.location || "" };
           const credit = document.kind === "credit";
-          if (!credit && key(assignment.route) === "empleado") return [];
           return [{
             key: document.kind + ":" + id, customer: document.customer, date: document.date, assignment,
             document: document.number, invoiceId: document.id || id, kind: credit ? "CREDIT" : "INVOICE",
@@ -579,9 +578,26 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
     if (selected && !documentDialog.current?.open) documentDialog.current?.showModal();
   }, [selected]);
 
+  function addReason(row: RouteRow, inCurrent: boolean) {
+    if (inCurrent) return "Ya está en esta hoja";
+    if (exporting) return "Exportación en curso";
+    if (!readyToPersist) return "Cargando la hoja";
+    if (row.unavailable) return row.unavailable;
+    if (row.kind === "CREDIT") {
+      const {state} = creditAvailability(row.detail ?? { date: row.date, balance: row.amount });
+      if (state !== "available") return {expired:"Crédito vencido",applied:"Crédito aplicado",excluded:"Crédito excluido",unknown:"Disponibilidad sin verificar"}[state];
+    }
+    if (row.detail?.routeEligible === false) {
+      if ("customerId" in row.detail && !row.detail.customerId) return "Cliente sin identificar";
+      if (row.detail.currency && row.detail.currency !== "USD") return "Moneda distinta de USD";
+      if (row.detail.status?.trim().toLowerCase() !== "open") return "Documento no abierto";
+      return "Documento no autorizado para esta hoja";
+    }
+    return "";
+  }
+
   function addDisabled(row: RouteRow, inCurrent: boolean) {
-    return inCurrent || exporting || !readyToPersist || row.unavailable === "Saldo no disponible" || row.detail?.routeEligible === false
-      || (row.kind === "CREDIT" && creditAvailability(row.detail ?? { date: row.date, balance: row.amount }).state !== "available");
+    return !!addReason(row, inCurrent);
   }
 
   function expiredCredit(row: RouteRow) {
@@ -668,6 +684,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
               disabled={addDisabled(row, placement.status === "current")} onClick={() => addToRoute(row)}>
               <Icon name="plus" />{t("Agregar", "Add")}
             </button>
+            <small>{addReason(row, placement.status === "current")}</small>
           </div>
           {!!placement.sheets.length && <div className="eva-billing-document-sheets">
             {placement.sheets.map((sheet) => <small key={JSON.stringify([sheet.id, sheet.date])}>
@@ -704,6 +721,7 @@ export function NetSuiteLive({ companyId, user, token, territory, active }: { co
           <small>{draft.name}</small>
           <button type="button" disabled={addDisabled(selected, routeDocumentPlacement(routeSheets, activeSheet, selected).status === "current")}
             onClick={() => addToRoute(selected)}><Icon name="plus" />{t("Agregar a la hoja de ruta", "Add to route sheet")}</button>
+          <small>{addReason(selected, routeDocumentPlacement(routeSheets, activeSheet, selected).status === "current")}</small>
         </div>
     </dialog>}
     <section id="billing-route-day" className="billing-pane billing-compact" aria-labelledby="route-heading">
